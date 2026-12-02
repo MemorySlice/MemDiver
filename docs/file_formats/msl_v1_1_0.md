@@ -118,6 +118,16 @@ Two reader-side compatibility quirks remain by design:
 | `FILE_HEADER_ENC_SIZE` | `128` (encrypted files) | `msl/enums.py:12` |
 | `BLOCK_HEADER_SIZE` | `80` | `msl/enums.py:13` |
 
+The figure shows the whole container at a glance: the file layout and its hash chain, the 80-byte block header, and the page state map. The sections below give the exact field tables.
+
+:::{figure} ../_static/figures/formats/msl_container.svg
+:alt: Byte layout of an .msl file in three panels. Panel (a), not to scale, shows the file from left to right: the file header (64 bytes, or 128 bytes when encrypted), the KEM ciphertext (encrypted files only), Block 0, Block 1, more blocks, the End-of-Capture block 0x0FFF with file_hash and block_count, an extension block, the End-of-Extension block 0x0FFE with segment_hash and producer, the 16-byte AEAD tag (encrypted files only) and trailing data. Every block starts with a yellow 80-byte header. A grey band marks Block 0 through End-of-Capture as the capture segment, and a second band marks the extension block and End-of-Extension as an extension segment, of which there may be zero or more. Curved arrows above the blocks show the prev_hash chain: each block stores the hash of the previous block, Block 0 stores the hash of the file header, and the chain continues from End-of-Capture into the extension segment. A bracket from byte 0 up to the End-of-Capture block points into End-of-Capture as the input of file_hash, and a bracket over the extension block points into End-of-Extension as the input of segment_hash. Panel (b) zooms into Block 0 and shows the 80-byte block header with its offsets: magic MSLC (4 bytes at 0x00), block_type (2 bytes at 0x04), flags (2 bytes at 0x06), block_length (4 bytes at 0x08), payload_version (2 bytes at 0x0C), reserved (2 bytes at 0x0E), block_uuid (16 bytes at 0x10), parent_uuid (16 bytes at 0x20) and prev_hash (32 bytes at 0x30), followed by the type-specific payload at 0x50; block_length counts header plus payload, and prev_hash is all zero when the file is encrypted. Panel (c) shows the PageStateMap of a MEMORY_REGION payload as a row of eight pages with 2-bit codes: 00 Captured (sky, bytes stored), 01 Failed (white, mapped but unreadable, no data), 10 Unmapped (dotted, gone at read time, no data) and 11 NotResident (dotted, never touched, content is zero); only Captured pages have bytes in the payload, stored after the map in page order. A note explains encrypted files: the header is 128 bytes, the KEM ciphertext follows, Block 0 up to the last End-of-Extension block is AEAD ciphertext, the 16-byte tag comes last, every prev_hash is zero, and file_hash is computed over the plaintext. The legend says yellow marks headers (format metadata), sky marks captured pages, dots mark pages without stored data, and thin arrows run from hashed bytes to the stored hash.
+:width: 100%
+:align: center
+
+The .msl container: file layout with the hash chain, one 80-byte block header, and the 2-bit page state map.
+:::
+
 ## File header (64 bytes)
 
 Layout per spec §3.1 (Table 3). The 1.0.0 reader (`msl/reader.py:90-122`) treated `0x39..0x3F` as reserved. Version 1.1 names them.
@@ -242,8 +252,8 @@ Spec §4.5. The EoC block is the last block of the **capture segment** (the evid
 Spec §4.6. An `.msl` file is: file header, exactly one capture segment, zero or more **extension segments**, in that order.
 
 ```
-File Header | Capture segment: Block 0 … EoC (0x0FFF) | [AEAD tag] | Extension segment 1 | … | Extension segment n | [trailing data]
-                                                                     └─ blocks … End-of-Extension (0x0FFE) ─┘
+File Header | Capture segment: Block 0 … EoC (0x0FFF) | Extension segment 1 | … | Extension segment n | [AEAD tag] | [trailing data]
+                                                       └─ blocks … End-of-Extension (0x0FFE) ─┘
 ```
 
 An extension segment is a run of one or more blocks terminated by an End-of-Extension block. It lets producers other than the acquirer — enrichment tools, analysis frameworks, importers preserving third-party annotations — add blocks after the capture completed, without rewriting or re-hashing the capture segment and without patching the header. Each segment is self-delimiting and self-verifying, so a file stays usable if an appending tool is interrupted.

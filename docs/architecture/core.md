@@ -20,3 +20,9 @@ Key modules:
 - `binary_formats/` — Kaitai Struct adapters for ELF, Mach-O, PE, and a compiled-parser cache, the `FormatDescriptor` registry (`format_descriptor.py`), and mmap-only ELF-core and Windows minidump readers.
 - `artifact_util` — `register_artifact` / `sha256_streamed` shared by the TaskManager worker runners.
 - `process_guard` — parent-death watchdog (`install_parent_death_watchdog`, `start_guarded_sync_manager`) so spawned worker/Manager processes do not outlive a killed server.
+
+## Sources and further reading
+
+- Microsoft documents the stream directory and the memory, module and thread
+  records of a Windows user-mode minidump.
+  [Windows SDK: minidumpapiset.h](https://learn.microsoft.com/en-us/windows/win32/api/minidumpapiset/)

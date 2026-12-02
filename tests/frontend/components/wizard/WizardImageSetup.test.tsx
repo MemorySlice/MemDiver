@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import "@/i18n";
 
@@ -7,13 +7,23 @@ import type { ImageProbe } from "@/api/image";
 
 type Pending = { path: string; banners: boolean; resolve: (p: ImageProbe) => void; reject: (e: Error) => void };
 const pending = vi.hoisted(() => [] as Pending[]);
+const startOpen = vi.hoisted(() => vi.fn(async () => ({ task_id: "tv", status: "pending" })));
 vi.mock("@/api/image", async (orig) => ({
   ...(await orig<typeof import("@/api/image")>()),
+  startOpenViewJob: startOpen,
+  startProfileJob: vi.fn(async () => ({ task_id: "tp", status: "pending" })),
   probeImage: vi.fn((path: string, banners: boolean) => new Promise<ImageProbe>((resolve, reject) => {
     pending.push({ path, banners, resolve, reject });
   })),
 }));
 
+type TaskCallbacks = Record<string, (...args: unknown[]) => void>;
+const ws = vi.hoisted(() => ({ calls: [] as { taskId: string | null; cbs: TaskCallbacks }[] }));
+vi.mock("@/hooks/useTaskProgress", () => ({
+  useTaskProgress: (taskId: string | null, cbs: TaskCallbacks) => { ws.calls.push({ taskId, cbs }); },
+}));
+
+const { useImageStore } = await import("@/stores/image-store");
 const { WizardImageSetup } = await import("@/components/wizard/WizardImageSetup");
 
 const probe = (path: string, size: number, banner?: string): ImageProbe => ({
@@ -28,7 +38,7 @@ const settle = async (index: number, how: ImageProbe | Error) => {
   });
 };
 
-beforeEach(() => { pending.length = 0; });
+beforeEach(() => { pending.length = 0; ws.calls.length = 0; useImageStore.getState().reset(); });
 
 describe("WizardImageSetup probe card", () => {
   it("drops the previous image's card the moment the image changes, then shows the new one", async () => {
@@ -76,5 +86,62 @@ describe("WizardImageSetup probe card", () => {
     expect(withBanners).toBeGreaterThan(0);
     await settle(withBanners, probe("/a.lime", 4096, "Linux version 6.1"));
     expect(screen.getByTestId("probe-banner")).toHaveTextContent("Linux version 6.1");
+  });
+});
+
+describe("WizardImageSetup profile result", () => {
+  it("re-probes after a found profile so the card shows it, and stores the resolved profile path", async () => {
+    render(<WizardImageSetup path="/a.lime" step="Kernel profile" />);
+    await settle(0, probe("/a.lime", 4096));
+    expect(screen.getByTestId("probe-profile")).toHaveTextContent("Not resolved yet");
+    fireEvent.click(screen.getByRole("button", { name: /find or build/i }));
+    await waitFor(() => expect(ws.calls.some((c) => c.taskId === "tp")).toBe(true));
+    const found = { status: "found", isf: "/cache/k.isf.json", origin: "pakunoda", image: "/a.lime", image_sha256: "abc123" };
+    act(() => [...ws.calls].reverse().find((c) => c.taskId === "tp")!.cbs.onDone({ extra: found }));
+    await waitFor(() => expect(pending.length).toBe(2));
+    await settle(1, {
+      ...probe("/a.lime", 4096, "Linux version 6.8"), image_sha256: "abc123",
+      profile: { status: "found", origin: "pakunoda", isf: "/cache/k.isf.json" },
+    } as ImageProbe);
+    expect(screen.getByTestId("probe-profile")).toHaveTextContent("Found (pakunoda)");
+    expect(screen.getByTestId("probe-sha")).toHaveTextContent("abc123");
+    expect(screen.getByTestId("probe-banner")).toHaveTextContent("Linux version 6.8");
+    expect(useImageStore.getState().probes["/a.lime"]?.profile.status).toBe("found");
+  });
+
+  it("prefers the ISF the user applied over the job's profile when opening the view", async () => {
+    const view = render(<WizardImageSetup path="/a.lime" step="Kernel profile" />);
+    await settle(0, probe("/a.lime", 4096));
+    fireEvent.change(screen.getByLabelText(/ISF file/i), { target: { value: "/mine.isf.json" } });
+    fireEvent.click(screen.getByRole("button", { name: /find or build/i }));
+    await waitFor(() => expect(ws.calls.some((c) => c.taskId === "tp")).toBe(true));
+    act(() => [...ws.calls].reverse().find((c) => c.taskId === "tp")!.cbs.onDone({
+      extra: { status: "found", isf: "/cache/other.json", origin: "cache", image: "/a.lime", image_sha256: "s" } }));
+    view.rerender(<WizardImageSetup path="/a.lime" step="View" />);
+    fireEvent.click(screen.getAllByRole("button").at(-1)!);
+    await waitFor(() => expect(startOpen).toHaveBeenCalledWith(expect.objectContaining({ isf: "/mine.isf.json" })));
+  });
+});
+
+describe("WizardImageSetup view step for a non-Linux profile", () => {
+  const found = (os_family: string) => ({ ...probe("/w.raw", 4096), image_sha256: "ab",
+    profile: { status: "found", isf: "/sym/k.json.xz", origin: "explicit", os_family } } as ImageProbe);
+
+  it("offers only the image view and opens it with the Windows ISF", async () => {
+    render(<WizardImageSetup path="/w.raw" step="View" />);
+    await settle(0, found("windows"));
+    expect(screen.queryByText("Kernel view")).not.toBeInTheDocument();
+    expect(screen.getByTestId("wizard-image-only-note")).toBeInTheDocument();
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Open image for Volatility 3" })); });
+    expect(startOpen).toHaveBeenLastCalledWith(expect.objectContaining({
+      image_path: "/w.raw", view: "image", isf: "/sym/k.json.xz" }));
+  });
+
+  it("keeps the kernel view for a Linux profile", async () => {
+    render(<WizardImageSetup path="/l.lime" step="View" />);
+    await settle(0, found("linux"));
+    expect(screen.queryByTestId("wizard-image-only-note")).not.toBeInTheDocument();
+    await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Open kernel view" })); });
+    expect(startOpen).toHaveBeenLastCalledWith(expect.objectContaining({ view: "kernel", isf: "/sym/k.json.xz" }));
   });
 });

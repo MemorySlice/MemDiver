@@ -19,7 +19,10 @@ export function ProbeCard({ probe, onScanBanners }: {
 }) {
   const { t } = useTranslation("image");
   const profile = probe.profile;
-  const profileText = t(`profile.${profile.status}`, { origin: profile.origin ?? "" });
+  const builtBy = profile.origin === "cache" ? profile.details?.cached_origin : undefined;
+  const profileText = builtBy === "pakunoda"
+    ? t("profile.foundBuilt", { origin: profile.origin, tool: builtBy })
+    : t(`profile.${profile.status}`, { origin: profile.origin ?? "" });
   const banner = probe.banners?.[0] ?? profile.banner ?? "";
   const tools = Object.entries(probe.versions)
     .map(([name, v]) => `${name} ${v ?? t("probe.toolMissing")}`).join(", ");

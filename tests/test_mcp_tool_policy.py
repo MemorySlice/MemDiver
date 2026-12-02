@@ -80,6 +80,7 @@ REVIEWED = frozenset({
     "image_profile",
     "image_sibling_diff",
     "image_siblings",
+    "image_translate",
     "import_raw_dump",
     "inspect_pcap",
     "inspect_pcap_protocols",
@@ -131,6 +132,7 @@ REVIEWED = frozenset({
     "vol3_discover",
     "vol3_describe",
     "vol3_exec",
+    "vol3_exec_view",
     "vol3_fixture_list",
     "vol3_fixture_put",
     "vol3_fixture_run",
@@ -197,13 +199,14 @@ def test_set_region_filter_stays_read():
 
 def test_exact_read_write_counts():
     reads = sum(c.access == tp.READ for c in CLS.values())
-    assert (reads, len(CLS) - reads) == (75, 64)  # scudo: +search_reduce_scudo (WRITE: output_dir); goheap: +search_reduce_go_heap (WRITE: output_dir); winheap: +suggest_pipeline_method (READ: probes dumps only), +search_reduce_windows_heap (WRITE: output_dir); pcap: +inspect_pcap_protocols/verify_pcap_candidate (READ: pcap_path read only, tshark temp files); L2: +pipeline_run (WRITE: output_dir + oracle_path code exec); J4: +vol3_discover (WRITE: case_dir / .mdview per member); R11: +vol3_referee (READ: plugin NAMES only, no code-exec param); C1: +3 format-oracle READ tools; S2: +image_siblings (WRITE); R3: +image_sibling_diff (WRITE)
+    assert (reads, len(CLS) - reads) == (76, 65)  # vol3 exec-view: +vol3_exec_view (WRITE: out_dir + plugin_dirs/vol_bin code exec); image.translate: +image_translate (READ: view_path read only); scudo: +search_reduce_scudo (WRITE: output_dir); goheap: +search_reduce_go_heap (WRITE: output_dir); winheap: +suggest_pipeline_method (READ: probes dumps only), +search_reduce_windows_heap (WRITE: output_dir); pcap: +inspect_pcap_protocols/verify_pcap_candidate (READ: pcap_path read only, tshark temp files); L2: +pipeline_run (WRITE: output_dir + oracle_path code exec); J4: +vol3_discover (WRITE: case_dir / .mdview per member); R11: +vol3_referee (READ: plugin NAMES only, no code-exec param); C1: +3 format-oracle READ tools; S2: +image_siblings (WRITE); R3: +image_sibling_diff (WRITE)
 
 
 @pytest.mark.parametrize("name", [
     "verify_vol3_plugin", "vol3_run", "vol3_check", "vol3_source_put", "brute_force",
     "n_sweep", "auto_floor", "scan_yara_rule", "yara_scan_dump", "yara_check", "yara_rule_put",
-    "artifact_model_validate", "isf_draft_import", "vol3_exec", "synthesize_vol3_plugin",
+    "artifact_model_validate", "isf_draft_import", "vol3_exec", "vol3_exec_view",
+    "synthesize_vol3_plugin",
     "pipeline_run",
 ])
 def test_code_exec_tools_are_once_only(name):

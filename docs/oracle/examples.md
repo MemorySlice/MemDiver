@@ -18,7 +18,14 @@ and pass its path to the brute-force or N-sweep command.
 :linenos:
 ```
 
-## `tls13_stub.py` — TLS 1.3 traffic-secret verification scaffold
+## `tls13_stub.py` — TLS 1.3 traffic-secret verification
+
+Despite its historical file name, this is a complete example. It verifies a
+32- or 48-byte traffic secret against one captured TLS 1.3 record (5-byte
+header included). It derives the write key and IV with HKDF-Expand-Label,
+builds the per-record nonce as `iv XOR seq` (TLS 1.3 has no explicit nonce)
+and authenticates the record header as AAD. Config keys: `encrypted_record`,
+`aead`, `hash_algo`, `seq` and `seq_window`.
 
 ```{literalinclude} examples/tls13_stub.py
 :language: python

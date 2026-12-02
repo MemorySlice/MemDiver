@@ -30,7 +30,7 @@ NOT_A_PATH = {
     "view": "view mode (raw|vas|...)", "anchor_view": "view mode",
     "main_view": "UI view mode", "anchor": "anchor mode literal (dump|slab)",
     "all_files": "flag", "memory_files": "directory listing filter flag",
-    "include_hits": "flag", "no_profile": "flag",
+    "include_hits": "flag", "no_profile": "flag", "build_profile": "flag",
     "persist_ground_truth": "flag", "has_keylog": "flag",
     "max_hits": "count", "oracle_budget": "number",
     "escalate_oracle_budget": "number", "pcap_max_challenges": "number",

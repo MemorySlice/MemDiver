@@ -1335,9 +1335,9 @@ def _synth_isf_link_name(isf: Path) -> str:
 
 def _synth_isf_symbol_dir(isf: Path, root: Path) -> Path:
     """*root* as a ``vol -s`` directory holding *isf* (vol matches ISFs by banner under ``linux/``)."""
-    from memdiver.engine.vol3_subproc import isf_symbol_dir
+    from memdiver.core.image.isf_os import isf_symbol_dir_for
 
-    return isf_symbol_dir(isf, root)
+    return isf_symbol_dir_for(isf, root)
 
 
 class _SynthProver(NamedTuple):

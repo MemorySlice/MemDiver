@@ -21,9 +21,16 @@ README = REPO_ROOT / "README.md"
 QUICKSTART_CLI = REPO_ROOT / "docs" / "quickstart" / "cli.md"
 CLI_REFERENCE = REPO_ROOT / "docs" / "user_guide" / "cli_reference.md"
 LOCATE_KEY_GUIDE = REPO_ROOT / "docs" / "user_guide" / "locate_key.md"
-DOCS_INDEX = REPO_ROOT / "docs" / "index.md"
+USER_GUIDE_INDEX = REPO_ROOT / "docs" / "user_guide" / "index.md"
 
-SUBCOMMAND_DOCS = [README, QUICKSTART_CLI]
+# The quickstart links to the generated CLI reference instead of listing every
+# subcommand, so a subcommand counts as documented when any user-facing page
+# (README, quickstart, user guide) names it.
+USER_FACING_DOCS = [
+    README,
+    *sorted((REPO_ROOT / "docs" / "quickstart").glob("*.md")),
+    *sorted((REPO_ROOT / "docs" / "user_guide").glob("*.md")),
+]
 
 
 def _top_level_subcommands() -> list[str]:
@@ -48,13 +55,12 @@ def test_parser_exposes_subcommands():
     assert "locate-key" in _top_level_subcommands()
 
 
-@pytest.mark.parametrize("doc_path", SUBCOMMAND_DOCS, ids=lambda p: p.name)
 @pytest.mark.parametrize("subcommand", _top_level_subcommands())
-def test_subcommand_is_documented(subcommand, doc_path):
-    text = doc_path.read_text(encoding="utf-8")
-    assert f"`{subcommand}`" in text, (
-        f"`{subcommand}` is missing from {doc_path.relative_to(REPO_ROOT)}"
-    )
+def test_subcommand_is_documented(subcommand):
+    text = "\n".join(p.read_text(encoding="utf-8") for p in USER_FACING_DOCS)
+    named = f"`{subcommand}`" in text
+    invoked = re.search(rf"memdiver {re.escape(subcommand)}\b", text)
+    assert named or invoked, f"`{subcommand}` is not documented in any user-facing page"
 
 
 def test_cli_reference_uses_argparse_directive():
@@ -77,5 +83,5 @@ def test_locate_key_guide_exists():
 
 
 def test_locate_key_guide_is_in_toctree():
-    entries = _toctree_entries(DOCS_INDEX.read_text(encoding="utf-8"))
-    assert "user_guide/locate_key" in entries
+    entries = _toctree_entries(USER_GUIDE_INDEX.read_text(encoding="utf-8"))
+    assert "locate_key" in entries

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Literal, Optional
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Query
 from pydantic import Field
 
 from memdiver.api.path_policy import admit_read_path, allowed_roots
@@ -168,6 +168,24 @@ def list_processes(view_path: str, limit: int = tools_image.DEFAULT_PROCESS_LIMI
     if source == "pslist":
         return tools_image.image_processes_result(view_path, limit).payload
     return tools_image.image_process_source_result(view_path, limit, source).payload
+
+
+@router.get("/translate")
+def translate_view_range(view_path: str, va: Optional[str] = None, length: Optional[int] = None,
+                         len_: Optional[int] = Query(None, alias="len"),
+                         offset: Optional[int] = None,
+                         coordinate: Optional[Literal["va", "vas"]] = None):
+    """Translate a view's virtual range to physical addresses and image offsets.
+
+    The range starts at ``va`` (``0x…``), or at the hex view's ``offset`` in its
+    ``coordinate`` (``va`` / ``vas``), which the server maps to an address (the
+    client never applies a coordinate itself). ``length`` is the primary name (the
+    one every surface uses); ``len`` is kept only as a compatibility alias for
+    older clients and loses to ``length`` when both are sent. Default 1.
+    """
+    size = length if length is not None else (len_ if len_ is not None else 1)
+    return tools_image.image_translate_result(view_path, va, size, admit_read=admit_read_path,
+                                              offset=offset, coordinate=coordinate).payload
 
 
 @router.post("/extract-process")

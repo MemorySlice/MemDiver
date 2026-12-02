@@ -19,6 +19,7 @@ import {
   RAM_MAP_PAGE_SIZE as PAGE,
 } from "./ram-map-navigation";
 import { useImageJob } from "./useImageJob";
+import { useRamMapStatus } from "./useRamMapStatus";
 
 type FindingFragment = { physical: string; virtual?: string; length: number };
 type FindingLocation = {
@@ -27,7 +28,6 @@ type FindingLocation = {
   requested_bytes: number;
 };
 
-type Status = { capture_id: string; profiled: boolean; ready: boolean; runs: [string, string][] };
 type Space = [number, string, string, number, number, number];
 type Tiles = {
   spaces: Space[];
@@ -54,13 +54,26 @@ const WALK_NOTE_KEYS: Record<string, string> = {
 };
 const WALK_NOTE_FALLBACK_KEY = "ramMap.walkNotes.fallback";
 
-export function RamMap({ viewPath, onClose, onResolveProfile }: {
+/** The viewport and selection that show the byte at physical address `byte` (one frame per cell). */
+function physicalFocus(byte: bigint) {
+  const pfn = Number(byte / PAGE);
+  const viewportStart = Math.floor(pfn / CELLS) * CELLS;
+  return {
+    window: { start: viewportStart, width: 1 },
+    selected: { cell: pfn - viewportStart, fragment: { physical: `0x${byte.toString(16)}`, length: 1 } },
+  };
+}
+
+export function RamMap({ viewPath, onClose, onResolveProfile, focusPhysical }: {
   viewPath: string;
   onClose: () => void;
   onResolveProfile?: () => void;
+  /** Open focused on this physical address (`0x…`), e.g. from a process sub-view. */
+  focusPhysical?: string;
 }) {
   const { t } = useTranslation("image");
-  const [physicalInput, setPhysicalInput] = useState("");
+  const [initialFocus] = useState(() => focusPhysical ? physicalFocus(BigInt(focusPhysical)) : undefined);
+  const [physicalInput, setPhysicalInput] = useState(focusPhysical ?? "");
   const [physicalError, setPhysicalError] = useState("");
   const [pinned, setPinned] = useState<Projection>();
   const scan = useYaraStore((state) => state.latestScan);
@@ -71,14 +84,14 @@ export function RamMap({ viewPath, onClose, onResolveProfile }: {
   const findingRequest = useRef(0);
   const finding = locatedFinding?.scan === scan && locatedFinding.index === findingIndex
     ? locatedFinding.location : undefined;
-  const [status, setStatus] = useState<Status>();
   const [tiles, setTiles] = useState<Tiles>();
   const [bytes, setBytes] = useState<{ pfn: number; segments: { address: string; bytes: string }[] }>();
   const [pageResult, setPageResult] = useState<{ pfn: number; offset: number; page: Page }>();
   const [error, setError] = useState("");
   const [openingHex, setOpeningHex] = useState(false);
-  const [window, setWindow] = useState<{ start: number; width: number }>();
-  const [selected, setSelected] = useState<{ cell: number; pid?: number; fragment?: FindingFragment }>();
+  const [window, setWindow] = useState<{ start: number; width: number } | undefined>(initialFocus?.window);
+  const [selected, setSelected] = useState<{ cell: number; pid?: number; fragment?: FindingFragment } | undefined>(
+    initialFocus?.selected);
   const [offset, setOffset] = useState(0);
   const [aliasOffset, setAliasOffset] = useState(0);
   const [search, setSearch] = useState("");
@@ -87,14 +100,7 @@ export function RamMap({ viewPath, onClose, onResolveProfile }: {
   const job = useImageJob<{ ready: boolean }>();
   const query = new URLSearchParams({ view_path: viewPath }).toString();
 
-  useEffect(() => {
-    const controller = new AbortController();
-    void request<Status>(`/api/image/ram-map?${query}`, { signal: controller.signal })
-      .then(setStatus).catch((err) => {
-        if (!controller.signal.aborted) setError(readableFailure(err));
-      });
-    return () => controller.abort();
-  }, [query, job.state.result]);
+  const status = useRamMapStatus(viewPath, job.state.result, setError);
 
   const lastPfn = status?.runs.reduce((end, [, hi]) => Math.max(end, Number((BigInt(hi) + PAGE - 1n) / PAGE)), 0) ?? 0;
   const start = window?.start ?? 0;
@@ -160,13 +166,11 @@ export function RamMap({ viewPath, onClose, onResolveProfile }: {
       setPhysicalError(t("ramMap.goTo.invalid"));
       return;
     }
-    const byte = BigInt(`0x${input.replace(/^0x/i, "")}`);
-    const pfn = Number(byte / PAGE);
-    const viewportStart = Math.floor(pfn / CELLS) * CELLS;
+    const focus = physicalFocus(BigInt(`0x${input.replace(/^0x/i, "")}`));
     setPhysicalError("");
-    setWindow({ start: viewportStart, width: 1 });
-    if (start !== viewportStart || width !== 1) setTiles(undefined);
-    select(pfn - viewportStart, undefined, { physical: `0x${byte.toString(16)}`, length: 1 });
+    setWindow(focus.window);
+    if (start !== focus.window.start || width !== 1) setTiles(undefined);
+    select(focus.selected.cell, undefined, focus.selected.fragment);
   }
 
   async function openHex(start: string, pid?: number, length = Number(PAGE)) {

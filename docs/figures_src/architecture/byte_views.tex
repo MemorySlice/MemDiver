@@ -1,0 +1,122 @@
+% byte_views -- one .msl, three byte views (docs/architecture/heap.md,
+% "Coordinate spaces"). Names are the code's:
+%   * views "raw" / "va" / "vas": core/dump_source.py ViewMode; MslDumpSource
+%     size_for: raw = file size, va = virtual span (sparse, holes kept),
+%     vas = captured runs end to end. vol3plugins/msl_layer.py MslVasLayer uses
+%     the same offsets as "vas". va offset = VA - first mapped VA
+%     (heap/memory.py _va_view_offset).
+%   * page states: msl/enums.py PageState CAPTURED / NOT_RESIDENT / FAILED /
+%     UNMAPPED; only CAPTURED pages hold bytes in the page data.
+%   * VaMemory.va_to_view_offset / view_offset_to_va (heap/memory.py).
+%   * slab: cm.msl_layout rows (slab_offset, page_size, [va per dump]).
+%   * defaults: keys scan --view = va for .msl (cli/keys.py); verify --view =
+%     the format's own, vas for .msl (cli/_parsers/import_verify.py).
+%   * full RAM image: core/location.py AddressSpace PHYSICAL / KERNEL_VA /
+%     PROCESS_VA; memdiver image translate (cli/image.py ->
+%     app/tools_image.image_translate_result -> core/image/translate
+%     translate_view_range): the view's page-table walk -> pa + image_offset.
+% The numbers are an example; the page size is 0x1000.
+\documentclass[tikz,border=6pt]{standalone}
+\usepackage{memdiver-figures}
+\begin{document}
+\begin{tikzpicture}[
+    pg/.style={draw=mdBlack!60, fill=white, minimum height=0.85cm, inner sep=0pt, text depth=0.3cm,
+      anchor=south west, font=\sffamily\scriptsize, align=center},
+    gone/.style={pg, text=mdBlack!55},
+    hdr/.style={pg, font=\sffamily\itshape\scriptsize},
+    keyb/.style={md key, minimum width=0.3cm, minimum height=0.2cm,
+      inner sep=0pt, anchor=south west},
+    corr/.style={draw=mdBlack!35, thin},
+    rowname/.style={font=\ttfamily\bfseries\small, anchor=north west, inner sep=0pt},
+    rowsub/.style={md tiny, anchor=north west, align=left, text width=2.35cm},
+    off/.style={font=\sffamily\footnotesize, anchor=west, align=left},
+    vbox/.style={md box, font=\sffamily\footnotesize, text width=3.0cm, minimum height=1.1cm},
+  ]
+  \def\W{1.3}
+  % ======================================================= raw (y = 0)
+  \node[rowname] at (0.1, 0.8) {raw};
+  \node[rowsub] at (0.1, 0.4) {the file bytes};
+  \node[hdr, minimum width=0.8cm] at (2.7, 0) {file\\header};
+  \node[hdr, minimum width=1.3cm] at (3.5, 0) {region 1\\header};
+  \node[pg, minimum width=\W cm] (r0) at (4.8, 0) {page data\\0x10000};
+  \node[pg, minimum width=\W cm] (r1) at (6.1, 0) {page data\\0x11000};
+  \node[hdr, minimum width=1.2cm] at (7.4, 0) {region 2\\header};
+  \node[pg, minimum width=\W cm] (r6) at (8.6, 0) {page data\\0x16000};
+  \node[font=\sffamily\scriptsize] at (10.2, 0.425) {\dots};
+  \node[keyb] (kr) at (8.91, 0.04) {};
+
+  % ======================================================= va (y = -2.2)
+  \node[rowname] at (0.1, -1.4) {va};
+  \node[rowsub] at (0.1, -1.8) {sparse: VA $-$ first\\mapped VA; holes kept};
+  \node[pg, minimum width=\W cm] (v0) at (2.7, -2.2) {Captured\\0x10000};
+  \node[pg, minimum width=\W cm] (v1) at (4.0, -2.2) {Captured\\0x11000};
+  \node[gone, minimum width=\W cm] at (5.3, -2.2) {NotResident\\0x12000};
+  \node[gone, minimum width=\W cm] at (6.6, -2.2) {Failed\\0x13000};
+  \node[gone, minimum width=\W cm] at (7.9, -2.2) {Unmapped\\0x14000};
+  \node[font=\sffamily\scriptsize, text=mdBlack!55] at (9.85, -1.725) {gap};
+  \draw[mdBlack!40, densely dotted] (9.2, -2.2) -- (10.5, -2.2);
+  \node[pg, minimum width=\W cm] (v6) at (10.5, -2.2) {Captured\\0x16000};
+  \node[keyb] (kv) at (10.81, -2.16) {};
+  \draw[decorate, decoration={brace, mirror, amplitude=3pt}, mdBlack!55]
+    (5.3, -2.3) -- node[below=3pt, md tiny, text=mdBlack!70] {no bytes in the file} (9.2, -2.3);
+
+  % ======================================================= vas (y = -4.4)
+  \node[rowname] at (0.1, -3.6) {vas};
+  \node[rowsub] at (0.1, -4.0) {captured runs end to\\end; = \texttt{MslVasLayer}};
+  \node[pg, minimum width=\W cm] (s0) at (2.7, -4.4) {0x10000};
+  \node[pg, minimum width=\W cm] (s1) at (4.0, -4.4) {0x11000};
+  \node[pg, minimum width=\W cm] (s6) at (5.3, -4.4) {0x16000};
+  \node[keyb] (ks) at (5.61, -4.36) {};
+
+  % --------------------------------------- correspondence lines (same page)
+  % (pale trapezoids, drawn on the background layer above the bands)
+  \draw[draw=mdKeyCand, thick] (kr.south) -- (kv.west);
+  \draw[draw=mdKeyCand, thick] (kv.south) -- (ks.east);
+
+  % --------------------------------------- the same key byte, three numbers
+  \node[off] (or) at (12.2, 0.425) {key at file offset \texttt{0x2480}};
+  \node[off] (ov) at (12.2, -1.775) {key at VA \texttt{0x16240}\\va offset \texttt{0x6240}};
+  \node[off] (os) at (12.2, -3.975) {key at vas offset \texttt{0x2240}};
+  \draw[md link, <->] ($(ov.south west)+(0.25, 0)$) --
+    node[md edge label, right=2pt, align=left] {VaMemory.\\va\_to\_view\_offset\\view\_offset\_to\_va}
+    ($(os.north west)+(0.25, 0)$);
+
+  % --------------------------------------- slab + callout
+  \node[md box, font=\sffamily\footnotesize, anchor=north west, align=left, text width=6.6cm]
+    (slab) at (0.1, -5.2)
+    {\textbf{slab offset} (consensus): rows of \texttt{cm.msl\_layout}\\
+     \texttt{(slab\_offset, page\_size, [va per dump])} map one slab offset to one VA in each dump};
+  \node[md note, anchor=north west, text width=6.6cm] (note) at (8.0, -5.2)
+    {\texttt{keys scan} defaults to \texttt{-{}-view va} for an \texttt{.msl}; \texttt{verify -{}-offset} defaults to \texttt{vas}. Give an offset in the view it came from.};
+
+  % ======================================================= full RAM image
+  \node[vbox] (kva) at (2.0, -8.35) {\texttt{kernel\_va}\\\texttt{-{}-view kernel}};
+  \node[vbox] (pva) at (2.0, -9.8) {\texttt{process\_va}\\\texttt{-{}-view process -{}-pid}};
+  \node[vbox] (phy) at (8.9, -9.075) {\texttt{physical}\\\texttt{-{}-view physical}};
+  \node[md artifact, font=\sffamily\footnotesize, text width=3.0cm, minimum height=1.1cm]
+    (img) at (14.2, -9.075) {image file\\\texttt{image\_offset}};
+  \draw[md arrow] (kva.east) -- ++(1.0, 0) |- node[pos=0.78, md tiny, above=1pt] {page-table\\walk} (phy.west);
+  \draw[md arrow] (pva.east) -- ++(1.0, 0) |- (phy.west);
+  \draw[md arrow] (phy) -- node[md edge label, above=2pt] {pa} (img);
+  \node[md tiny, anchor=north, text width=8.0cm] at (8.9, -10.15)
+    {\texttt{memdiver image translate VIEW VA} (or \texttt{-{}-offset} with \texttt{-{}-coordinate va|vas}) returns \texttt{pa} and \texttt{image\_offset}};
+
+  % ======================================================= bands
+  \begin{scope}[on background layer]
+    \node[md band, fit={(-0.15, 1.35) (16.95, -6.55)}, inner sep=0pt] (bA) {};
+    \node[md band, fit={(-0.15, -6.85) (16.95, -10.95)}, inner sep=0pt] (bB) {};
+    % one captured page in two views: header bytes and holes get no connector
+    \foreach \a/\b in {r0/v0, r1/v1, r6/v6, v0/s0, v1/s1, v6/s6}
+      \filldraw[fill=mdGrey!26, draw=mdGrey!45, very thin] (\a.south west) -- (\a.south east)
+        -- (\b.north east) -- (\b.north west) -- cycle;
+  \end{scope}
+  \node[md band label] at ($(bA.north west)+(0.1,-0.05)$) {One \texttt{.msl}, three byte views};
+  \node[md band label] at ($(bB.north west)+(0.1,-0.05)$) {Full RAM image: \texttt{Location} spaces of an \texttt{.mdview}};
+
+  % ======================================================= legend
+  \node[md cell, minimum width=0.4cm, minimum height=0.3cm, md key] (l1) at (0.0, -11.55) {};
+  \node[md label, anchor=west] at (l1.east) {\,the same key byte};
+  \node[md cell, minimum width=0.4cm, minimum height=0.3cm] (l3) at (3.6, -11.55) {};
+  \node[md label, anchor=west] at (l3.east) {\,one 0x1000 page (example numbers)};
+\end{tikzpicture}
+\end{document}

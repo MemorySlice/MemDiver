@@ -1,4 +1,4 @@
-"""Store a physical, kernel, or process view of a memory image.
+"""Store a physical, kernel, process, or image view of a memory image.
 
 A descriptor starts with ``MEMDIVER-VIEW/1`` and contains a JSON
 object. For example::
@@ -9,6 +9,11 @@ object. For example::
 
 Resolve relative image and profile paths against the descriptor's
 directory. The dump reader opens the view using this metadata.
+
+An ``image`` view names the image and its ISF but no address space: it is the
+session a non-Linux (e.g. Windows) image is analysed through, by running
+Volatility 3 plugins as a ``vol`` subprocess. MemDiver never reads it in-process
+(:func:`require_address_space` refuses it).
 """
 
 from __future__ import annotations
@@ -19,7 +24,8 @@ from enum import Enum
 from pathlib import Path
 from typing import Any, Dict, Optional
 
-from memdiver.core.service_errors import invalid_input, require_file
+from memdiver.core.service_errors import (CapabilityError, ErrorCategory, invalid_input,
+                                          require_file)
 
 MAGIC ="MEMDIVER-VIEW/1"
 MAGIC_BYTES = (MAGIC + "\n").encode("ascii")
@@ -32,6 +38,11 @@ class ViewKind(Enum):
     PHYSICAL = "physical"
     KERNEL = "kernel"
     PROCESS = "process"
+    #: The image plus its profile, for ``vol`` subprocess runs only (no in-process reads).
+    IMAGE = "image"
+
+#: Refusal code of an in-process read of an ``image`` view.
+NO_ADDRESS_SPACE = "image_view_no_address_space"
 
 
 @dataclass(frozen=True)
@@ -103,12 +114,17 @@ class ViewDescriptor:
     def __post_init__(self) -> None:
         if not isinstance(self.view, ViewKind):
             raise TypeError(f"view must be a ViewKind, got {self.view!r}")
+        if self.pid is not None and (isinstance(self.pid, bool) or not isinstance(self.pid, int)
+                                     or self.pid < 0):
+            raise ValueError(f"'pid' must be a non-negative integer, got {self.pid!r}")
         if self.view is ViewKind.PROCESS and (self.pid is None or self.profile is None):
             raise ValueError("a process view requires 'pid' and 'profile'")
         if self.view is not ViewKind.PROCESS and self.pid is not None:
             raise ValueError(f"a {self.view.value} view takes no 'pid'")
         if self.view is ViewKind.KERNEL and self.profile is None and self.paging is None:
             raise ValueError("a kernel view requires 'profile' or 'paging'")
+        if self.view is ViewKind.IMAGE and (self.profile is None or self.paging is not None):
+            raise ValueError("an image view requires 'profile' and takes no 'paging'")
 
     @property
     def capture_id(self) -> str:
@@ -179,6 +195,15 @@ def read_view_descriptor(view_path: str) -> "tuple[Path, ViewDescriptor]":
     except (ValueError, KeyError, TypeError) as exc:
         raise invalid_input(f"not a valid .mdview descriptor: {path} ({exc})",
                             "invalid_view_descriptor") from exc
+
+
+def require_address_space(descriptor: ViewDescriptor) -> None:
+    """Refuse an in-process read of an ``image`` view (it has no address space)."""
+    if descriptor.view is ViewKind.IMAGE:
+        raise CapabilityError(
+            "an image view has no in-process address space; run Volatility 3 plugins on it "
+            "(vol3 exec-view) or open a physical view", category=ErrorCategory.UNSUPPORTED,
+            code=NO_ADDRESS_SPACE)
 
 
 def is_view_descriptor(header: bytes) -> bool:

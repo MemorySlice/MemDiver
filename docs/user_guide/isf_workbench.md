@@ -264,3 +264,13 @@ Fetch the prompt `isf_workbench` (arguments `image_path`, `case`, `draft`), or
 `isf_draft_create`, `isf_draft_set`, `isf_draft_get`, `isf_draft_validate`,
 `isf_try`, `isf_draft_versions`, `isf_draft_diff`, `isf_draft_retract`,
 `isf_draft_export`, `isf_draft_import`, `code_evidence` and `disasm`.
+
+## Sources and further reading
+
+- Volatility 3 explains how plugins use Intermediate Symbol Format files.
+  [Volatility 3 advanced plugin guide](https://volatility3.readthedocs.io/en/v2.28.0/complex-plugin.html)
+- The Linux kernel documents the type records that the BTF probe reads.
+  [BPF Type Format](https://docs.kernel.org/bpf/btf.html)
+- The Linux kernel documents the ELF note that contains symbol values, field
+  offsets and other layout data for the VMCOREINFO probe.
+  [VMCOREINFO](https://docs.kernel.org/admin-guide/kdump/vmcoreinfo.html)

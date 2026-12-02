@@ -14,6 +14,8 @@ import shlex
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
+from memdiver.core.address import parse_address
+
 logger = logging.getLogger("memdiver.app.image_vault_sample")
 
 VOL_TIMEOUT_S = 1800
@@ -81,16 +83,16 @@ def _symbol_dir(isf: "str | Path", work: Path) -> Path:
     isf = Path(isf).resolve()
     if isf.is_dir():
         return isf
-    from memdiver.engine.vol3_subproc import isf_symbol_dir
+    from memdiver.core.image.isf_os import isf_symbol_dir_for
 
-    return isf_symbol_dir(isf, work / "sym")
+    return isf_symbol_dir_for(isf, work / "sym")
 
 
 # -- locating the vault ------------------------------------------------------
 
 def _as_int(value: Any) -> int:
     """A vol JSON cell as an int (a number, or text such as ``0x13431ac7``)."""
-    return int(value, 0) if isinstance(value, str) else int(value)
+    return parse_address(value, "vault_cell_not_an_address", "vol cell")
 
 
 def _row_for_pid(rows: Sequence[dict], pid: int) -> Optional[dict]:

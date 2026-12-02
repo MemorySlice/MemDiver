@@ -1,0 +1,138 @@
+% msl_container -- byte layout of an .msl file (binary format 1.1).
+% (a) file layout strip with the prev_hash chain, file_hash and segment_hash;
+% (b) zoom into one block: the 80-byte block header (msl/writer.py
+%     _encode_block_header, "<4sHHIH2x16s16s32s") and the payload;
+% (c) the 2-bit PageStateMap of a MEMORY_REGION payload (msl/enums.py
+%     PageState, msl/decoders.py decode_memory_region).
+\documentclass[tikz,border=6pt]{standalone}
+\usepackage{memdiver-figures}
+\begin{document}
+\begin{tikzpicture}[
+    seg/.style={draw=mdBlack!60, fill=white, inner sep=2pt, outer sep=0pt, anchor=south west,
+      font=\sffamily\scriptsize, align=center, minimum height=1.3cm},
+    hdr/.style={seg, md meta},
+    fld/.style={draw=mdBlack!60, inner sep=1pt, outer sep=0pt, anchor=south west,
+      font=\sffamily\scriptsize, align=center, minimum height=0.95cm, md meta},
+    off/.style={md tiny, font=\ttfamily\scriptsize, anchor=south},
+    zoom/.style={draw=mdBlack!45, densely dashed},
+  ]
+  % ======================= (a) file layout =======================
+  \node[md title, anchor=north west] at (0, 3.35)
+    {(a) File layout (not to scale)};
+
+  % \seg{name}{x0}{x1}{style}{text}
+  \newcommand{\seg}[5]{%
+    \node[#4, minimum width={(#3-#2)*1cm}] (#1) at (#2, 0) {#5};}
+  % \blk{name}{x0}{x1}{text}: 80-byte header part + payload part
+  \newcommand{\blk}[4]{%
+    \node[hdr, minimum width=0.45cm] (#1h) at (#2, 0) {};
+    \node[seg, minimum width={(#3-#2-0.45)*1cm}] (#1) at (#2+0.45, 0) {#4};}
+
+  \seg{fh}{0}{1.8}{hdr}{file header\\64 B\\(128 B enc.)}
+  \seg{kem}{1.8}{3.0}{seg}{KEM ct\\(enc. only)}
+  \blk{b0}{3.0}{4.9}{Block 0\\payload}
+  \blk{b1}{4.9}{6.8}{Block 1\\payload}
+  \node[seg, draw=none, minimum width=0.8cm] (dots) at (6.8, 0) {\dots};
+  \blk{eoc}{7.6}{10.2}{EoC \texttt{0x0FFF}\\\texttt{file\_hash}\\\texttt{block\_count}}
+  \blk{ext}{10.2}{12.0}{extension\\block}
+  \blk{eoe}{12.0}{14.4}{EoE \texttt{0x0FFE}\\\texttt{segment\_hash}\\\texttt{producer}}
+  \seg{tag}{14.4}{15.75}{seg}{AEAD tag\\16 B\\(enc. only)}
+  \seg{trail}{15.75}{17.0}{seg}{\itshape trailing\\\itshape data}
+
+  % segment bands (labels below the strip)
+  \begin{scope}[on background layer]
+    \fill[md band] (2.95, -0.62) rectangle (10.2, 1.4);
+    \fill[md band] (10.25, -0.62) rectangle (14.45, 1.4);
+  \end{scope}
+  \node[md band label, anchor=south east, fill=mdGrey!9] at (10.1, -0.6) {capture segment};
+  \node[md band label, anchor=south west] at (10.3, -0.6)
+    {extension segment (0 or more)};
+
+  % prev_hash chain: each block stores H(previous block)
+  \draw[md link] (fh.north) to[out=75, in=105] (b0h.north);
+  \draw[md link] (b0.north) to[out=75, in=105]
+    node[pos=0.5, above=0pt, md edge label] {prev\_hash} (b1h.north);
+  \draw[md link] (b1.north) to[out=75, in=105] (dots.north);
+  \draw[md link] (dots.north) to[out=75, in=105] (eoch.north);
+  \draw[md link] ([xshift=3mm]eoc.north) to[out=75, in=105] (exth.north);
+  \draw[md link] (ext.north) to[out=75, in=105] (eoeh.north);
+
+  % file_hash and segment_hash inputs
+  \draw[mdBlack!70, |-|] (0, 2.45) -- (7.6, 2.45)
+    node[midway, above=1pt, md label] {input of \texttt{file\_hash}: byte 0 up to the EoC block};
+  \draw[md link] (7.6, 2.45) to[out=0, in=90] (eoc.north);
+  \draw[mdBlack!70, |-|] (10.2, 2.45) -- (12.0, 2.45)
+    node[midway, above=1pt, md label] {\texttt{segment\_hash} input};
+  \draw[md link] (12.0, 2.45) to[out=0, in=90] (eoe.north);
+
+  \begin{scope}[yshift=0.85cm]
+  % ======================= (b) one block =======================
+  \begin{scope}[on background layer]
+    \draw[zoom] (b0h.south west) -- (0, -2.85);
+    \draw[zoom] (b0.south east) -- (17.0, -2.85);
+  \end{scope}
+  \node[md title] at (7.3, -2.25)
+    {(b) Inside one block: 80-byte block header, then the payload};
+
+  % \fld{name}{x0}{x1}{offset}{text}
+  \newcommand{\fld}[5]{%
+    \node[fld, minimum width={(#3-#2)*1cm}] (#1) at (#2, -4.2) {#5};
+    \node[off] at (#2+0.02, -3.22) {#4};}
+  \fld{fmagic}{0}{1.3}{0x00}{\texttt{magic}\\\texttt{MSLC}, 4 B}
+  \fld{ftype}{1.3}{2.9}{0x04}{\texttt{block\_type}\\2 B}
+  \fld{fflags}{2.9}{4.0}{0x06}{\texttt{flags}\\2 B}
+  \fld{flen}{4.0}{5.8}{0x08}{\texttt{block\_length}\\4 B}
+  \fld{fver}{5.8}{8.1}{0x0C}{\texttt{payload\_version}\\2 B}
+  \fld{fres}{8.1}{9.3}{0x0E}{reserved\\2 B}
+  \fld{fuuid}{9.3}{11.2}{0x10}{\texttt{block\_uuid}\\16 B}
+  \fld{fpar}{11.2}{13.2}{0x20}{\texttt{parent\_uuid}\\16 B}
+  \fld{fprev}{13.2}{15.3}{0x30}{\texttt{prev\_hash}\\32 B}
+  \node[fld, fill=white, minimum width=1.7cm] (fpay) at (15.3, -4.2)
+    {payload\\(type-specific)};
+  \node[off] at (15.32, -3.22) {0x50};
+  \draw[md brace mirrored] (0, -4.3) -- (15.3, -4.3)
+    node[midway, below=4pt, md label] {block header, 80 B (\texttt{BLOCK\_HEADER\_SIZE});
+      \texttt{prev\_hash} = H(previous block), all zero when encrypted};
+  \draw[md brace mirrored] (0, -4.95) -- (17.0, -4.95)
+    node[midway, below=4pt, md label] {\texttt{block\_length} = header + payload};
+
+  % ======================= (c) PageStateMap =======================
+  \node[md title, anchor=north west] at (0, -5.75)
+    {(c) \texttt{PageStateMap} in a \texttt{MEMORY\_REGION} payload: 2 bits per page};
+  \foreach \code/\sty [count=\i from 0] in
+      {00/md user, 00/md user, 01/md plain, 00/md user,
+       11/md freed, 11/md freed, 10/md freed, 00/md user} {
+    \node[md cell, minimum width=0.8cm, minimum height=0.6cm, \sty,
+      font=\ttfamily\scriptsize] (pg\i) at ({\i*0.8}, -7.35) {\code};
+    \node[md tiny, anchor=south] at ({\i*0.8+0.4}, -6.73) {page \i};
+  }
+  \node[md label, anchor=north west, align=left] at (0, -7.55)
+    {Only \texttt{00} pages have bytes in the payload,\\stored after the map in page order.};
+
+  % state key
+  \newcommand{\pskey}[4]{%
+    \node[md cell, minimum width=0.6cm, minimum height=0.4cm, #2,
+      font=\ttfamily\scriptsize] (k) at (7.6, #1) {#3};
+    \node[md label, anchor=west] at ([xshift=1mm]k.east) {#4};}
+  \pskey{-6.8}{md user}{00}{Captured: page bytes stored}
+  \pskey{-7.3}{md plain}{01}{Failed: mapped, unreadable, no data}
+  \pskey{-7.8}{md freed}{10}{Unmapped: gone at read time, no data}
+  \pskey{-8.3}{md freed}{11}{NotResident: never touched, content is zero}
+
+  % encrypted-file note
+  \node[md box, anchor=north west, align=left, text width=16.6cm,
+    font=\sffamily\footnotesize] at (0, -9.0)
+    {\textbf{Encrypted file:} the header is 128 B and the KEM ct follows it.
+     Block 0 up to the last End-of-Extension block is AEAD ciphertext, and
+     the 16 B tag comes last. Every \texttt{prev\_hash} is zero;
+     \texttt{file\_hash} is computed over the plaintext.};
+
+  % ======================= legend =======================
+  \mdLegendItem{0}{-10.5}{md meta}{header: format metadata}
+  \mdLegendItem{4.4}{-10.5}{md user}{captured page}
+  \mdLegendItem{7.4}{-10.5}{md freed}{page without stored data}
+  \draw[md link] (11.6, -10.35) -- (12.3, -10.35);
+  \node[md label, anchor=west] at (12.35, -10.35) {hash link: hashed bytes $\rightarrow$ stored hash};
+  \end{scope}
+\end{tikzpicture}
+\end{document}

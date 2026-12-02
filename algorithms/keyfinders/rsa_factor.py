@@ -26,16 +26,17 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple, Union
 import numpy as np
 
 from memdiver.algorithms.base import AlgorithmResult, AnalysisContext, BaseAlgorithm, Match
-from memdiver.algorithms.keyfinders.rsa_der import (
-    BIT_STRING, RSA_ENCRYPTION_OID, SEQUENCE, modulus_summary, read_integers, read_tlv,
+from memdiver.algorithms.keyfinders.rsa_der import (  # noqa: F401 - re-exported defaults
+    BIT_STRING, DEFAULT_MAX_BITS, DEFAULT_MIN_BITS, RSA_ENCRYPTION_OID, SEQUENCE,
+    modulus_summary, read_integers, read_tlv,
 )
 from memdiver.core.constants import UNKNOWN_KEY
 
 BYTE_ORDERS = ("little", "big")
 DEFAULT_LE_STRIDE = 8
 DEFAULT_BE_STRIDE = 1
-DEFAULT_MIN_BITS = 512
-DEFAULT_MAX_BITS = 8192
+# DEFAULT_MIN_BITS / DEFAULT_MAX_BITS come from rsa_der: ``rsa_min_bits`` and
+# ``rsa_max_bits`` are shared by both RSA finders, so they share one default range.
 DEFAULT_MAX_MODULI = 256
 _SLAB = 1 << 22
 _TOP_LIMB = 8

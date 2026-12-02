@@ -579,6 +579,66 @@ from typing import NamedTuple
 import pytest
 
 from tests import _ssh_chacha_fixtures as F
+from tests.corpus_truth import (  # noqa: F401  the pure checkers, shared with tools/check_corpus_rows.py
+    assert_btf_layouts,
+    assert_dmcrypt_aes192,
+    assert_dmcrypt_ciphers,
+    assert_dmcrypt_keys,
+    assert_dmcrypt_nosymbols,
+    assert_dmcrypt_oracles,
+    assert_ecryptfs_rows,
+    assert_fscrypt_per_file_proof,
+    assert_fscrypt_v1_descriptor,
+    assert_fscrypt_v1_master,
+    assert_keyring_cryptsetup_and_fscrypt,
+    assert_keyring_fekek_token,
+    assert_la57_pslist,
+    assert_lineage_rows,
+    assert_sibling_groups,
+    assert_ssh_msl_slice,
+    assert_ssh_structural,
+    assert_ssh_tier_a_by_pid,
+    assert_wg_go_archive_rows,
+    assert_wireguard_rows,
+    AES192_DEVICES,
+    CIPHER_DEVICES,
+    KEYLOG_LINE,
+    LATE_SESSION_KEYRING,
+    PLANTED_FILES,
+    SIB_SHAPES,
+    SSH3_ORACLES,
+    VVAR_KB,
+    WG_GO_KEYLOG_DIRECTION,
+    WG_GO_KEY_OF,
+    WG_GO_PROVEN_PKT,
+    WG_GO_TRANSPORT_KINDS,
+    WG_TRANSPORT_SLOTS,
+    _assert_dmsetup,
+    _assert_every_planted_ecryptfs_file,
+    _assert_five_level_paging,
+    _assert_inodes_cover_the_planted_files,
+    _assert_lineage_pairs,
+    _assert_private_dirty_equals_smaps,
+    _assert_proc_keys_match,
+    _assert_wg_transport_keys,
+    _assert_wg_transport_row,
+    _fscrypt_entry,
+    _fscrypt_v1_descriptor,
+    _lineage_pairs,
+    _planted,
+    _planted_paths,
+    _proc_keys,
+    _proven_ssh_letters,
+    _sib_groups,
+    _smaps_kb,
+    _ssh3_chacha_rows,
+    _ssh_keys,
+    _wg_go_by_kind,
+    _wg_go_check_against_keylog,
+    _wg_go_check_against_residency,
+    _wg_go_epoch_transport,
+    _wg_go_split_transport,
+)
 
 REPO = Path(__file__).resolve().parents[1]
 PLUGINS = REPO / "vol3plugins"
@@ -1243,19 +1303,12 @@ def _dmcrypt(vols, tree, claim, symbol_dirs, stem=STEM_4LEVEL, env=None):
                        ["linux.dmcrypt", "--export", "dmsetup", "--verbose"], env)
 
 
-def _assert_dmsetup(out: Path, devices: dict) -> None:
-    lines = (out / "dmcrypt.dmsetup.txt").read_text().splitlines()
-    assert sorted(lines) == sorted("%s: %s" % (n, d["dm_table_showkeys"]) for n, d in devices.items())
-
-
 @pytest.mark.parametrize("tree", sorted(TREES))
 def test_C_DM1_dmcrypt_keys_byte_exact(tree, vols, symbol_dirs, claim):
     claim("C-DM1", tree)
     rows, out, _res, truth = _dmcrypt(vols, tree, claim, symbol_dirs)
     devices = {d["name"]: d for d in truth["dmcrypt"]}
-    by_name = {r["Name"]: r for r in rows}
-    assert set(by_name) == set(devices) and len(devices) >= 3
-    assert all(by_name[n]["Key"] == d["volume_key_hex"] for n, d in devices.items())
+    assert_dmcrypt_keys(rows, truth)
     _assert_dmsetup(out, devices)
 
 
@@ -1263,12 +1316,7 @@ def test_C_DM1_dmcrypt_keys_byte_exact(tree, vols, symbol_dirs, claim):
 def test_C_DM2_dmcrypt_oracles(tree, vols, symbol_dirs, claim):
     claim("C-DM2", tree)
     rows, _out, _res, truth = _dmcrypt(vols, tree, claim, symbol_dirs)
-    by_name = {r["Name"]: r for r in rows}
-    for device in truth["dmcrypt"]:
-        row = by_name[device["name"]]
-        expected = (r"O1\+O2(\+O3)?:luks-digest(\+[a-z0-9-]+)?" if device["type"].startswith("luks")
-                    else r"O1\+O3:(pagecache-pair|vfat|ext4|xfs|ntfs|btrfs)")
-        assert row["Status"] == "proven" and re.fullmatch(expected, row["Oracle"]), (device["name"], row["Oracle"])
+    assert_dmcrypt_oracles(rows, truth)
 
 
 @pytest.mark.parametrize("tree", sorted(TREES))
@@ -1286,19 +1334,7 @@ def test_C_DM4_dmcrypt_nosymbols(tree, vols, symbol_dirs, claim):
     claim("C-DM4", tree)
     rows, _out, _res, truth = _on_capture(vols, tree, claim, STEM_4LEVEL, symbol_dirs,
                                           ["linux.dmcrypt", "--nosymbols", "--verbose"])
-    assert rows[0]["Name"] == "mode: nosymbols"
-    proven = {r["Key"]: r for r in rows if r["Status"] == "proven"}
-    luks = {d["volume_key_hex"] for d in truth["dmcrypt"] if d["type"].startswith("luks")}
-    assert luks and set(proven) == luks  # no other key is proven without symbols
-    for key in luks:
-        assert re.fullmatch(r"O1(:key_enc)?\+O2:luks-digest", proven[key]["Oracle"]), proven[key]["Oracle"]
-    for device in truth["dmcrypt"]:
-        if not device["type"].startswith("luks"):  # VeraCrypt: found, never proven without the page cache
-            assert any(r["Key"] == device["volume_key_hex"] and r["Status"].startswith("unverified")
-                       for r in rows), device["name"]
-
-
-AES192_DEVICES = {"gt_luks2_x192": r"O1\+O2\+O3:luks-digest(\+[a-z0-9-]+)?", "gt_plain_x192": r"O1\+O3:pagecache-pair"}
+    assert_dmcrypt_nosymbols(rows, truth)
 
 
 @pytest.mark.parametrize("tree", sorted(TREES))
@@ -1306,28 +1342,13 @@ def test_C_DM5_dmcrypt_aes192_xts(tree, vols, symbol_dirs, claim):
     claim("C-DM5", tree)
     rows, _out, _res, truth = _dmcrypt(vols, tree, claim, symbol_dirs, stem=STEM_V2D)
     devices = {d["name"]: d for d in truth["dmcrypt"]}
-    by_name = {r["Name"]: r for r in rows}
-    assert set(AES192_DEVICES) <= set(devices) and set(by_name) == set(devices)
-    for name, device in devices.items():  # no regression next to the AES-192 volumes
-        assert by_name[name]["Status"] == "proven" and by_name[name]["Key"] == device["volume_key_hex"], name
-    for name, oracle in AES192_DEVICES.items():
-        row = by_name[name]
-        assert int(row["KeySize"]) == 48 == devices[name]["key_bytes"], (name, row["KeySize"])
-        assert re.fullmatch(oracle, row["Oracle"]), (name, row["Oracle"])
+    assert_dmcrypt_aes192(rows, truth)
     nosym, _out, _res, _truth = _on_capture(vols, tree, claim, STEM_V2D, symbol_dirs,
                                             ["linux.dmcrypt", "--nosymbols", "--verbose"])
     luks192 = devices["gt_luks2_x192"]["volume_key_hex"]
     proven = [r for r in nosym if r["Status"] == "proven" and r["Key"] == luks192]
     assert len(proven) == 1 and re.fullmatch(r"O1(:key_enc)?\+O2:luks-digest", proven[0]["Oracle"]), proven
 
-CIPHER_DEVICES = {
-    "gt_luks2_serpent": r"O1\+O2\+O3:luks-digest\+[a-z0-9-]+",
-    "gt_luks2_twofish": r"O1\+O2\+O3:luks-digest\+[a-z0-9-]+",
-    "gt_plain_serpent_cbc": r"O1\+O3:[a-z0-9-]+",
-    "gt_vc_cascade": r"O1\+O3:[a-z0-9-]+:cascade\(3\)",
-    "gt_vc_cascade_1": r"O1\+O3:[a-z0-9-]+:cascade\(3\)",
-    "gt_vc_cascade_2": r"O1\+O3:[a-z0-9-]+:cascade\(3\)",
-}
 
 
 @pytest.mark.parametrize("tree", sorted(TREES))
@@ -1335,14 +1356,7 @@ def test_C_DM6_dmcrypt_serpent_twofish_cascade(tree, vols, symbol_dirs, claim):
     claim("C-DM6", tree)
     rows, _out, _res, truth = _dmcrypt(vols, tree, claim, symbol_dirs, stem=STEM_V2E)
     devices = {d["name"]: d for d in truth["dmcrypt"]}
-    by_name = {r["Name"]: r for r in rows}
-    assert set(CIPHER_DEVICES) <= set(devices) and set(by_name) == set(devices)
-    for name, device in devices.items():  # no regression next to the new ciphers
-        assert by_name[name]["Status"] == "proven" and by_name[name]["Key"] == device["volume_key_hex"], name
-    for name, oracle in CIPHER_DEVICES.items():
-        assert re.fullmatch(oracle, by_name[name]["Oracle"]), (name, by_name[name]["Oracle"])
-    assert [devices["gt_vc_cascade" + s]["cipher"].split("-")[0] for s in ("", "_1", "_2")] == [
-        "serpent", "twofish", "aes"]
+    assert_dmcrypt_ciphers(rows, truth)
     nosym, _out, _res, _truth = _on_capture(vols, tree, claim, STEM_V2E, symbol_dirs,
                                             ["linux.dmcrypt", "--nosymbols", "--verbose"])
     proven = {r["Key"] for r in nosym if r["Status"] == "proven"}
@@ -1352,16 +1366,6 @@ def test_C_DM6_dmcrypt_serpent_twofish_cascade(tree, vols, symbol_dirs, claim):
 
 def _wireguard(vols, tree, claim, symbol_dirs, mode: str):
     return _on_capture(vols, tree, claim, STEM_4LEVEL, symbol_dirs, ["linux.wireguard", "--export", mode])
-
-
-WG_TRANSPORT_SLOTS = ("current", "previous", "next")
-
-
-def _assert_wg_transport_row(row: dict) -> None:
-    """A transport row is ``proven`` only via O_pkt (packet residue) or ``unverified``; never ``conflict``."""
-    assert row["Status"] in ("proven", "unverified"), (row["Slot"], row["Status"], row["Verified"])
-    if row["Status"] == "proven":
-        assert "O_pkt(" in row["Verified"], (row["Slot"], row["Verified"])
 
 
 @pytest.mark.parametrize("tree", sorted(TREES))
@@ -1393,16 +1397,7 @@ def test_C_WG2_wireguard_handshake_state(tree, vols, symbol_dirs, claim):
         [got] = [r for r in report if r["public_key"] == interface["public_key_b64"]]
         [peer] = [p for p in got["peers"] if p["public_key"] == expected["public_key_b64"]]
         assert peer["handshake_state"] == "created_initiation" and peer["checks"]["O_ck"] == "pass"
-    psk_rows = [r for r in rows if r["Slot"] == "handshake" and r["PSK"] != "(none)"]
-    assert psk_rows and all("PSK:bound-to-proven-peer" in r["Verified"] for r in psk_rows)
-    transport = [r for r in rows if r["Slot"] in WG_TRANSPORT_SLOTS]
-    assert transport
-    for row in transport:
-        _assert_wg_transport_row(row)
-
-
-KEYLOG_LINE = re.compile(r"^(LOCAL_STATIC_PRIVATE_KEY|REMOTE_STATIC_PUBLIC_KEY|LOCAL_EPHEMERAL_PRIVATE_KEY"
-                         r"|PRESHARED_KEY) = ([A-Za-z0-9+/]{43}=)$")
+    assert_wireguard_rows(rows, truth)
 
 
 @pytest.mark.parametrize("tree", sorted(TREES))
@@ -1423,22 +1418,6 @@ def test_C_WG3_wireguard_keylog_export(tree, vols, symbol_dirs, claim):
     assert {m.group(2) for m in parsed if m.group(1) == "REMOTE_STATIC_PUBLIC_KEY"} <= peers
     entries = json.loads((out / "wireguard.wg-transport.json").read_text())["keypairs"]
     _assert_wg_transport_keys(entries)
-
-
-def _assert_wg_transport_keys(entries: list) -> None:
-    """``wg-transport.json``: a key only where its direction is ``proven``; each key held equals the
-    mirror keypair's (local/remote index swapped, both ends in one image) opposite-direction key."""
-    by_indices = {(e["local_index"], e["remote_index"]): e for e in entries}
-    held = 0
-    for entry in entries:
-        for direction, opposite in (("send", "recv"), ("recv", "send")):
-            key = entry[direction + "_key"]
-            assert (key is not None) == (entry[direction + "_status"] == "proven"), (entry["slot"], direction)
-            if key is not None:
-                mirror = by_indices[(entry["remote_index"], entry["local_index"])]
-                assert mirror[opposite + "_key"] == key, (entry["slot"], direction)
-                held += 1
-    assert held, "no transport key proven: the current slot carries packet residue on every capture"
 
 
 def _fake_transport_entries(a_send: str, b_recv: str) -> list:
@@ -1626,38 +1605,6 @@ def test_C_WG4_lime_reader_and_independent_tag_check(tmp_path):
         _lime_segments(tmp_path / "bad.lime")
 
 
-def _proc_keys(text: str) -> dict:
-    """Parse the type and full description of each key serial.
-
-    Drop the final ``: `` suffix that carries the snapshot-specific
-    count, length, or algorithm.
-    """
-    rows = {}
-    for line in text.splitlines():
-        fields = line.split(None, 8)
-        rows[fields[0]] = (fields[7], fields[8].rsplit(": ", 1)[0])
-    return rows
-
-
-#: Keyrings the kernel creates per login session / per uid; keys of logins after the guest's
-#: ``/proc/keys`` snapshot (the ssh sessions of the capture) appear only in the dump.
-LATE_SESSION_KEYRING = re.compile(r"^_(ses|uid\.\d+|uid_ses\.\d+)$")
-
-
-def _assert_proc_keys_match(expected: dict, mine: dict) -> None:
-    """The dump's keys equal the guest's ``/proc/keys``: same type and FULL description for every
-    serial both have; at most 2 of the guest's keys gone (garbage-collected before the dump); every
-    extra row of the plugin is a session/uid keyring of a later login, listed in the message."""
-    missing = sorted((s, expected[s]) for s in expected if s not in mine)
-    extra = sorted((s, mine[s]) for s in mine if s not in expected)
-    differ = sorted((s, expected[s], mine[s]) for s in expected if s in mine and mine[s] != expected[s])
-    print("C-KR1 /proc/keys: %d guest keys, %d plugin rows; missing %s; extra %s" % (
-        len(expected), len(mine), missing, extra))
-    assert not differ, differ
-    assert len(missing) <= 2, missing
-    assert all(kind == "keyring" and LATE_SESSION_KEYRING.match(desc) for _s, (kind, desc) in extra), extra
-
-
 @pytest.mark.parametrize("tree", sorted(TREES))
 def test_C_KR1_keyring(tree, vols, symbol_dirs, claim):
     claim("C-KR1", tree)
@@ -1670,14 +1617,7 @@ def test_C_KR1_keyring(tree, vols, symbol_dirs, claim):
     with tarfile.open(tarball) as archive:
         expected = _proc_keys(archive.extractfile("artefacts/proc_keys.txt").read().decode())
     _assert_proc_keys_match(expected, _proc_keys((out / "keyring.proc_keys.txt").read_text()))
-    ecryptfs = truth["ecryptfs"][0]
-    tok = [r for r in rows if r["Description"] == ecryptfs["fekek_signature"]]
-    assert len(tok) == 1 and tok[0]["Status"] == "proven" and tok[0]["Payload"].startswith(ecryptfs["fekek_hex"][:64])
-
-
-def _fscrypt_v1_descriptor(raw_hex: str) -> str:
-    """``SHA-512(SHA-512(raw))[:8]`` with hashlib (independent of the plugins)."""
-    return hashlib.sha512(hashlib.sha512(bytes.fromhex(raw_hex)).digest()).digest()[:8].hex()
+    assert_keyring_fekek_token(rows, truth)
 
 
 @pytest.mark.parametrize("tree", sorted(TREES))
@@ -1685,24 +1625,12 @@ def test_C_KR2_keyring_cryptsetup_and_fscrypt_logon_keys(tree, vols, symbol_dirs
     claim("C-KR2", tree)
     rows, _out, _res, truth = _on_capture(vols, tree, claim, STEM_V2B, symbol_dirs,
                                           ["linux.keyring", "--verbose"])
+    assert_keyring_cryptsetup_and_fscrypt(rows, truth)
     [luks2] = [d for d in truth["dmcrypt"] if d.get("keyring_vk")]
-    vk = luks2["keyring_vk"]
-    assert vk["payload_matches_volume_key"] is True
-    [row] = [r for r in rows if r["Description"] == vk["description"]]
-    uuid = vk["description"][len("cryptsetup:"):-len("-d0")]
-    assert (row["Type"], row["Status"]) == (vk["type"], "proven")
-    assert row["Semantics"] == "dmcrypt-volume-key uuid=%s seg=0 512bit [dmcrypt-cross]" % uuid
-    assert row["Payload"] == luks2["volume_key_hex"]
+    row = [r for r in rows if r["Description"] == luks2["keyring_vk"]["description"]][0]
     dm_rows, _o, _r, _t = _dmcrypt(vols, tree, claim, symbol_dirs, stem=STEM_V2B)
     [dm_row] = [r for r in dm_rows if r["Name"] == luks2["name"]]
     assert (dm_row["Status"], dm_row["Key"]) == ("proven", row["Payload"])
-    v1 = _fscrypt_entry(truth["fscrypt"], "v1")
-    logon = v1["legacy_logon_key"]
-    [frow] = [r for r in rows if r["Description"] == logon["description"]]
-    assert logon["description"] == "fscrypt:" + v1["key_ref_hex"] == "fscrypt:" + _fscrypt_v1_descriptor(
-        v1["master_key_hex"])
-    assert (frow["Type"], frow["Status"], frow["Payload"]) == ("logon", "proven", v1["master_key_hex"])
-    assert frow["Semantics"] == "fscrypt-v1-master desc=%s mode=1 size=64 [fscrypt-desc]" % v1["key_ref_hex"]
 
 
 @pytest.mark.parametrize("tree", sorted(TREES))
@@ -1710,20 +1638,7 @@ def test_C_FS4_fscrypt_v1_descriptor_cross_check(tree, vols, symbol_dirs, claim)
     claim("C-FS4", tree)
     rows, _out, _res, truth = _on_capture(vols, tree, claim, STEM_V2B, symbol_dirs,
                                           ["linux.fscrypt", "--export", "json"])
-    entry = _fscrypt_entry(truth["fscrypt"], "v1")
-    assert entry["descriptor_derived"] is True
-    assert entry["key_ref_hex"] == _fscrypt_v1_descriptor(entry["master_key_hex"])
-    row = {r["KeyRef"]: r for r in rows}[entry["key_ref_hex"]]
-    assert (row["KeyHex"], row["Proven"]) == (entry["master_key_hex"], "oracle:descriptor+per-file-schedule")
-
-
-#: ``write_sample_files`` of tools/vol3_capture/secrets_stage.sh: the files the guest planted in every
-#: target (fscrypt v1/v2, eCryptfs, LUKS, ...). v2b's ``samples.sha256`` lists the same four per target.
-PLANTED_FILES = ("gt_{label}_1.txt", "gt_{label}_2.txt", "gt_{label}_3.txt", "gt_{label}_blob.bin")
-
-
-def _planted(label: str) -> set:
-    return {name.format(label=label) for name in PLANTED_FILES}
+    assert_fscrypt_v1_descriptor(rows, truth)
 
 
 def _capture_tool(name: str):
@@ -1753,13 +1668,6 @@ def _assert_v2_midstates(midstates: dict, entry: dict) -> None:
     assert rig.hmac_sha512_midstates(ipad, opad, info + b"\x01")[:16].hex() == entry["key_ref_hex"]
 
 
-def _assert_inodes_cover_the_planted_files(row: dict) -> tuple:
-    """``Inodes`` m/n: every checked inode matched, and at least the planted files were checked."""
-    matched, checked = map(int, row["Inodes"].split("/"))
-    assert checked >= len(PLANTED_FILES) and matched == checked, row["Inodes"]
-    return matched, checked
-
-
 def _fscrypt(vols, tree, claim, symbol_dirs):
     rows, out, _res, truth = _on_capture(vols, tree, claim, STEM_4LEVEL, symbol_dirs,
                                          ["linux.fscrypt", "--export", "json"])
@@ -1767,18 +1675,11 @@ def _fscrypt(vols, tree, claim, symbol_dirs):
     return {r["KeyRef"]: r for r in rows}, report, truth["fscrypt"]
 
 
-def _fscrypt_entry(truth: list, version: str) -> dict:
-    [entry] = [e for e in truth if e["policy_version"] == version]
-    return entry
-
-
 @pytest.mark.parametrize("tree", sorted(TREES))
 def test_C_FS1_fscrypt_v1_master_key(tree, vols, symbol_dirs, claim):
     claim("C-FS1", tree)
     rows, _report, truth = _fscrypt(vols, tree, claim, symbol_dirs)
-    entry = _fscrypt_entry(truth, "v1")
-    row = rows[entry["key_ref_hex"]]
-    assert (row["KeyHex"], row["Proven"]) == (entry["master_key_hex"], "oracle:per-file-schedule")
+    assert_fscrypt_v1_master(list(rows.values()), {"fscrypt": truth})
 
 
 @pytest.mark.parametrize("tree", sorted(TREES))
@@ -1794,13 +1695,7 @@ def test_C_FS2_fscrypt_v2_identifier(tree, vols, symbol_dirs, claim):
 def test_C_FS3_fscrypt_per_file_proof_complete(tree, vols, symbol_dirs, claim):
     claim("C-FS3", tree)
     rows, _report, truth = _fscrypt(vols, tree, claim, symbol_dirs)
-    assert {e["policy_version"] for e in truth} == {"v1", "v2"}
-    for entry in truth:
-        row = rows[entry["key_ref_hex"]]
-        assert (row["Policy"], row["Device"], row["FsType"], row["Offsets"]) == (
-            entry["policy_version"], Path(entry["loop_device"]).name, "ext4", "isf")
-        assert row["Modes"] == "%s/%s %s" % (entry["contents_mode"], entry["filenames_mode"], entry["flags"])
-        _assert_inodes_cover_the_planted_files(row)
+    assert_fscrypt_per_file_proof(list(rows.values()), {"fscrypt": truth})
 
 
 @pytest.mark.parametrize("tree", sorted(TREES))
@@ -1808,22 +1703,8 @@ def test_C_EC1_ecryptfs(tree, vols, symbol_dirs, claim):
     claim("C-EC1", tree)
     rows, out, _res, truth = _on_capture(vols, tree, claim, STEM_4LEVEL, symbol_dirs,
                                          ["linux.ecryptfs", "--export", "json"])
-    expected = truth["ecryptfs"][0]
-    assert rows and all(r["Proven"].startswith("oracle:ecryptfs-root-iv+tfm-schedule") for r in rows)
-    assert all((r["Mount"], r["Source"], r["Offsets"]) == (expected["mountpoint"], expected["lower_dir"], "isf")
-               for r in rows)
-    assert all(r["KeySigs"] == expected["fekek_signature"] and "keyring proven" in r["MountAuthTok"]
-               and r["MountAuthTok"].startswith(expected["fekek_signature"] + " fekek") for r in rows)
+    assert_ecryptfs_rows(rows, truth)
     assert len(json.loads((out / "ecryptfs.json").read_text())["files"]) == len(rows)
-    _assert_every_planted_ecryptfs_file(rows, expected)
-
-
-def _assert_every_planted_ecryptfs_file(rows: list, expected: dict) -> None:
-    """One row per file the guest planted (upper path and lower path), no more."""
-    names = sorted(r["Path"].rsplit("/", 1)[-1] for r in rows)
-    assert names == sorted(_planted("ecryptfs")), names
-    assert all(r["Path"].startswith(expected["mountpoint"] + "/") for r in rows)
-    assert sorted(r["LowerPath"] for r in rows) == sorted(expected["lower_dir"] + "/" + n for n in names)
 
 
 def aes_ecb_decrypt(key: bytes, data: bytes) -> bytes:
@@ -1880,21 +1761,11 @@ def test_C_EC2_ecryptfs_tag3_and_exports(tree, stem, vols, symbol_dirs, claim):
         assert aes_ecb_decrypt(fekek[:size], _ecryptfs_wrapped_fek(header))[:size].hex() == row["KeyHex"]
 
 
-def _assert_five_level_paging(truth: dict, pslist_rows: list) -> None:
-    """Check five-level paging against sidecar and image evidence."""
-    paging = truth["kernel"]["paging"]
-    assert (paging["page_table_levels"], paging["mmap_above_47bit"]) == (5, True), paging
-    assert min(r["OFFSET (V)"] for r in pslist_rows) >= 1 << 48
-
-
 @pytest.mark.parametrize("tree", sorted(TREES))
 def test_C_LA57_five_level_paging(tree, vols, symbol_dirs, claim):
     claim("C-LA57", tree)
     rows, _out, _res, truth = _on_capture(vols, tree, claim, STEM_LA57, symbol_dirs, ["linux.pslist"])
-    _assert_five_level_paging(truth, rows)
-    assert len(rows) >= 100
-    daemon_pids = {int(pid) for pid in str(truth["gocryptfs"][0]["daemon_pids"]).replace(",", " ").split()}
-    assert daemon_pids and daemon_pids <= {r["PID"] for r in rows}
+    assert_la57_pslist(rows, truth)
     dm_rows, out, _res, _truth = _dmcrypt(vols, tree, claim, symbol_dirs, stem=STEM_LA57)
     devices = {d["name"]: d for d in truth["dmcrypt"]}
     assert {r["Name"]: (r["Key"], r["Status"]) for r in dm_rows} == {
@@ -1910,16 +1781,6 @@ def test_C_LA57_five_level_check_rejects_a_four_level_capture():
     for truth, task_va in ((four, 0x130CE6D80390000), (la57, 0x8D35489C8000)):
         with pytest.raises(AssertionError):
             _assert_five_level_paging(truth, [{"OFFSET (V)": task_va}])
-
-
-def _planted_paths(truth: dict) -> set:
-    """Every file ``write_sample_files`` planted, as the guest path: dm-crypt and gocryptfs under
-    their mount points, fscrypt in each policy directory, eCryptfs in the upper (decrypted) mount."""
-    targets = [(d["mountpoint"], d["name"][len("gt_"):]) for d in truth["dmcrypt"]]
-    targets += [(f["directory"], "fscrypt_" + f["policy_version"]) for f in truth["fscrypt"]]
-    targets += [(e["mountpoint"], "ecryptfs") for e in truth["ecryptfs"]]
-    targets += [(g["mountpoint"], "gocryptfs") for g in truth["gocryptfs"]]
-    return {"%s/%s" % (directory, name) for directory, label in targets for name in _planted(label)}
 
 
 @pytest.mark.parametrize("tree", sorted(TREES))
@@ -2117,15 +1978,7 @@ def _la57_btf_layouts(run, truth, stem):
     shape, compared = [], 0
     for module in ("wireguard", "dm_crypt"):
         rows, _out, _res = run(["linux.btf_layouts", "--module", module])
-        layouts = {}
-        for row in rows:
-            layouts.setdefault(row["Struct"], {})[row["Member"]] = row["Offset"]
-        for name in set(layouts) & set(truth["btf_offsets"]):
-            pahole = truth["btf_offsets"][name]
-            assert layouts[name]["(sizeof)"] == pahole["size"], name
-            assert all(layouts[name][m] == info["offset"] for m, info in pahole["members"].items()
-                       if m in layouts[name]), name
-            compared += 1
+        compared += assert_btf_layouts(rows, truth)
         shape += sorted((r["Module"], r["Struct"], r["Member"], r["Offset"], r["Size"], r["Type"], r["Method"])
                         for r in rows)
     assert compared
@@ -2226,51 +2079,17 @@ K_DROPPED = ("paramiko",)
 ENCODED_K_GONE = (("paramiko", "client"),)
 
 
-def _ssh_keys(rows, pid, tier):
-    return {r["Direction"]: r["KeyHex"] for r in rows
-            if r["PID"] == pid and r["Tier"] == tier and r["Kind"].startswith("key")}
-
-
 @pytest.mark.parametrize("stem", [STEM_4LEVEL, STEM_LA57], ids=["4level", "la57"])
 @pytest.mark.parametrize("tree", sorted(TREES))
 def test_C_SSH1_openssh_and_dropbear_structural(tree, stem, vols, symbol_dirs, claim):
     claim("C-SSH1", tree)
     rows, _out, _res, truth = _on_capture(vols, tree, claim, stem, symbol_dirs, [SSH_PLUGIN])
-    sessions = {s["server"]: s for s in truth["ssh"]}
-    openssh, dropbear = sessions["openssh"], sessions["dropbear"]
-    client = _ssh_keys(rows, openssh["client_pid"], "B")
-    assert sorted(client) == ["c2s", "s2c"] and all(len(k) == 128 for k in client.values())
-    servers = {r["PID"] for r in rows if r["Process"] == "sshd" and _ssh_keys(rows, r["PID"], "B") == client}
-    assert servers, "no sshd process holds the client's keys"
-    cipher = openssh["cipher_c2s"].split()[0]
-    assert {r["Cipher"] for r in rows if r["PID"] == openssh["client_pid"]} == {cipher}
-    db_client = _ssh_keys(rows, dropbear["client_pid"], "B")
-    db_server = _ssh_keys(rows, int(dropbear["server_pids"]), "C")
-    assert sorted(db_client) == ["c2s", "s2c"] and db_server == db_client
-    ssh_pids = {openssh["client_pid"], dropbear["client_pid"], int(dropbear["server_pids"])} | servers
-    mine = [r for r in rows if r["PID"] in ssh_pids]
-    chacha = _ssh3_chacha_rows(mine)
-    assert chacha and all(r["Proven"] in SSH3_ORACLES for r in chacha), [
-        (r["PID"], r["Proven"]) for r in chacha if r["Proven"] not in SSH3_ORACLES]
-    assert all(r["Proven"] == "unverified" for r in mine if r not in chacha)
+    client = assert_ssh_structural(rows, truth)
+    openssh = {s["server"]: s for s in truth["ssh"]}["openssh"]
     by_pid, _o, _r = _tree(vols, tree, claim).run(
         _capture(stem)[0][".lime"], [SSH_PLUGIN, "--pid", str(openssh["client_pid"])],
         symbols=symbol_dirs(stem))
     assert _ssh_keys(by_pid, openssh["client_pid"], "B") == client
-
-
-def _proven_ssh_letters(rows, keys):
-    """``{letter}`` of proven rows; asserts each proven key equals ``keys[letter]``."""
-    letters = set()
-    for row in rows:
-        if row["Proven"] != "oracle:ssh-kdf-consistency":
-            continue
-        assert row["Tier"] == "A"
-        letter = row["Kind"].split("/")[-1]
-        # exact: same bytes and the length the implementation used (not a prefix)
-        assert row["KeyHex"] == keys[letter].lower() and row["Length"] * 2 == len(keys[letter]), letter
-        letters.add(letter)
-    return letters
 
 
 @pytest.mark.parametrize("impl", ["libssh", "wolfssh"])
@@ -2305,11 +2124,7 @@ def test_C_SSH1_tier_a_on_msl_slices(tree, session, vols, claim):
     for proc in truth if isinstance(truth, list) else [truth]:
         rows, _out, _res = vol.run(session / proc.get("msl_small", proc["msl"]), [SSH_PLUGIN])
         claim.version(vol.version)
-        # was `in K_DROPPED` (every Paramiko slice: no proof); the encoded-K locator proves the server slice now
-        if (proc["implementation"], proc["role"]) in ENCODED_K_GONE:   # no K at all: a proof would be false
-            assert not [r for r in rows if r["Proven"] == "oracle:ssh-kdf-consistency"]
-            continue
-        assert len(_proven_ssh_letters(rows, proc["keys"])) >= 2, (session.name, proc["role"])
+        assert_ssh_msl_slice(rows, proc)
 
 
 @pytest.mark.parametrize("tree", sorted(TREES))
@@ -2319,18 +2134,10 @@ def test_C_SSH2_x86_full_image_libssh_tier_a_by_pid(tree, vols, symbol_dirs, cla
     files, truth = _capture(STEM_V2B)
     session = truth["ssh_tier_a"][0]
     assert session["implementation"] == "libssh"
-    pid = session["pid"]
-    rows, _out, _res = vol.run(files[".lime"], [SSH_PLUGIN, "--pid", str(pid)],
+    rows, _out, _res = vol.run(files[".lime"], [SSH_PLUGIN, "--pid", str(session["pid"])],
                                symbols=symbol_dirs(STEM_V2B))
     claim.version(vol.version)
-    assert "".join(sorted(_proven_ssh_letters(rows, session["keys"]))) == "ABCDEF"
-    proven = [r for r in rows if r["Proven"] == "oracle:ssh-kdf-consistency"]
-    assert {r["PID"] for r in proven} == {pid} and {r["Scope"] for r in proven} == {"process:%d" % pid}
-    named = {r["Kind"].split("/")[-1]: r["Cipher"] for r in proven}
-    assert named == {"A": session["cipher_c2s"], "B": session["cipher_s2c"],
-                     "C": session["cipher_c2s"], "D": session["cipher_s2c"],
-                     "E": session["mac_c2s"], "F": session["mac_s2c"]}
-    assert all(r["Detail"].endswith("lengths: negotiated(libssh)") for r in proven)
+    assert_ssh_tier_a_by_pid(rows, truth)
     peer, _out, _res = vol.run(files[".lime"], [SSH_PLUGIN, "--pid", str(session["server_pid"])],
                                symbols=symbol_dirs(STEM_V2B))
     assert session["server_implementation"] in K_DROPPED
@@ -2417,39 +2224,6 @@ def test_C_SSH2_wireshark_shared_secret_export_by_pid(tree, vols, symbol_dirs, c
 
 
 WG_GO_PLUGIN = "memdiver.wireguard_go.WireGuardGo"
-WG_GO_KEY_OF = {"static-private": "static_private", "peer-public": "peer_public",
-                "ephemeral-private": "ephemeral_private", "send": "send", "receive": "receive"}
-
-
-def _wg_go_by_kind(rows) -> dict:
-    """``{kind: [(key hex, Proven, Address)]}`` of a WireGuardGo table."""
-    found = {}
-    for row in rows:
-        found.setdefault(row["Kind"], []).append(
-            (base64.b64decode(row["Key"]).hex(), row["Proven"], row["Address"]))
-    return found
-
-
-WG_GO_TRANSPORT_KINDS = ("send", "receive")
-WG_GO_PROVEN_PKT = "oracle:packet-residue"
-WG_GO_KEYLOG_DIRECTION = {"send": "WG_SEND_KEY_EPOCH%d", "receive": "WG_RECV_KEY_EPOCH%d"}
-
-
-def _wg_go_epoch_transport(keylog_text: str, epoch: int = 0) -> dict:
-    """``{"send": hex, "receive": hex}`` of one epoch of a rig keylog (``<date> <time> NAME: hex``)."""
-    named = {}
-    for line in keylog_text.splitlines():
-        parts = line.split()
-        if len(parts) >= 4 and parts[2].endswith(":"):
-            named[parts[2][:-1]] = parts[3].lower()
-    return {kind: named[name % epoch] for kind, name in WG_GO_KEYLOG_DIRECTION.items()
-            if name % epoch in named}
-
-
-def _wg_go_split_transport(rows) -> tuple:
-    """``(transport rows, the other rows)`` of a WireGuardGo table, in table order."""
-    transport = [r for r in rows if r["Kind"] in WG_GO_TRANSPORT_KINDS]
-    return transport, [r for r in rows if r["Kind"] not in WG_GO_TRANSPORT_KINDS]
 
 
 def _wg_go_keylog(out: Path) -> list:
@@ -2569,49 +2343,7 @@ def test_C_WGGO1_static_key_proven_on_every_archive_run(tree, session, vols, wg_
     run, role = session
     rows, _out, _res = vol.run(wg_go_slices(run, role), [WG_GO_PLUGIN])
     claim.version(vol.version)
-    found = _wg_go_by_kind(rows)
-    if _wg_go_corpus.keylog_path(run, role).is_file():
-        _wg_go_check_against_keylog(found, run, role)
-    else:  # published archive: no keylog, the residency report's sha256 prefixes are the truth
-        _wg_go_check_against_residency(found, run, role)
-    assert {r["Locator"] for r in rows if r["Kind"] == "peer-public"} == {"device_backpointer"}
-    assert not [r for r in rows if r["Proven"] == "rejected"]
-    assert not [r for r in rows if r["Kind"] in WG_GO_TRANSPORT_KINDS
-                and r["Proven"] in ("rejected", "conflict", "unverified")]
-
-
-def _wg_go_check_against_keylog(found: dict, run: Path, role: str) -> None:
-    """C-WGGO1 corpus row, keylog present: static, peer and epoch-0 transport keys byte-exact."""
-    from tests import _wg_go_corpus
-
-    truth = _wg_go_corpus.ground_truth(run, role)
-    assert [k for k, p, _a in found["static-private"] if p == "oracle:x25519-pubkey"] == [
-        truth["static_private"].hex()]
-    assert [k for k, p, _a in found["peer-public"] if p == "oracle:x25519-dh-consistency"] == [
-        truth["peer_public"].hex()]
-    epoch0 = _wg_go_epoch_transport(_wg_go_corpus.keylog_path(run, role).read_text())
-    assert sorted(epoch0) == sorted(WG_GO_TRANSPORT_KINDS)
-    for kind in WG_GO_TRANSPORT_KINDS:
-        assert [(k, p) for k, p, _a in found.get(kind, [])] == [(epoch0[kind], WG_GO_PROVEN_PKT)], kind
-        assert bytes.fromhex(epoch0[kind]) in truth["transport"]
-
-
-def _wg_go_check_against_residency(found: dict, run: Path, role: str) -> None:
-    """C-WGGO1 corpus row, no keylog: the same keys matched by the residency report's
-    ``sha256_prefix`` (SHA-256 of the found key bytes, first 16 hex digits)."""
-    from tests import _wg_go_corpus
-
-    digests = _wg_go_corpus.truth_digests(run, role)
-
-    def proven_digests(kind: str, label: str) -> list:
-        return [_wg_go_corpus.sha256_prefix(bytes.fromhex(k)) for k, p, _a in found.get(kind, [])
-                if p == label]
-
-    assert proven_digests("static-private", "oracle:x25519-pubkey") == [digests["static_private"]]
-    assert proven_digests("peer-public", "oracle:x25519-dh-consistency") == [digests["peer_public"]]
-    for kind in WG_GO_TRANSPORT_KINDS:
-        assert [p for _k, p, _a in found.get(kind, [])] == [WG_GO_PROVEN_PKT], kind
-        assert proven_digests(kind, WG_GO_PROVEN_PKT) == [digests[kind]], kind
+    assert_wg_go_archive_rows(rows, run, role)
 
 
 def test_wg_go_transport_checkers_self_test():
@@ -2765,31 +2497,6 @@ def test_C_MOUNT1_recovered_keys_open_the_real_containers(tree, vols, symbol_dir
 # --------------------------------------------------------------------------- C-SIB1 (page sharing)
 
 PAGESHARING_PLUGIN = "memdiver.page_sharing.PageSharing"
-SIB_SHAPES = {"dropbear": "forked", "gocryptfs": "independent", "openssh": "mixed"}
-VVAR_KB = 4  # the PFNMAP [vvar] page: walked and counted in RssKB, skipped by smaps
-
-
-def _sib_groups(truth) -> dict:
-    groups = {}
-    for record in truth["siblings"]:
-        groups.setdefault(record["group"], []).append(record)
-    return groups
-
-
-def _smaps_kb(record) -> dict:
-    lines = record["smaps_rollup_text"].splitlines()[1:]
-    return {k: int(v.split()[0]) for k, v in (line.split(":", 1) for line in lines)}
-
-
-def _assert_private_dirty_equals_smaps(rows, records) -> None:
-    by_pid = {r["PID"]: r for r in rows}
-    for record in records:
-        row, kernel = by_pid[record["pid"]], _smaps_kb(record)
-        print("C-SIB1 pid %5d %-9s %-8s private_dirty %5d/%5d kB rss %6d/%6d kB private %.2f%%" % (
-            record["pid"], record["group"], record["role"], row["PrivateDirtyKB"],
-            kernel["Private_Dirty"], row["RssKB"], kernel["Rss"], row["PrivatePct"]))
-        assert row["PrivateDirtyKB"] == kernel["Private_Dirty"], record["pid"]
-        assert row["RssKB"] == kernel["Rss"] + VVAR_KB, record["pid"]
 
 
 def _private_at(document, pid: int, va: int):
@@ -2841,20 +2548,8 @@ def test_C_SIB1_pagesharing_comm_selection_finds_the_three_identities(tree, vols
     rows, _out, _res, _truth = _on_capture(vols, tree, claim, STEM_V2B, symbol_dirs,
                                            [PAGESHARING_PLUGIN, "--comm", "dropbear", "sshd",
                                             "gocryptfs", "--group"])
-    found = {}
-    for row in rows:
-        found.setdefault(row["Group"], []).append(row)
-    print("C-SIB1 --comm: %d groups (single-member groups and older lineage trees included)" % len(found))
-    for name, records in _sib_groups(truth).items():
-        members = {r["pid"] for r in records}
-        for pid in members:  # every sidecar member is in exactly one group
-            assert len([g for g in found.values() if pid in {r["PID"] for r in g}]) == 1, (name, pid)
-        (group,) = [g for g in found.values() if members & {r["PID"] for r in g}]
-        assert members <= {r["PID"] for r in group}, name
-        assert {r["Shape"] for r in group} == {SIB_SHAPES[name]}, name
-        assert {r["BuildId"] for r in group} == {records[0]["build_id"][:16]}, name
-        print("C-SIB1 --comm group %-9s %d members, shape %s" % (name, len(group), group[0]["Shape"]))
-        _assert_private_dirty_equals_smaps(group, records)
+    print("C-SIB1 --comm: %d distinct sibling groups" % len({r["Group"] for r in rows}))
+    assert_sibling_groups(rows, truth)
 
 
 # C-SIB1 on the LA57 capture v2c: the same 17 sibling records and 38 ground-truth frames as v2b on
@@ -2934,32 +2629,14 @@ def test_C_SIB1_pagesharing_comm_selection_finds_the_three_identities_on_la57(
 LINEAGE_COMM = "lineage_idle"
 
 
-def _lineage_pairs(rows) -> dict:
-    """``{(pid, peer pid): (relation, decided by)}`` of ``--pairs`` rows, lower pid first."""
-    return {tuple(sorted((r["PID"], r["PeerPID"]))): (r["Relation"], r["DecidedBy"]) for r in rows}
-
-
-def _assert_lineage_pairs(found: dict, expected: dict, relation: dict) -> None:
-    """Check the expected process pairs, their relations, and their evidence."""
-    assert set(found) == set(expected), sorted(set(found) ^ set(expected))
-    for key, (want, _same_random) in sorted(expected.items()):
-        got, decided_by = found[key]
-        print("C-SIB2 pair %5d-%-5d %-11s %-14s decided by %s" % (key + (want, got, decided_by)))
-        assert got == relation[want], (key, want, got)
-        assert decided_by != "none", key
-
-
 @pytest.mark.parametrize("tree", sorted(TREES))
 def test_C_SIB2_lineage_pairs_match_the_guest_ground_truth(tree, vols, symbol_dirs, claim):
     claim("C-SIB2", tree)
     _tree(vols, tree, claim)
     _files, truth = _capture(STEM_V2C)
-    from tests.test_sibling_lineage_real import PAIRS, RELATION, lineage_truth
-    expected = lineage_truth(truth["lineage_cases"])["pairs"]
-    assert len(expected) == PAIRS
     rows, _out, _res, _truth = _on_capture(vols, tree, claim, STEM_V2C, symbol_dirs,
                                            [PAGESHARING_PLUGIN, "--comm", LINEAGE_COMM, "--pairs"])
-    _assert_lineage_pairs(_lineage_pairs(rows), expected, RELATION)
+    assert_lineage_rows(rows, truth)
 
 
 def test_lineage_pair_check_rejects_a_wrong_relation_and_an_undecided_pair():
@@ -3701,8 +3378,6 @@ def test_C_SIB4_plugin_learned_in_one_image_proves_another(tree, stem, impl, vol
         _assert_sib4_cross_ssh(vol, sib4, _sib4_plugin(sib4, vols, vol, impl), impl)
 
 
-
-
 # --------------------------------------------------------------------------- C-MSL5 (R14)
 
 #: (name, subject pid, the sibling group its share classes are relative to) on capture v2b.
@@ -4304,14 +3979,8 @@ def test_ext1_ssh_key_set_ignores_direction_and_proof():
 
 # --------------------------------------------------------------------------- C-SSH3 (ChaCha, memory only)
 
-#: A proof the image's own memory gives (no ground truth, no packet capture, no key log).
-SSH3_ORACLES = ("oracle:derived-state", "oracle:packet-residue")
 SSH3_ROLES = {"ssh": "OpenSSH client", "sshd": "sshd", "dropbear": "Dropbear"}
 SSH3_STEMS = (STEM_4LEVEL, STEM_LA57, STEM_V2B, STEM_V2C)
-
-
-def _ssh3_chacha_rows(rows) -> list:
-    return [r for r in rows if r["Cipher"].startswith("chacha20") and r["Kind"].startswith("key")]
 
 
 def _ssh3_keys_by_pid(rows) -> dict:

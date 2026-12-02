@@ -166,3 +166,4 @@ You can also name the method. MemDiver does not store a passphrase.
 - [Block consensus engine](block_consensus.md)
 - [Heap architecture](../architecture/heap.md)
 - [Adding an allocator](../contributing/adding_allocator.md)
+- [Allocator internals](index.md#allocator-internals) for layout details and sources by allocator.

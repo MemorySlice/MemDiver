@@ -13,6 +13,10 @@ describe("errorCodeHint", () => {
     expect(hint).toContain("MEMDIVER_ALLOWED_ROOTS");
   });
 
+  it("explains the refusal of an in-process read of an image view", () => {
+    expect(errorCodeHint("image_view_no_address_space")).toContain("Vol3 tab");
+  });
+
   it("is null for a missing, empty or unknown code", () => {
     expect(errorCodeHint(undefined)).toBeNull();
     expect(errorCodeHint(null)).toBeNull();

@@ -1,5 +1,6 @@
 """T3.2: ``rsa_der``, ``rsa_factor``, ``pem_scan`` and ``entropy_window`` key finders."""
 
+import math
 import mmap
 import random
 from functools import lru_cache
@@ -95,6 +96,96 @@ def test_rsa_der_rejects_corrupted_and_noise():
 def test_rsa_der_min_bits_filters():
     buf = _embed(_key(1024).private_bytes(*PKCS1), 100)
     assert find_rsa_private_der(buf, min_bits=2048) == []
+
+
+# --- small keys: the modulus INTEGER uses a short-form DER length -----------------
+# ``cryptography`` refuses to generate keys below 1024 bits, so these tests build the
+# DER by hand from two probable primes.
+
+def _is_probable_prime(n, rng):
+    if n < 2 or n % 2 == 0:
+        return n == 2
+    d, s = n - 1, 0
+    while d % 2 == 0:
+        d, s = d // 2, s + 1
+    for _ in range(32):
+        x = pow(rng.randrange(2, n - 1), d, n)
+        if x in (1, n - 1):
+            continue
+        for _ in range(s - 1):
+            x = pow(x, 2, n)
+            if x == n - 1:
+                break
+        else:
+            return False
+    return True
+
+
+def _prime(bits, rng):
+    while True:
+        candidate = rng.getrandbits(bits) | (3 << (bits - 2)) | 1
+        if _is_probable_prime(candidate, rng):
+            return candidate
+
+
+def _der_len(length):
+    if length < 0x80:
+        return bytes([length])
+    raw = length.to_bytes((length.bit_length() + 7) // 8, "big")
+    return bytes([0x80 | len(raw)]) + raw
+
+
+def _der(tag, content):
+    return bytes([tag]) + _der_len(len(content)) + content
+
+
+def _der_int(value):
+    return _der(0x02, value.to_bytes(value.bit_length() // 8 + 1, "big"))
+
+
+@lru_cache(maxsize=None)
+def _small_key_der(bits, seed=5):
+    """PKCS#1 and PKCS#8 DER of an RSA key with a *bits*-bit modulus, plus n."""
+    rng = random.Random(seed)
+    e = 65537
+    while True:
+        p, q = _prime(bits // 2, rng), _prime(bits // 2, rng)
+        lam = (p - 1) * (q - 1) // math.gcd(p - 1, q - 1)
+        if p != q and math.gcd(e, lam) == 1:
+            break
+    n, d = p * q, pow(e, -1, lam)
+    fields = (0, n, e, d, p, q, d % (p - 1), d % (q - 1), pow(q, -1, p))
+    pkcs1 = _der(0x30, b"".join(_der_int(v) for v in fields))
+    algorithm = _der(0x30, bytes.fromhex("06092a864886f70d010101") + b"\x05\x00")
+    pkcs8 = _der(0x30, _der_int(0) + algorithm + _der(0x04, pkcs1))
+    return pkcs1, pkcs8, n
+
+
+@pytest.mark.parametrize("bits", [512, 768])
+@pytest.mark.parametrize("which,name", [(0, "pkcs1"), (1, "pkcs8")])
+def test_rsa_der_finds_small_keys_with_short_form_modulus_length(bits, which, name):
+    pkcs1, pkcs8, n = _small_key_der(bits)
+    assert n.bit_length() == bits
+    assert pkcs1[4:7] == b"\x02\x01\x00" and pkcs1[7] == 0x02 and pkcs1[8] < 0x80
+    der = (pkcs1, pkcs8)[which]
+    (match,) = find_rsa_private_der(_embed(der, 1237))
+    assert (match.offset, match.length) == (1237, len(der))
+    assert match.metadata["format"] == name
+    assert match.metadata["modulus_bits"] == bits
+    assert all(match.metadata["checks"].values())
+
+
+def test_rsa_der_small_key_still_honours_min_bits():
+    pkcs1, _, _ = _small_key_der(512)
+    assert find_rsa_private_der(_embed(pkcs1, 100), min_bits=1024) == []
+
+
+def test_rsa_finders_share_one_default_modulus_range():
+    from memdiver.algorithms.keyfinders import rsa_der as der_mod
+    from memdiver.algorithms.keyfinders import rsa_factor as factor_mod
+
+    assert factor_mod.DEFAULT_MIN_BITS == der_mod.DEFAULT_MIN_BITS == 512
+    assert factor_mod.DEFAULT_MAX_BITS == der_mod.DEFAULT_MAX_BITS == 16384
 
 
 @pytest.mark.parametrize("bits", [1024, 2048])

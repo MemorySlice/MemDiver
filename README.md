@@ -23,7 +23,7 @@ MemDiver compares memory dumps from separate runs of the same program. It looks 
 |---|---|---|
 | Command-line interface | `memdiver <subcommand>` | 57 non-interactive subcommands for batch and CI use |
 | Web UI | `memdiver web` | React workspace on a FastAPI backend: hex viewer, consensus overlay, entropy, pipeline runs |
-| MCP server | `memdiver mcp` | 139 tools, 8 prompts and 4 resource templates over stdio for AI assistants |
+| MCP server | `memdiver mcp` | 141 tools, 8 prompts and 4 resource templates over stdio for AI assistants |
 | Python library | `import memdiver` | Open and convert dumps, run consensus, reduction, brute force and plugin emission |
 | Volatility 3 plugins | `vol -p "$(memdiver vol3 plugin-dir)" ...` | Key extraction from Linux images and `.msl` slices (see [vol3plugins/README.md](https://github.com/MemorySlice/MemDiver/blob/main/vol3plugins/README.md)) |
 | Memory Slice (`.msl`) | `memdiver import` | Process-centric dump container with integrity chain, optional compression and encryption |

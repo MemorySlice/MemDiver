@@ -31,6 +31,17 @@ never returns an empty result.
 Every step exists in the web UI, the CLI and MCP. The CLI form is shown here.
 Every command prints a JSON payload, or writes it with `-o FILE`.
 
+The figure shows the whole path. The numbered badges match the numbered
+steps below.
+
+:::{figure} ../_static/figures/image/image_to_msl.svg
+:alt: Flow diagram in three bands, from a full RAM image to Volatility 3 rows and a process .msl. Left band, find a kernel profile (ISF). At its top sits the case directory (step 1), made with case init demo: views, .msl files and plugin tables are written there. Below it, the full RAM image (LiME, AVML, raw) goes to image probe (step 2), which reports size, layers, profile status and, with --banners, the kernel banners. image profile (step 3) runs the profile chain from top to bottom and stops at the first hit. First explicit: --isf FILE, or a selected --draft. On a miss, the cache: an earlier result for this image, keyed by its sha256. On a miss, pakunoda, a third-party tool that builds an ISF from the image, skipped with --no-pakunoda. On a miss, the Volatility 3 symbol directories, matched by the Linux banner. Every hit goes to the kernel profile, an .isf.json file whose result names its origin. If nothing is found, two dashed fallback routes lead down. One goes to the ISF workbench (isf draft create, then isf try, then isf draft export), whose result re-enters the chain at the top as --draft or --isf. The other goes to --no-profile, a page-table walk on x86_64 or aarch64 that opens a kernel view without any ISF. Middle band, open a view: image open writes an .mdview file. The physical view takes physical offsets straight from the image and needs no profile. The kernel view (step 4) uses the kernel profile or the --no-profile walk and lists processes with image processes. Picking a pid opens the process view, --pid N, over one process's virtual addresses; image translate maps a virtual address to a physical one. Right band, use the view. vol3 run (step 5) runs a plugin on a kernel or process view and writes a case table named vol3__<os>_<plugin>, read with case query (step 6). image extract (step 7) turns a process view into an .msl capture in which pages that were never captured stay marked; any MemDiver method (heap, keyfinders, locate-key) then works on it. image siblings and image sibling-diff (step 8) read the image directly, with --isf or the cached profile, and compare processes of one program. A legend names the shapes: outside MemDiver, MemDiver step, file on disk, fallback route, and numbered step.
+:width: 100%
+:align: center
+
+From a RAM image to a kernel profile, a view, plugin tables and a per-process `.msl`.
+:::
+
 1. **Create a case.** A case directory holds everything you derive: views,
    extracted `.msl` files, annotations, ISF drafts, plugins and a table for
    every plugin run. A bare name files under `~/.memdiver/cases/<name>`.
@@ -56,6 +67,9 @@ Every command prints a JSON payload, or writes it with `-o FILE`.
    memdiver image profile memory.lime
    ```
 
+   `image open` in the next step also builds a missing profile with
+   pakunoda. Add `--no-pakunoda` to stop that build.
+
 4. **Open a kernel view.** This writes a `.mdview` descriptor under
    `<case>/views/`. Use `--view physical` for raw physical space and
    `--view process --pid N` for one process.
@@ -66,6 +80,21 @@ Every command prints a JSON payload, or writes it with `-o FILE`.
    ```
 
    `image open` prints the exact path of the `.mdview` it wrote. Use that path.
+   If no profile is cached, `image open` builds one with pakunoda first.
+   Add `--no-pakunoda` to use only `--isf` or the cache. The MCP tool
+   `image_open_view` has the same switch as `build_profile`.
+
+   To see where a virtual address lives in the image, translate it:
+
+   ```bash
+   memdiver image translate <process.mdview> 0x55d0c0de0000 --len 16
+   ```
+
+   The result gives the physical address, the page size, the image file
+   offset, and whether the page is present and captured. Use `--offset N
+   --coordinate va` (or `vas`) in place of the address to start from a
+   position in the hex view. The same capability is
+   `GET /api/image/translate` and the MCP tool `image_translate`.
 
 5. **Run a plugin.** The rows land in a case table named
    `vol3__<os>_<plugin>`.
@@ -161,6 +190,12 @@ reported by the available Volatility process sources. If a source is
 incomplete, a missing PID is marked unknown for that source. Review the
 source status before interpreting disagreements.
 
+## Windows and other full images
+
+MemDiver pages only Linux kernels itself. For a Windows image, select **Open image for Volatility 3** in the wizard. In the CLI, run `memdiver image open --view image`. You need the ISF profile of the Windows kernel.
+
+An image view has no hex view. Use the **Processes** tab to list processes with `windows.pslist` and the **Vol3** tab to run any plugin. Plugins that write files, for example `memdiver.ssh.SSHKeys --export wireshark`, show a **Download** link for each file. See the [Web UI tour](../user_guide/web_ui_tour.md#windows-and-other-non-linux-images).
+
 ## Three ways to drive it
 
 **Web.** Start the server with `memdiver web`. In the **Memory image** panel
@@ -168,7 +203,8 @@ enter the image path, press **Probe**, then **Extract profile with pakunoda**
 if no profile is found. **Open kernel view** loads the view into the workspace
 and fills the **Processes** table. **Open process view** and
 **Extract to .msl** act on a row. The **Volatility 3** panel runs plugins on
-the active view.
+the active view. For the wizard path and the process sub-view, see the
+[Web UI tour](../user_guide/web_ui_tour.md#memory-image-wizard-and-profile).
 
 **CLI.** The commands above: `memdiver image …`, `memdiver vol3 …`,
 `memdiver case …`.
@@ -220,3 +256,12 @@ paging parameters.
 - Use **Compare two captures** to compare physical ranges, explicitly matched
   process ranges, or exact artifact bytes at two candidate addresses. Review
   mapping observations, capture gaps, and allocator evidence independently.
+
+## Sources and further reading
+
+- LiME defines the header that marks the physical address range in each
+  section of a LiME image.
+  [LiME source: lime.h](https://github.com/jtsylve/LiME/blob/master/src/lime.h)
+- Microsoft's AVML source shows how it writes snapshots in the LiME and
+  compressed AVML formats.
+  [AVML source: snapshot.rs](https://github.com/microsoft/avml/blob/main/src/snapshot.rs)

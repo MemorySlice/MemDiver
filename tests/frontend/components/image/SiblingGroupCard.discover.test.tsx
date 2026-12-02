@@ -9,7 +9,7 @@ import { useDiscoverJobStore } from "@/stores/discover-job-store";
 import { DISCOVERY } from "./discover-fixtures";
 
 const discoverApi = vi.hoisted(() => ({ startDiscoverJob: vi.fn(), readKeyBytesAtVa: vi.fn(), vaSpanStartOf: vi.fn() }));
-vi.mock("@/api/vol3-discover", () => discoverApi);
+vi.mock("@/api/vol3-discover", async (orig) => ({ ...(await orig<typeof import("@/api/vol3-discover")>()), ...discoverApi }));
 const imageApi = vi.hoisted(() => ({ cancelImageJob: vi.fn(async () => ({ cancelled: true })) }));
 vi.mock("@/api/image", () => imageApi);
 const vol3Api = vi.hoisted(() => ({
@@ -38,11 +38,12 @@ const GROUP: SiblingGroup = {
   analysis_pids: [20, 21], members: [member(20), member(21)],
 };
 
-const mount = () => render(<SiblingGroupCard group={GROUP} index={0} imagePath="/img.lime" isf="/k.json" caseDir="" />);
+const mount = (caseDir = "") =>
+  render(<SiblingGroupCard group={GROUP} index={0} imagePath="/img.lime" isf="/k.json" caseDir={caseDir} />);
 
-async function startDiscovery() {
+async function startDiscovery(caseDir = "") {
   discoverApi.startDiscoverJob.mockResolvedValue({ task_id: "d1", status: "queued" });
-  mount();
+  mount(caseDir);
   await act(async () => { fireEvent.click(screen.getByTestId("sibling-discover")); });
 }
 
@@ -65,6 +66,25 @@ describe("SiblingGroupCard: Find and prove keys", () => {
     });
     expect(screen.getByTestId("sibling-discover")).toBeDisabled();
     expect(screen.getByTestId("sibling-discover-progress")).toBeInTheDocument();
+  });
+
+  it("leaves the intermediates (OpenSSH monitors) out of the discovery's members", async () => {
+    discoverApi.startDiscoverJob.mockResolvedValue({ task_id: "d2", status: "queued" });
+    const monitors: SiblingGroup = { ...GROUP, analysis_pids: [19, 20, 21],
+      members: [{ ...member(19), role: "intermediate" }, member(20), member(21)] };
+    render(<SiblingGroupCard group={monitors} index={0} imagePath="/img.lime" isf="/k.json" caseDir="" />);
+    await act(async () => { fireEvent.click(screen.getByTestId("sibling-discover")); });
+    expect(discoverApi.startDiscoverJob).toHaveBeenCalledWith(expect.objectContaining({ pids: [20, 21] }));
+  });
+
+  it("disables Find and prove keys and the differential with a hint when fewer than two sessions remain", () => {
+    const monitors: SiblingGroup = { ...GROUP, analysis_pids: [19, 20, 21],
+      members: [{ ...member(19), role: "intermediate" }, { ...member(20), role: "intermediate" }, member(21)] };
+    render(<SiblingGroupCard group={monitors} index={0} imagePath="/img.lime" isf="/k.json" caseDir="" />);
+    const discover = screen.getByTestId("sibling-discover");
+    expect(discover).toBeDisabled();
+    expect(discover).toHaveAttribute("title", expect.stringContaining("two session processes"));
+    expect(screen.getByTestId("sibling-run-diff")).toBeDisabled();
   });
 
   it("shows progress and cancels the job", async () => {
@@ -160,5 +180,64 @@ describe("SiblingGroupCard: Find and prove keys", () => {
     const buttons = () => screen.getAllByTestId("sibling-export-plugin") as HTMLButtonElement[];
     await act(async () => { fireEvent.click(buttons()[0]); });
     expect(buttons().filter((b) => b.disabled).length).toBe(buttons().length);
+  });
+});
+
+describe("SiblingGroupCard: Export one plugin with all keys", () => {
+  const SYNTHESIS = {
+    status: "done" as const, held_out: 21, learners: [20], plugin_path: "/case/vol3/plugins/memdiver_dropbear_keys.py",
+    labels: [{ label: "enc_1", slot: "enc@r1+0/32", oracle: null }, { label: "mac_1", slot: "mac@r9+0/32", oracle: null }],
+    result: { recipe: { name: "memdiver_dropbear_keys", class_name: "MemdiverDropbearKeys" }, held_out_proven: true },
+  };
+
+  it("is offered only once a discovery proved keys", async () => {
+    await startDiscovery();
+    expect(screen.queryByTestId("sibling-export-all")).toBeNull();
+    act(() => task("d1").onDone({ extra: DISCOVERY }));
+    expect(screen.getByTestId("sibling-export-all")).toBeEnabled();
+    expect((screen.getByTestId("sibling-synth-name") as HTMLInputElement).value).toBe("memdiver_dropbear_keys");
+  });
+
+  it("re-runs the discovery with synthesize, the name and the case, like the CLI's --synthesize --synth-case", async () => {
+    await startDiscovery("/cases/c1");
+    act(() => task("d1").onDone({ extra: DISCOVERY }));
+    discoverApi.startDiscoverJob.mockResolvedValue({ task_id: "d2", status: "queued" });
+    fireEvent.change(screen.getByTestId("sibling-synth-name"), { target: { value: "memdiver_all" } });
+    await act(async () => { fireEvent.click(screen.getByTestId("sibling-export-all")); });
+    expect(discoverApi.startDiscoverJob).toHaveBeenLastCalledWith({
+      image_path: "/img.lime", pids: [20, 21], isf: "/k.json", case_dir: "/cases/c1",
+      synthesize: true, synth_name: "memdiver_all", synth_options: { case_dir: "/cases/c1" },
+    });
+    expect(screen.getByTestId("sibling-discover")).toBeDisabled();
+    expect(screen.getByTestId("sibling-discover-progress")).toBeInTheDocument();
+    act(() => task("d2").onDone({ extra: { ...DISCOVERY, synthesis: SYNTHESIS } }));
+    expect(screen.getByTestId("sibling-synthesis")).toHaveAttribute("data-status", "done");
+  });
+
+  it("refuses a plugin name the backend would reject", async () => {
+    await startDiscovery();
+    act(() => task("d1").onDone({ extra: DISCOVERY }));
+    fireEvent.change(screen.getByTestId("sibling-synth-name"), { target: { value: "1bad-name" } });
+    expect(screen.getByTestId("sibling-export-all")).toBeDisabled();
+  });
+
+  it("shows the one plugin, its labels and the held-out proof", async () => {
+    await startDiscovery("/cases/c1");
+    act(() => task("d1").onDone({ extra: { ...DISCOVERY, synthesis: SYNTHESIS } }));
+    const summary = screen.getByTestId("sibling-synthesis");
+    expect(summary).toHaveAttribute("data-status", "done");
+    expect(summary).toHaveAttribute("data-plugin", "memdiver_dropbear_keys.MemdiverDropbearKeys");
+    expect(summary).toHaveAttribute("data-held-out-proven", "true");
+    expect(screen.getByTestId("sibling-synthesis-labels")).toHaveTextContent("2 learned labels: enc_1, mac_1.");
+    expect(screen.getByTestId("sibling-synthesis-path")).toHaveTextContent("memdiver_dropbear_keys.py");
+    expect(screen.getAllByTestId("sibling-proven-row")).toHaveLength(3);
+  });
+
+  it("shows a refused synthesis as an alert", async () => {
+    await startDiscovery();
+    act(() => task("d1").onDone({ extra: { ...DISCOVERY,
+      synthesis: { status: "refused", code: "discover.too_few_learners", reason: "1 member(s) besides" } } }));
+    expect(screen.getByTestId("sibling-synthesis")).toHaveAttribute("data-status", "refused");
+    expect(screen.getByTestId("sibling-synthesis")).toHaveTextContent("1 member(s) besides");
   });
 });

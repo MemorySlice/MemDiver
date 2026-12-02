@@ -36,6 +36,79 @@ The browser opens in the folder you last picked from (falling back to your home 
 Accepted input types: a single `.dump` or `.msl` file, a run directory (auto-detected), or a full dataset root.
 ```
 
+### Memory image wizard and profile
+
+Choose **Memory image** to open a full image (LiME, ELF core, raw). The wizard shows the step **Kernel profile**.
+
+1. Select **Find or build profile**. MemDiver searches the cache. If nothing is cached, it builds the profile with pakunoda.
+2. Read the profile card. After a build it says **Found (cache, built with pakunoda)**. It also shows the SHA-256 of the profile and the kernel banner.
+3. Go to the step **View**. The view you open uses this profile.
+
+If you have your own profile, enter the file in the **ISF file** field and select **Use**.
+
+### Profile in the image workspace
+
+In the image workspace, select **Extract profile**. MemDiver builds the profile and applies it. It opens a profiled kernel view and makes that view the active one. The earlier view with no profile stays in the list of views.
+
+The **ISF file** field and **Use** override the profile. The line **Profile in use** names the profile of the active view and where it came from.
+
+### Process inside the image
+
+1. Open the **Processes** tab.
+2. Open a process. It opens as a sub-view of the image.
+3. Use the breadcrumb to go back. It reads image, then **Kernel view** or **Physical view**, then the PID and the name.
+
+The list **Open process views** holds each process view that is open. Select **Switch** to change to one. Select **Close** to close one. The side rail keeps the image, **Processes**, vol3 and ISF entries.
+
+The panel **Process in image** shows where the byte under the cursor is stored:
+
+| Field | Meaning |
+|---|---|
+| Virtual address | The address in the process. |
+| Physical address | The address in RAM. |
+| Image offset | The position in the image file. |
+| Page size | The size of the mapped page. |
+| Page | Present and in the image, present but not in the image, or not present. A reason explains the last two. |
+
+Select **Open physical view here** to open the physical view at this address. Select **Show in RAM Map** to see the page in the map. If you have no map yet, the button reads **Build RAM map**. When a profiled kernel view exists, the physical view keeps the **Processes** and vol3 tabs.
+
+To run a plugin on the image or the process, see [](vol3.md#run-any-plugin-from-the-vol3-tab).
+
+### Windows and other non-Linux images
+
+MemDiver reads only Linux kernels itself. For a Windows or other non-Linux full image, the **View** step offers **Open image for Volatility 3**. It opens an image view.
+
+An image view has no hex view. The workspace shows a notice and hides the tabs that read bytes. Every plugin runs as a `vol` subprocess. A byte-reading request on this view fails with `image_view_no_address_space`.
+
+| Tab | What it does on an image view |
+|---|---|
+| **Processes** | **List processes** runs `windows.pslist`. Linux and macOS images use the plugin of their OS family. **Run plugin on this PID** opens the Vol3 tab for that process. |
+| **Siblings** | **Find siblings** groups the processes by name. |
+| **Vol3** | Runs any plugin of the OS family. See [](vol3.md#run-any-plugin-from-the-vol3-tab). |
+
+On a Windows image, **Find and prove keys**, **Synthesize a plugin** and the held-out proof work as on a Linux image. The CLI equivalent of the wizard step is `memdiver image open --view image`.
+
+### Find and prove keys in sibling processes
+
+**Find siblings** lists the groups of processes that have the same name. For each group, **Find and prove keys** runs the differential and checks every key-sized window with a memory-only oracle. It uses no ground truth.
+
+The button compares only the session processes. These are the child and the standalone instances. The listener and the intermediate processes, such as OpenSSH monitors, are not compared. On a Windows image, all members are compared. The button is disabled, with a hint, when the group has fewer than two session processes.
+
+The panel **Oracle and plugin options** sets these values:
+
+| Field | Meaning |
+|---|---|
+| **Residue proof** | Use the residue proof for the keys. |
+| **Oracle** and **Protocol** | The oracle kind and, for packet residue, the protocol. The default is automatic. |
+| **Key length** | The key length in bytes. |
+| **Top regions** | The number of regions to check. |
+| **Synthesize a plugin** and **Plugin name** | Build a plugin from the proven keys. |
+| **Held-out dump** | The dump that the plugin does not learn from. The default is the last dump. |
+
+With synthesis, the plugin learns from all members but one. It must prove the keys of the held-out member. The result shows the learned labels and whether the keys were proven on the held-out PID.
+
+The dialog **Export as Volatility 3 plugin** accepts one key for each label. To give each dump its own key, enter one key for each dump, separated by commas, in the order of the dumps. The field **Prove on held-out captures (not learned from), one path per line** proves the plugin on other captures.
+
 ### Check a process-dump cohort
 
 Before comparing a folder of process captures, review the preflight result.
@@ -166,7 +239,7 @@ The positive control uses the dataset's recorded answer key, so it proves the or
 :alt: Live pipeline run dashboard with funnel chart, stage timings, and live oracle log
 :align: center
 
-Stages: `consensus` → `search_reduce` → `brute_force`, then the optional `escalate`, `nsweep`, and `emit_plugin`. Candidates are reduced in `rank` order. Escalation is on by default. It runs when brute force verifies no key, or fewer distinct keys than the expected minimum. Every additional key it verifies is merged into `escalate/hits.json`, the run's final hit set. The **Reduction funnel** shows candidates surviving each step (Raw → Variance → Aligned → Entropy → Candidates → Verified). The live log streams oracle hits, and **Verified hits** rows offer **Open in hex**.
+Stages: `consensus` → `search_reduce` → `brute_force`, then the optional `escalate`, `nsweep`, and `emit_plugin`. Candidates are reduced in `rank` order. Escalation is on by default. It runs when brute force verifies no key, or fewer distinct keys than the expected minimum. Every additional key it verifies is merged into `escalate/hits.json`, the run's final hit set. The **Reduction funnel** shows candidates surviving each step it reports (Raw → Variance → Aligned → Entropy → Candidates → Verified). The heap gate and the class gate also run between Variance and Aligned (see the [pipeline figure](../architecture/engine.md#pipelines)), but the chart has no bar for them, and the Variance count is taken before the heap gate. The live log streams oracle hits, and **Verified hits** rows offer **Open in hex**.
 ```
 
 ### Android Scudo heaps across cold boots

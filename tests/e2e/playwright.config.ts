@@ -1,4 +1,4 @@
-import { defineConfig, devices } from "@playwright/test";
+import { defineConfig, devices, type PlaywrightTestConfig } from "@playwright/test";
 import path from "node:path";
 
 const BACKEND_PORT = process.env.BACKEND_PORT ?? "8091";
@@ -30,7 +30,7 @@ const REPO_ROOT = path.resolve(__dirname, "..", "..");
 const E2E_HOME = process.env.MEMDIVER_E2E_HOME || path.join(__dirname, ".memdiver-home");
 
 /** The user preferences file — the one thing reset on every backend spawn. */
-const E2E_PREFS = path.join(E2E_HOME, "memdiver", "config.json");
+const prefsFile = (home: string) => path.join(home, "memdiver", "config.json");
 
 /**
  * The pipeline task store. `Settings.task_root` defaults to `~/.memdiver/tasks`
@@ -38,7 +38,7 @@ const E2E_PREFS = path.join(E2E_HOME, "memdiver", "config.json");
  * every e2e hunt used to land in the developer's real home. Pinned here, next
  * to the rest of the suite's home, through the `MEMDIVER_TASK_ROOT` setting.
  */
-const E2E_TASK_ROOT = path.join(E2E_HOME, "memdiver", "tasks");
+const taskRoot = (home: string) => path.join(home, "memdiver", "tasks");
 
 /**
  * The backend's environment.
@@ -49,12 +49,12 @@ const E2E_TASK_ROOT = path.join(E2E_HOME, "memdiver", "tasks");
  * nowhere else. The e2e backend is a throwaway process; it does not inherit
  * that pin.
  */
-function backendEnv(): Record<string, string> {
+function backendEnv(home: string): Record<string, string> {
   const env: Record<string, string | undefined> = {
     ...process.env,
     PYTHONUNBUFFERED: "1",
-    XDG_DATA_HOME: E2E_HOME,
-    MEMDIVER_TASK_ROOT: E2E_TASK_ROOT,
+    XDG_DATA_HOME: home,
+    MEMDIVER_TASK_ROOT: taskRoot(home),
   };
   delete env.MEMDIVER_UPLOAD_DIR;
   return env as Record<string, string>;
@@ -77,8 +77,64 @@ function backendEnv(): Record<string, string> {
  */
 const RESET_PREFS = `node -e "require('fs').rmSync(process.env.MEMDIVER_E2E_PREFS,{force:true})"`;
 
+type WebServerEntry = Extract<PlaywrightTestConfig["webServer"], unknown[]>[number];
+
+/** What a second config may add to the backend entry (see playwright.corpus.config.ts). */
+export interface BackendExtras {
+  /** A shell command run (with `&&`) before the prefs reset and the server start. */
+  preCommand?: string;
+  /** Extra environment on top of the backend's own. */
+  env?: Record<string, string>;
+  /** Start-up timeout in ms; default 120 s. */
+  timeout?: number;
+}
+
+/**
+ * The backend webServer entry on *port*, with *home* as its MemDiver home. Exported so a
+ * second config can run the backend alone, or with a step before it (a UI build).
+ */
+export function backendWebServer(port: string, home: string, extra: BackendExtras = {}): WebServerEntry {
+  const start = `${RESET_PREFS} && python -m memdiver.cli web --port ${port}`;
+  return {
+    command: extra.preCommand ? `${extra.preCommand} && ${start}` : start,
+    cwd: REPO_ROOT,
+    url: `http://127.0.0.1:${port}/api/notebook/status`,
+    timeout: extra.timeout ?? 120_000,
+    reuseExistingServer: !process.env.CI,
+    stdout: "pipe",
+    stderr: "pipe",
+    env: { ...backendEnv(home), MEMDIVER_E2E_PREFS: prefsFile(home), ...extra.env },
+  };
+}
+
+/**
+ * The suite's two servers (backend, then the Vite dev server) on *ports*, with *home* as
+ * the backend's MemDiver home. Exported so a second config (playwright.corpus.config.ts)
+ * runs the same servers on ports and a home of its own.
+ */
+export function e2eWebServers(ports: { backend: string; frontend: string }, home: string): PlaywrightTestConfig["webServer"] {
+  return [
+    backendWebServer(ports.backend, home),
+    {
+      command: `npm --prefix frontend run dev -- --port ${ports.frontend} --strictPort --host 127.0.0.1`,
+      cwd: REPO_ROOT,
+      url: `http://127.0.0.1:${ports.frontend}`,
+      timeout: 120_000,
+      reuseExistingServer: !process.env.CI,
+      stdout: "pipe",
+      stderr: "pipe",
+      env: {
+        ...process.env,
+        VITE_BACKEND_PORT: ports.backend,
+      },
+    },
+  ];
+}
+
 export default defineConfig({
   testDir: "./specs",
+  // The real-corpus suite runs for hours: only through playwright.corpus.config.ts.
+  testIgnore: ["corpus/**"],
   timeout: 60_000,
   expect: { timeout: 10_000 },
   fullyParallel: false,
@@ -101,29 +157,5 @@ export default defineConfig({
       use: { ...devices["Desktop Chrome"] },
     },
   ],
-  webServer: [
-    {
-      command: `${RESET_PREFS} && python -m memdiver.cli web --port ${BACKEND_PORT}`,
-      cwd: REPO_ROOT,
-      url: `http://127.0.0.1:${BACKEND_PORT}/api/notebook/status`,
-      timeout: 120_000,
-      reuseExistingServer: !process.env.CI,
-      stdout: "pipe",
-      stderr: "pipe",
-      env: { ...backendEnv(), MEMDIVER_E2E_PREFS: E2E_PREFS },
-    },
-    {
-      command: `npm --prefix frontend run dev -- --port ${FRONTEND_PORT} --strictPort --host 127.0.0.1`,
-      cwd: REPO_ROOT,
-      url: `http://127.0.0.1:${FRONTEND_PORT}`,
-      timeout: 120_000,
-      reuseExistingServer: !process.env.CI,
-      stdout: "pipe",
-      stderr: "pipe",
-      env: {
-        ...process.env,
-        VITE_BACKEND_PORT: BACKEND_PORT,
-      },
-    },
-  ],
+  webServer: e2eWebServers({ backend: BACKEND_PORT, frontend: FRONTEND_PORT }, E2E_HOME),
 });

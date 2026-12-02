@@ -71,14 +71,15 @@ def build_oracle(config: dict):
 class TlsOracle:
     def __init__(self, config: dict):
         self.record = Path(config["encrypted_record"]).read_bytes()
-        self.nonce = bytes.fromhex(config["record_nonce_hex"])
-        self.handshake_hash = bytes.fromhex(config["handshake_hash_hex"])
+        # TLS 1.3 has no explicit nonce: nonce = write_iv XOR seq (RFC 8446 5.3)
+        self.seq = int(config.get("seq", 0))
 
     def verify(self, candidate: bytes) -> bool:
         if len(candidate) not in (32, 48):
             return False
         try:
-            # derive keys from candidate as traffic-secret, AEAD-decrypt
+            # derive key + iv from candidate as traffic secret, AEAD-decrypt
+            # with nonce = iv XOR seq and AAD = the 5-byte record header
             ...
             return True
         except Exception:
@@ -102,9 +103,8 @@ memdiver brute-force \
 
 ```toml
 # tls_oracle.toml
-encrypted_record = "/home/you/captures/record_0.bin"
-record_nonce_hex = "001122..."
-handshake_hash_hex = "aabbcc..."
+encrypted_record = "/home/you/captures/record_0.bin"  # one record, header included
+seq = 0
 ```
 
 ## Contract notes
@@ -135,8 +135,9 @@ handshake_hash_hex = "aabbcc..."
 - `docs/oracle/examples/generic_aes_gcm.py` — stateless AES-GCM boilerplate.
 - `docs/oracle/examples/gocryptfs.py` — HKDF + AES-GCM verification of a
   gocryptfs file-content key derived from a candidate master key.
-- `docs/oracle/examples/tls13_stub.py` — TLS 1.3 traffic-secret scaffolding
-  (stateful: you fill in the HKDF-Expand-Label derivation).
+- `docs/oracle/examples/tls13_stub.py` — complete TLS 1.3 traffic-secret
+  oracle (stateful: HKDF-Expand-Label key and IV, nonce = IV XOR sequence
+  number, record header as AAD, optional `seq_window`).
 
 Copy any of these into your experiment directory, adjust the `config`
 keys for your target, and point `--oracle` at the result.
@@ -144,7 +145,16 @@ keys for your target, and point `--oracle` at the result.
 ## Running oracles from the web UI
 
 The pipeline wizard's **Oracle** stage drives the same registry through
-`/api/oracles` (`api/routers/oracles.py`).
+`/api/oracles` (`api/routers/oracles.py`). The figure shows the life of
+one oracle, from enabling the directory to a pipeline run.
+
+:::{figure} ../_static/figures/oracle/oracle_lifecycle.svg
+:alt: A state diagram of a bring-your-own oracle in the web UI. Top row, left to right: the DISABLED state (no oracle directory, the default) goes to the ENABLED state (oracle directory, mode 0o700) through POST /enable, or through the MEMDIVER_ORACLE_DIR variable, in which case /enable answers 409. While disabled, upload or example load answers 503. From ENABLED, POST /upload or loading a bundled example runs the load probe, a throwaway subprocess that calls build_oracle with an empty config and never verify. A hang, crash or limit hit takes a dashed refused route: the file is deleted. Otherwise the oracle enters the UNARMED state, stored as uuid.py at mode 0o600 plus a uuid.json sidecar. From UNARMED, optional tests (dry-run with your samples, smoke-test with 16 samples) return a verdict: discriminates, accepts_noise, never_accepts, inconclusive or no_positive_control. DELETE /{id} removes the .py and .json files, from UNARMED or ARMED. POST /{id}/arm, which echoes the sha256 you saw, carries the config and replays the load strictly, leads to the ARMED state; a refused arm (409 sha256 mismatch, 400 for an unexpanded ${VAR} in config) stays unarmed. A server restart re-hashes the file and brings an ARMED oracle back to UNARMED. From ARMED, the oracle_id goes to the pipeline run, POST /api/pipeline/run, where brute force calls verify; an unarmed oracle_id answers 409. A highlighted warning says that once armed, verify runs unsandboxed inside the MemDiver process with your privileges and full filesystem and network access, like find -exec, so arm only oracles you trust.
+:width: 100%
+:align: center
+
+The oracle lifecycle in the web UI: only an armed oracle reaches a pipeline run, and a restart disarms it.
+:::
 
 **Enable an oracle directory first.** MemDiver stores and executes oracles
 from a dedicated directory. Storing one is a consent decision, so this

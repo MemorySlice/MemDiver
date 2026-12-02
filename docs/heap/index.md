@@ -166,7 +166,8 @@ methods is refused with `pipeline.method_conflict`.
 Each heap method writes the same `candidates.json` contract as the positional
 `search-reduce`. Brute force reads it unchanged, on the reference dump.
 
-## Supported allocators
+(supported-allocators)=
+## Allocator internals
 
 The analysis levels show what a parser reports. **L0** identifies the
 allocator. **L1** attributes regions. **L2** reports blocks or slots. **L3**
@@ -239,7 +240,8 @@ Bytes outside all blocks have role `none`. Role runs do not include them.
 - [Heap troubleshooting](troubleshooting.md): refusal codes, a wrong
   allocator and dropped heap memory.
 
-## Reference
+(reference)=
+## Heap method interfaces
 
 Entry points for each heap method (library functions are in `memdiver.services`):
 

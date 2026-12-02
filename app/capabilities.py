@@ -435,6 +435,8 @@ CAPABILITIES: Tuple[Capability, ...] = (
          ("library", "cli", "web", "mcp")),
     _cap("image.processes", "memdiver.app.tools_image.image_processes_result",
          ("library", "cli", "web", "mcp")),
+    _cap("image.translate", "memdiver.app.tools_image.image_translate_result",
+         ("library", "cli", "web", "mcp")),
     _cap("image.extract_process", "memdiver.app.tools_image.image_extract_process_result",
          ("library", "cli", "web", "mcp")),
     # -- sibling groups in one image (plan S2): instances of one binary as N captures --
@@ -474,6 +476,10 @@ CAPABILITIES: Tuple[Capability, ...] = (
     # ``<case>/vol3/plugins``. Refuses a ``-p`` holding ``vol3/history`` and
     # ``;`` in ``-p`` / ``-s`` paths. Wired on all four surfaces at once.
     _cap("vol3.exec", "memdiver.app.tools_vol3_dev.vol3_exec_result",
+         ("library", "cli", "web", "mcp")),
+    # The same run on the image behind a kernel / process ``.mdview``: the view's ISF
+    # becomes a server-owned ``-s`` directory and a process view adds ``--pid``.
+    _cap("vol3.exec_view", "memdiver.app.vol3_view_exec.vol3_exec_view_result",
          ("library", "cli", "web", "mcp")),
     # The referee: score ANY vol3 plugin against a corpus's ground-truth sidecars by a
     # column spec (R11). A plugin FILE / ``plugin_dirs`` / ``vol_bin`` are CLI + library

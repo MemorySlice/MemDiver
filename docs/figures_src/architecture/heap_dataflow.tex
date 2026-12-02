@@ -1,0 +1,141 @@
+% heap_dataflow -- data flow of the heap/ layer (docs/architecture/heap.md,
+% "Data flow"). Three phases, read as an N-shaped snake:
+%   Detect (top to bottom): DumpSource -> analyze_heap (heap/analyze.py, LRU
+%     cache) builds DetectContext(source) FIRST (heap/registry.py; platform,
+%     regions = memory_map_of, modules, memory = VaMemory are lazy
+%     cached_property fields) -> detect_in_context (heap/detect.py; a hint
+%     skips the detectors) -> run_detector over registered_allocators()
+%     (heap/registry.py: OS gate, clamp to [0, 1]) -> ranked DetectionResult.
+%   Parse (bottom to top): _attempt_order (hint, or positive scores in rank
+%     order, + generic) -> desc.parse(ctx.memory, ctx, ParseOptions) ->
+%     usable? (chunks; libmalloc: regions) -- no: next candidate -> HeapLayout.
+%   Use: HeapLayout.role_runs -> compute_consensus_heap (engine/consensus_heap.py,
+%     called by build_consensus) -> cm.heap -> write_consensus_heap
+%     (app/_pipeline_heap.py) -> heap_roles.npz + consensus.json["heap"] ->
+%     reduce_search_space (engine/candidate_pipeline.py, masks from
+%     engine/candidate_heap.py) -> candidates.json; plus the direct consumers
+%     app/tools_heap.py, engine/heap_hits.py, engine/pointer_alignment.py.
+% Step badges 1-5 match the numbered list under the figure.
+\documentclass[tikz,border=6pt]{standalone}
+\usepackage{memdiver-figures}
+\begin{document}
+\begin{tikzpicture}[
+    fstep/.style={md box, minimum height=1.25cm, font=\sffamily\footnotesize},
+    dstep/.style={fstep, text width=3.7cm},
+    pstep/.style={fstep, text width=3.3cm},
+    ustep/.style={fstep, text width=2.95cm},
+    own/.style={fill=mdYellow!18},
+    io/.style={md highlight},
+    file/.style={md artifact, text width=3.3cm, minimum height=0.55cm},
+    hb/.style={md cell, minimum width=0.42cm, minimum height=0.3cm, anchor=west},
+  ]
+  % ============================================================ Detect
+  \node[dstep, io] (src) at (2.4, 0)
+    {\texttt{DumpSource}\\\texttt{.msl}, ELF core, raw,\\image process view};
+  \node[dstep] (ana) at (2.4, -1.7)
+    {\texttt{analyze\_heap}\\facade with an LRU cache};
+  \node[dstep, minimum height=1.45cm] (ctx) at (2.4, -3.5)
+    {\texttt{DetectContext(source)}\\lazy fields: \texttt{platform},\\\texttt{regions}, \texttt{modules}, \texttt{memory}};
+  \node[dstep] (det) at (2.4, -5.3)
+    {\texttt{detect\_in\_context}\\allocator hint $\Rightarrow$\\detectors skipped};
+  \node[dstep] (run) at (2.4, -7.0)
+    {\texttt{run\_detector} for each\\\texttt{registered\_allocators()}\\OS gate, clamp to $[0, 1]$};
+  \node[dstep, minimum height=1.45cm] (res) at (2.4, -8.8)
+    {ranked \texttt{DetectionResult}\\score $= 1 - (1 -{}$\texttt{names}$)$\\$\cdot\,(1 -{}$\texttt{probe}$)$};
+
+  \draw[md arrow] (src) -- (ana);
+  \draw[md arrow] (ana) -- node[md edge label, right=2pt] {builds first} (ctx);
+  \draw[md arrow] (ctx) -- (det);
+  \draw[md arrow] (det) -- (run);
+  \draw[md arrow] (run) -- node[md edge label, right=2pt] {scores} (res);
+
+  % ============================================================ Parse (upwards)
+  \node[pstep] (ord) at (7.25, -8.8)
+    {\texttt{\_attempt\_order}\\hint, or positive scores\\in rank order, + \texttt{generic}};
+  \node[pstep, own] (prs) at (7.25, -6.95)
+    {\texttt{desc.parse(}\\\texttt{ctx.memory, ctx,}\\\texttt{ParseOptions)}};
+  \node[md decision] (use) at (7.25, -4.9) {usable?};
+  \node[pstep, io, minimum height=1.75cm, text depth=0.55cm] (lay) at (7.25, -2.35)
+    {\texttt{HeapLayout}\\chunks, free lists, coverage};
+  % tiny byte strip inside HeapLayout: header | user | header | freed | header | user
+  \foreach \sty [count=\i] in {md meta, md user, md user, md meta, md freed, md freed, md meta, md user}
+    \node[hb, \sty] at ($(lay.south west)+(0.12+0.42*\i-0.42, 0.42)$) {};
+
+  \draw[md arrow] (res.south) -- ++(0, -0.4) -| (ord.south);
+  \node[md edge label, anchor=south east] at ($(ord.south)+(-0.12, -0.38)$) {candidates};
+  \draw[md arrow] (ord) -- (prs);
+  \draw[md arrow] (prs) -- (use);
+  \draw[md arrow] (use) -- node[md edge label, right=2pt, align=left, font=\sffamily\scriptsize] {yes: chunks\\(libmalloc:\\regions)} (lay);
+  \draw[md bad link] (use.east) -- (9.15, -4.9) |- node[pos=0.25, md edge label, left=1pt, text=mdVermillion, font=\sffamily\scriptsize, align=right] {no: next\\candidate}
+    (prs.east);
+  \node[md tiny, text width=3.4cm, anchor=north] at ($(lay.north)+(0, 0.9)$)
+    {none usable $\Rightarrow$ the first\\layout a parser returned};
+
+  % ============================================================ Use
+  % direct consumers (left) fed through a bus from HeapLayout
+  \node[ustep] (runs) at (11.55, 0)
+    {\texttt{HeapLayout.}\\\texttt{role\_runs(lo, hi)}\\coalesced role runs};
+  \node[ustep] (tools) at (11.55, -1.7)
+    {\texttt{app/tools\_heap}\\CLI, web, MCP\\\texttt{heap.*} producers};
+  \node[ustep] (hits) at (11.55, -3.4)
+    {\texttt{heap\_hits}\\annotates locate-key\\and keyfinder hits};
+  \node[ustep] (ptr) at (11.55, -5.1)
+    {\texttt{pointer\_alignment}\\heap objects as\\pointer targets};
+  \coordinate (bus) at (9.8, -2.35);
+  \draw[md arrow] (lay.east) -- (bus) -- (bus |- runs) -- (runs.west);
+  \foreach \t in {tools, hits, ptr}
+    \draw[md arrow] (bus |- \t) -- (\t.west);
+  \draw[thick, draw=mdBlack!80] (bus) -- (bus |- ptr);
+
+  % consensus chain (right column, downwards)
+  \node[ustep, text width=3.3cm] (cons) at (15.35, 0)
+    {\texttt{compute\_consensus\_heap}\\one \texttt{analyze\_heap} per dump\\(from \texttt{build\_consensus})};
+  \node[ustep, text width=3.3cm] (wr) at (15.35, -1.9)
+    {\texttt{write\_consensus\_heap}\\\texttt{app/\_pipeline\_heap}};
+  \node[file] (npz) at (15.35, -3.35) {\texttt{heap\_roles.npz}};
+  \node[file] (cjs) at (15.35, -4.1) {\texttt{consensus.json["heap"]}};
+  \node[ustep, text width=3.3cm] (red) at (15.35, -5.75)
+    {\texttt{reduce\_search\_space}\\\texttt{metadata\_mask},\\\texttt{user\_data\_mask}};
+  \node[file, io, minimum height=0.9cm] (cand) at (15.35, -7.5)
+    {\texttt{candidates.json}\\regions with a \texttt{heap} block};
+
+  \draw[md arrow] (runs) -- (cons);
+  \draw[md arrow] (cons) -- node[md edge label, right=2pt] {cm.heap} (wr);
+  \draw[md arrow] (wr) -- (npz);
+  \draw[md arrow] (cjs) -- node[md edge label, right=2pt] {heap runs} (red);
+  \draw[md arrow] (red) -- (cand);
+
+  % ============================================================ step badges
+  \node[md step] at (ctx.north west) {1};
+  \node[md step] at (det.north west) {2};
+  \node[md step] at ($(use.west)+(-0.25, 0)$) {3};
+  \node[md step] at (runs.north west) {4};
+  \node[md step] at (cons.north west) {5};
+
+  % ============================================================ bands
+  \begin{scope}[on background layer]
+    \node[md band, fit={(0.3, 1.25) (4.95, -10.2)}, inner sep=0pt] (bD) {};
+    \node[md band, fit={(5.1, 1.25) (9.4, -10.2)}, inner sep=0pt] (bP) {};
+    \node[md band, fit={(9.55, 1.25) (17.3, -10.2)}, inner sep=0pt] (bU) {};
+  \end{scope}
+  \node[md band label] at ($(bD.north west)+(0.1,-0.05)$) {Detect};
+  \node[md band label] at ($(bP.north west)+(0.1,-0.05)$) {Parse};
+  \node[md band label] at ($(bU.north west)+(0.1,-0.05)$) {Use};
+
+  % ============================================================ legend
+  \node[md cell, minimum width=0.4cm, minimum height=0.3cm, fill=mdYellow!18] (l1) at (0.4, -10.75) {};
+  \node[md label, anchor=west] at (l1.east) {\,allocator-specific};
+  \node[md cell, minimum width=0.4cm, minimum height=0.3cm, md highlight] (l2) at (3.1, -10.75) {};
+  \node[md label, anchor=west] at (l2.east) {\,input / output};
+  \node[md artifact, minimum width=0.4cm, minimum height=0.32cm, anchor=south west] (l3) at (5.6, -10.75) {};
+  \node[md label, anchor=west] at (l3.east) {\,file on disk};
+  \draw[md bad link] (8.0, -10.6) -- (8.6, -10.6);
+  \node[md label, anchor=west] at (8.6, -10.6) {\,fallback};
+  \node[hb, md meta] (l5) at (10.2, -10.6) {};
+  \node[md label, anchor=west] at (l5.east) {\,header};
+  \node[hb, md user] (l6) at (12.0, -10.6) {};
+  \node[md label, anchor=west] at (l6.east) {\,user data};
+  \node[hb, md freed] (l7) at (14.1, -10.6) {};
+  \node[md label, anchor=west] at (l7.east) {\,freed};
+\end{tikzpicture}
+\end{document}

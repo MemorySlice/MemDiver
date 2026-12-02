@@ -312,3 +312,27 @@ example `?allocator=jemalloc`.
 - [Troubleshooting](troubleshooting.md)
 - [CPython allocator](cpython_allocator.md)
 - [macOS libmalloc](libmalloc_allocator.md)
+
+## Sources and further reading
+
+- **glibc ptmalloc2.** The glibc source describes the chunk layout, bins,
+  and thread-local cache. These tagged copies let you compare older and
+  newer tcache layouts.
+  [glibc 2.29 allocator source](https://github.com/bminor/glibc/blob/glibc-2.29/malloc/malloc.c),
+  [glibc 2.39 allocator source](https://github.com/bminor/glibc/blob/glibc-2.39/malloc/malloc.c).
+- **dlmalloc.** Doug Lea's design notes explain boundary tags and binning.
+  Use them as historical context when reading the allocator in a particular
+  build. [A Memory Allocator](https://www.cs.tufts.edu/~nr/cs257/archive/doug-lea/malloc.html).
+- **musl mallocng.** The tagged musl source defines groups, slot masks, and
+  out-of-band metadata. Rich Felker's working draft explains the rationale
+  behind the design before it was integrated into musl.
+  [musl 1.2.5 mallocng metadata](https://github.com/ifduyue/musl/blob/v1.2.5/src/malloc/mallocng/meta.h),
+  [mallocng design draft](https://github.com/richfelker/mallocng-draft).
+- **jemalloc.** The manual explains the allocator's current terminology and
+  interfaces. The tagged source shows arena implementation details. Jason
+  Evans's 2006 paper describes the original FreeBSD design.
+  [jemalloc manual](https://jemalloc.net/jemalloc.3.html),
+  [jemalloc 5.3.0 arena source](https://github.com/jemalloc/jemalloc/blob/5.3.0/src/arena.c),
+  [A Scalable Concurrent malloc(3) Implementation for FreeBSD](https://papers.freebsd.org/2006/bsdcan/evans-jemalloc/).
+- **Generic fallback.** The heuristic belongs to MemDiver. See
+  [Generic fallback](#generic-fallback) above for how it interprets a capture.

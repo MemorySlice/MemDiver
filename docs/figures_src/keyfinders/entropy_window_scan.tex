@@ -1,0 +1,114 @@
+% entropy_window_scan -- how the entropy_window key finder works.
+% Top left: a sketch of one memory window (struct fields, text, zeros, a
+% 32-byte key, compressed data) and the Shannon entropy of the 32-byte window
+% that starts at each offset, with the window-aware threshold (4.5 bits/byte
+% for 32 bytes) and the maximum a 32-byte window can reach (log2 32 = 5).
+% Top right: the default threshold per window size
+% (core.entropy.default_entropy_threshold = 4.5 / random(32) * random(w)).
+% Bottom: the scan as a flow, ending in a shortlist for an oracle.
+% The entropy curve is a sketch, not measured data.
+\documentclass[tikz,border=6pt]{standalone}
+\usepackage{memdiver-figures}
+\begin{document}
+\begin{tikzpicture}[
+    fstep/.style={md box, minimum height=1.35cm, text width=2.7cm, font=\sffamily\footnotesize},
+    seg/.style={draw=mdBlack!60, minimum height=0.5cm, inner sep=0pt,
+      font=\sffamily\scriptsize, anchor=south west},
+    % x: 1 cm = 40 bytes (offset 0 .. 420); y: 1 bit/byte = 0.5 cm
+    xb/.style={x=0.025cm},
+  ]
+  \def\yb{0.5}
+  % ---------------- (a) the bytes ----------------
+  \node[md title, anchor=south west] at (-0.9, 1.25)
+    {(a) One memory window and the entropy of each 32-byte window};
+  \node[md label, anchor=east] at (-0.1, 0.75) {bytes};
+  \foreach \a/\b/\txt/\sty in {0/48/struct fields/md plain, 48/120/ASCII text/md plain,
+      120/168/zeros/md freed, 168/200/key/md key, 200/260/zeros/md freed,
+      260/372/compressed data/md plain, 372/420/small ints/md plain}
+    \node[seg, \sty, minimum width={(\b-\a)*0.025cm}] at ({\a*0.025}, 0.5) {};
+  \foreach \a/\b/\txt in {0/48/fields, 48/120/ASCII text, 120/168/zeros,
+      168/200/key, 200/260/zeros, 260/372/compressed data, 372/420/ints}
+    \node[md tiny, fill=white, inner sep=0.5pt] at ({(\a+\b)/2*0.025}, 0.75) {\txt};
+
+  % ---------------- the entropy curve ----------------
+  \begin{scope}[yshift=-3.3cm]
+    % axes
+    \draw[md link] (0,0) -- (10.75,0) node[right, md tiny] {window\\start};
+    \draw[md link] (0,0) -- (0,3.35) node[above, md tiny] {bits/byte};
+    \foreach \y in {0,2,4,6}
+      \draw[mdBlack!55] (0,\y*\yb) -- (-0.08,\y*\yb) node[left, md tiny] {\y};
+    \foreach \x in {0,100,200,300,400}
+      \draw[mdBlack!55] (\x*0.025,0) -- (\x*0.025,-0.08) node[below, md tiny] {\x};
+    % maximum a 32-byte window can reach, and the threshold
+    \draw[mdGrey, densely dotted, thick] (0,5*\yb) -- (10.5,5*\yb);
+    \node[md tiny, anchor=south west, text=mdBlack!70] at (0.05,5*\yb)
+      {max 5.0 = $\log_2 32$: the most a 32-byte window can reach};
+    \draw[mdBlack, dashed, thick] (0,4.5*\yb) -- (10.5,4.5*\yb);
+    \node[md tiny, anchor=north west] at (4.5,4.45*\yb)
+      {threshold 4.5};
+    % the curve (sketch): H of the window bytes[s : s+32]
+    \draw[very thick, mdBlue, line join=round]
+      plot coordinates {
+        (0,{2.6*\yb}) (0.5,{2.7*\yb}) (1.0,{3.4*\yb}) (1.5,{3.9*\yb})
+        (2.25,{4.0*\yb}) (2.5,{3.7*\yb}) (3.0,{2.2*\yb}) (3.4,{0})
+        (3.425,{0}) (4.2,{4.85*\yb}) (5.0,{0}) (5.7,{0})
+        (6.5,{4.75*\yb}) (7.5,{4.82*\yb}) (8.5,{4.78*\yb}) (9.3,{2.8*\yb})
+        (10.5,{2.6*\yb})};
+    % windows above the threshold -> one reported window per overlap group
+    \draw[mdVermillion, line width=2.2pt] (4.13,4.5*\yb) -- (4.27,4.5*\yb);
+    \draw[mdVermillion, line width=2.2pt] (6.47,4.5*\yb) -- (8.6,4.5*\yb);
+    \node[md cell, md key, minimum width=0.8cm, minimum height=0.3cm, anchor=south west]
+      (k1) at (4.2,-0.95) {};
+    \node[md cell, md key, minimum width=0.8cm, minimum height=0.3cm, anchor=south west]
+      (k2) at (7.9,-0.95) {};
+    \node[md label, anchor=east] at (-0.1,-0.8) {reported};
+    \draw[md link] (4.2,4.4*\yb) -- (k1.north west);
+    \draw[md link] (7.9,4.4*\yb) -- (k2.north west);
+    \node[md tiny, anchor=north] at (k1.south) {the key};
+    \node[md tiny, anchor=north] at (k2.south) {compressed data, also a hit};
+  \end{scope}
+
+  % ---------------- (b) threshold per window size ----------------
+  \node[md title, anchor=south west] at (11.75, 1.25) {(b) Threshold per window size};
+  \node[anchor=north west, font=\sffamily\footnotesize, inner sep=0pt] (tab) at (11.85, 0.95) {%
+    \renewcommand{\arraystretch}{1.25}%
+    \begin{tabular}{rccc}
+      \textbf{bytes} & \textbf{max} & \textbf{random} & \textbf{threshold}\\\hline
+      16 & 4.00 & 3.94 & 3.63\\
+      24 & 4.58 & 4.50 & 4.15\\
+      32 & 5.00 & 4.88 & \textbf{4.50}\\
+      48 & 5.58 & 5.41 & 4.99\\
+      64 & 6.00 & 5.77 & 5.31\\
+    \end{tabular}};
+  \node[md tiny, anchor=north west, align=left, text width=5.0cm] at ($(tab.south west)+(0,-0.15)$)
+    {max: $\log_2 n$, all $n$ bytes different.\\
+     random: mean entropy of $n$ random bytes.\\
+     threshold = 0.92 $\times$ random, so 4.5 at 32 bytes.\\
+     A fixed 4.5 would be out of reach for 16 bytes\\
+     and too low for 64 bytes.};
+
+  % ---------------- the scan as a flow ----------------
+  \begin{scope}[yshift=-5.8cm]
+    \node[fstep, md highlight] (in) at (1.35, 0) {\textbf{bytes}\\the dump or the\\selected range};
+    \node[fstep] (scan) at (4.85, 0) {\textbf{one scan per size}\\16, 24, 32, 48, 64;\\step 1};
+    \node[fstep] (keep) at (8.35, 0) {\textbf{keep windows}\\entropy $\geq$\\threshold(size)};
+    \node[fstep] (merge) at (11.85, 0) {\textbf{merge overlaps}\\within one size: keep\\the highest entropy};
+    \node[fstep, md key, text width=3.1cm] (hit) at (15.55, 0) {{\scriptsize\texttt{high\_entropy\_window}}\\a candidate,\\not a key};
+    \foreach \a/\b in {in/scan, scan/keep, keep/merge, merge/hit}
+      \draw[md arrow] (\a) -- (\b);
+    \node[md external, text width=3.4cm, minimum height=0.9cm] (oracle) at (11.85, -2.0)
+      {oracle: \texttt{verify},\\\mbox{\texttt{brute-force}}, a capture};
+    \draw[md arrow] (hit.south) |- (oracle.east)
+      node[pos=0.3, right, md edge label] {shortlist};
+    \node[md tiny, anchor=east, align=right, text width=7.6cm] at ($(oracle.west)+(-0.3,0)$)
+      {Only the oracle tells a key from other random-looking bytes.\\The finder sets no \texttt{proof} block.};
+  \end{scope}
+
+  % legend
+  \mdLegendItem{0}{-8.7}{md key}{candidate window}
+  \mdLegendItem{3.6}{-8.7}{md freed}{zero bytes}
+  \mdLegendItem{6.4}{-8.7}{md highlight}{input}
+  \draw[very thick, mdBlue] (8.6,-8.55) -- (9.2,-8.55);
+  \node[md label, anchor=west] at (9.2,-8.55) {\,entropy of the 32-byte window (sketch)};
+\end{tikzpicture}
+\end{document}

@@ -3,7 +3,7 @@
 MemDiver includes a Model Context Protocol (MCP) server.
 An AI agent in an MCP client (for example Claude Code or Claude Desktop) uses it to analyze dumps.
 The tools use the same services as the CLI and the Web API.
-The server has 139 tools in 23 tool families, 8 prompts and 4 resource templates.
+The server has 141 tools in 23 tool families, 8 prompts and 4 resource templates.
 
 This page is the start point for MCP. The other MCP pages have one role each:
 
@@ -81,10 +81,10 @@ The server registers the tools in families, in this order. Each link goes to the
 | `keyfinders_yara` | 8 | Scan dumps with key finders and YARA rules. Store YARA rules. | [Key finders and YARA rules](../api_reference/mcp_tools.md#key-finders-and-yara-rules) |
 | `isf` | 13 | Build and test an ISF kernel profile by hand. | [ISF profile workbench](../api_reference/mcp_tools.md#isf-profile-workbench) |
 | `code_strings` | 6 | Disassemble code, make a strings table and run detector fixtures. | [Code, strings and detector fixtures](../api_reference/mcp_tools.md#code-strings-and-detector-fixtures) |
-| `image` | 7 | Open views of a full memory image, list processes and compare sibling processes. | [Memory images](../api_reference/mcp_tools.md#memory-images) |
+| `image` | 8 | Open views of a full memory image, list processes, translate addresses and compare sibling processes. | [Memory images](../api_reference/mcp_tools.md#memory-images) |
 | `vol3` | 18 | Run, write, store and test Volatility 3 plugins. Synthesize and discover plugins. | [Volatility 3 plugins](../api_reference/mcp_tools.md#volatility-3-plugins) |
 | `format_oracles` | 3 | Select and configure a shipped format oracle. | [Format oracles](../api_reference/mcp_tools.md#format-oracles) |
-| `vol3_dev` | 2 | Run a plugin with the stock `vol` launcher and score it against ground truth. | [Volatility 3 launcher and referee](../api_reference/mcp_tools.md#volatility-3-launcher-and-referee) |
+| `vol3_dev` | 3 | Run a plugin with the stock `vol` launcher, on an image or on a view, and score it against ground truth. | [Volatility 3 launcher and referee](../api_reference/mcp_tools.md#volatility-3-launcher-and-referee) |
 | `structure` | 7 | Read MSL blocks, connections, module index, import provenance and structure overlays. | [MSL structure](../api_reference/mcp_tools.md#msl-structure) |
 | `dump_import` | 2 | Convert a dump to `.msl` and preview the import. | [Format conversion](../api_reference/mcp_tools.md#format-conversion) |
 | `pipeline_stages` | 10 | Run the key-hunt pipeline stages or the full pipeline. | [Pipeline stages](../api_reference/mcp_tools.md#pipeline-stages) |

@@ -1,0 +1,185 @@
+% arch_layers -- MemDiver's layered architecture, top to bottom:
+% 1 surfaces -> 2 transport (web only: FastAPI, WebSockets, TaskManager)
+% -> 3 app/ producers -> 4 analysis packages -> 5 core and IO.
+% Left rail: inputs (outside MemDiver). Right rail: what is written to disk,
+% plus Volatility 3. Router counts are those of api/main.py (31 routers).
+\documentclass[tikz,border=6pt]{standalone}
+\usepackage{memdiver-figures}
+\begin{document}
+\begin{tikzpicture}[
+    comp/.style={md box, font=\sffamily\scriptsize, minimum height=#1},
+    comp/.default=1.0cm,
+    fam/.style={md box, font=\sffamily\scriptsize, text width=1.8cm,
+      minimum height=0.95cm, inner sep=2pt},
+    inp/.style={md external, font=\sffamily\itshape\scriptsize, text width=1.75cm,
+      minimum height=0.5cm, inner sep=2pt},
+    store/.style={md artifact, text width=2.25cm, minimum height=0.5cm},
+    two way/.style={{Stealth[length=1.8mm]}-{Stealth[length=1.8mm]},
+      draw=mdBlack!70, dashed, semithick},
+    faded/.style={opacity=0.5},
+    bus/.style={thick, draw=mdBlack!80},
+  ]
+  % ------------------------------------------------------------------ bands
+  % band labels sit in a strip on the left of each band (read bottom to top)
+  \def\bL{2.45}\def\bR{14.8}
+  \begin{scope}[on background layer]
+    \node[md band, fit={(\bL,0) (\bR,-2.0)}, inner sep=0] (b1) {};
+    \node[md band, fit={(\bL,-2.7) (\bR,-5.75)}, inner sep=0] (b2) {};
+    \node[md band, fit={(\bL,-6.3) (\bR,-8.8)}, inner sep=0] (b3) {};
+    \node[md band, fit={(\bL,-9.35) (\bR,-13.55)}, inner sep=0] (b4) {};
+    \node[md band, fit={(\bL,-14.1) (\bR,-16.65)}, inner sep=0] (b5) {};
+  \end{scope}
+  % (\o: gap under the badge, so the input arrows of bands 4 and 5 pass above the label)
+  \foreach \b/\n/\t/\o in {b1/1/Surfaces/0.08, b2/2/Transport (web only)/0.08,
+      b3/3/\texttt{app/} producers/0.08, b4/4/Analysis packages/0.57, b5/5/Core and IO/0.47} {
+    \node[md step] (s\n) at ($(\b.north west)+(0.3,-0.32)$) {\n};
+    \node[md band label, rotate=90, anchor=east] at ($(s\n.south)+(0,-\o)$) {\t};
+  }
+
+  \begin{scope}[xshift=3mm]
+
+  % --------------------------------------------------------- 1 surfaces
+  \node[comp, text width=3.1cm] (spa) at (4.5, -1.0)
+    {\textbf{React SPA}\\\texttt{frontend/}};
+  \node[comp, text width=1.65cm] (marimo) at (7.4, -1.0)
+    {\textbf{Marimo}\\notebook at\\\texttt{/notebook}};
+  \node[comp, text width=1.65cm] (cli) at (9.43, -1.0)
+    {\texttt{\textbf{memdiver}} CLI\\also starts\\\texttt{web}, \texttt{mcp}, \texttt{ui}};
+  \node[comp, text width=1.65cm] (mcp) at (11.46, -1.0)
+    {\textbf{MCP server}\\\texttt{mcp\_server/}};
+  \node[comp, text width=1.65cm] (lib) at (13.5, -1.0)
+    {\textbf{Python library}\\\texttt{services.py}};
+
+  % ------------------------------------------------------- 2 transport
+  \node[comp, text width=2.6cm] (ws) at (4.22, -3.7)
+    {\textbf{WebSockets}\\\texttt{/ws/tasks/\{id\}}\\\texttt{/ws/agent/\{chat\_id\}}};
+  \node[comp, text width=2.6cm] (tm) at (4.22, -4.95)
+    {\texttt{TaskManager}\\+ \texttt{progress\_bus}\\background jobs};
+  \node[fam] (f1) at (7.0, -3.85) {\textbf{data \& dumps}\\8 routers};
+  \node[fam] (f2) at (9.25, -3.85) {\textbf{analysis \& consensus}\\6 routers};
+  \node[fam] (f3) at (11.5, -3.85) {\textbf{pipeline \& tasks}\\3 routers};
+  \node[fam] (f4) at (7.0, -4.95) {\textbf{image, Vol3, ISF}\\3 routers};
+  \node[fam] (f5) at (9.25, -4.95) {\textbf{keys, oracles, rules}\\7 routers};
+  \node[fam] (f6) at (11.5, -4.95) {\textbf{case, settings, agent}\\4 routers};
+  \node[md label, anchor=south, font=\sffamily\scriptsize] (fttl) at (9.25, -3.3)
+    {\textbf{FastAPI} \texttt{api/main.py}: 31 routers};
+  \begin{scope}[on background layer]
+    \node[md box, fit=(f1) (f6) (fttl), inner sep=4pt] (api) {};
+  \end{scope}
+
+  % --------------------------------------------------------- 3 app/
+  \node[comp=1.1cm, text width=2.6cm] (pipe) at (4.22, -7.55)
+    {\texttt{app/pipeline/}\\\texttt{pipeline\_runner},\\task runners};
+  \node[comp=1.1cm, text width=1.95cm] (agent) at (6.95, -7.55)
+    {\texttt{app/agent\_chat/}\\in-UI agent,\\an MCP client};
+  \node[comp=1.1cm, text width=5.85cm] (tools) at (11.35, -7.55)
+    {\textbf{shared producers}: \texttt{app/tools\_*.py}, \texttt{ToolSession}\\
+     one function per operation; returns \texttt{ServiceResult},\\
+     raises \texttt{CapabilityError} (both defined in \texttt{core/})};
+
+  % ----------------------------------------------- 4 analysis packages
+  \node[comp=1.1cm, text width=11.3cm] (engine) at (8.6, -10.1)
+    {\texttt{\textbf{engine/}}: consensus, oracle (loads BYO \texttt{.py}), candidates and brute force,\\
+     \texttt{project\_db}, \texttt{session\_store}, \texttt{vol3\_runner} / \texttt{vol3\_subproc}};
+  \node[comp=1.05cm, text width=3.45cm] (heap) at (4.65, -11.55)
+    {\texttt{\textbf{heap/}}\\allocator detect, chunk walk,\\byte roles};
+  \node[comp=1.05cm, text width=3.45cm] (arch) at (8.6, -11.55)
+    {\texttt{\textbf{architect/}}\\YARA, JSON and Vol3 emit};
+  \node[comp=1.05cm, text width=3.45cm] (algo) at (12.55, -11.55)
+    {\texttt{\textbf{algorithms/}}\\registered algorithms,\\\texttt{keyfinders/}};
+  \node[comp=1.05cm, text width=3.45cm] (orc) at (4.65, -12.8)
+    {\texttt{\textbf{oracles/}}\\format verifiers\\(\texttt{oracles/formats/})};
+  \node[comp=1.05cm, text width=3.45cm] (isf) at (8.6, -12.8)
+    {\texttt{\textbf{isf/}}\\ISF drafts, struct walk};
+  \node[comp=1.05cm, text width=3.45cm] (ana) at (12.55, -12.8)
+    {\texttt{\textbf{analysis/}}\\case, record and\\fixture stores};
+  \draw[two way] (arch.north |- engine.south) -- (arch.north)
+    node[midway, right, md tiny, xshift=3pt] {import each other};
+
+  % ---------------------------------------------------- 5 core and IO
+  \node[comp=1.2cm, text width=3.35cm] (core) at (4.6, -15.3)
+    {\texttt{\textbf{core/}}\\\texttt{open\_dump} $\to$ \texttt{DumpSource}\\views: \texttt{raw}, \texttt{va}, \texttt{vas}};
+  \node[comp=1.2cm, text width=2.45cm] (img) at (8.0, -15.3)
+    {\texttt{\textbf{core/image/}}\\full-RAM images,\\\texttt{.mdview} views};
+  \node[comp=1.2cm, text width=2.05cm] (msl) at (10.75, -15.3)
+    {\texttt{\textbf{msl/}}\\reader, writer,\\\texttt{import\_dump}};
+  \node[comp=1.2cm, text width=2.0cm, faded] (harv) at (13.275, -15.3)
+    {\texttt{\textbf{harvester/}}\\standalone: not used\\by the pipeline};
+
+  \end{scope}
+
+  % ---------------------------------------------------- left rail: inputs
+  \node[md band label, anchor=south] at (1.0, -9.55) {Inputs};
+  \node[inp] (pcap) at (1.0, -9.85) {pcap / keylog};
+  \node[inp] (byo) at (1.0, -10.45) {BYO oracle \texttt{.py}};
+  \node[inp] (mslin) at (1.0, -14.1) {\texttt{.msl} captures\\(memslicer)};
+  \node[inp] (rawin) at (1.0, -14.9) {ELF core,\\minidump, raw};
+  \node[inp] (ramin) at (1.0, -15.65) {full-RAM image};
+  \draw[md brace] ($(pcap.north east)+(0.1,0)$) -- ($(byo.south east)+(0.1,0)$)
+    coordinate[midway] (bA);
+  \draw[md brace] ($(mslin.north east)+(0.1,0)$) -- ($(ramin.south east)+(0.1,0)$)
+    coordinate[midway] (bB);
+  \draw[md arrow] ($(bA)+(0.15,0)$) -- (engine.west |- bA);
+  \draw[md arrow] ($(bB)+(0.15,0)$) -- (core.west |- bB);
+
+  % ---------------------------------------------------- right rail: disk
+  \node[md band label, anchor=south] at (16.3, -6.95) {On disk};
+  \node[store] (runs) at (16.3, -7.55)
+    {run artifact dir\\\texttt{consensus/}, \texttt{candidates.json},\\\texttt{hits.json}, ...};
+  \node[store] (pdb) at (16.3, -9.8) {DuckDB \texttt{ProjectDB}};
+  \node[store] (ses) at (16.3, -10.45) {\texttt{.memdiver}\\\texttt{SessionStore}};
+  \node[md external, text width=2.25cm, font=\sffamily\itshape\scriptsize] (vol3)
+    at (16.3, -11.6) {Volatility 3, run as a\\subprocess; its \texttt{msl\_layer}\\reads \texttt{.msl}};
+  \node[store] (case) at (16.3, -12.8) {case dir\\Parquet tables};
+  \draw[md link] (tools.east) -- (runs.west);
+  \draw[md link] (engine.east |- pdb) -- (pdb.west);
+  \draw[md link] (engine.east |- ses) -- (ses.west);
+  \draw[md link] ($(engine.south east)+(0,0.06)$) -- ++(0.25,0) |- (vol3.west);
+  \draw[md link] (ana.east) -- (case.west);
+
+  % ---------------------------------------------------------------- edges
+  \begin{scope}[xshift=3mm]
+  % web: SPA -> FastAPI (HTTP), WebSocket progress back to the SPA
+  \draw[md arrow] (6.05, 0 |- spa.south) -- (6.05, 0 |- api.north)
+    node[midway, md edge label] {HTTP/JSON};
+  \draw[md arrow] (ws.north) -- (ws.north |- spa.south)
+    node[midway, md edge label] {WebSocket};
+  \draw[md link] (tm.north) -- (ws.south);
+  \draw[md link] (api.west |- tm) -- (tm.east);
+  % in-process surfaces: one bus into the producers
+  \coordinate (busY) at (0, -2.35);
+  \foreach \s in {marimo, cli, mcp} \draw[bus] (\s.south) -- (\s.south |- busY);
+  \draw[bus] (marimo.south |- busY) -- (lib.south |- busY);
+  \draw[md arrow] (lib.south) -- (lib.south |- tools.north)
+    node[pos=0.5, md edge label] {in-process};
+  % routers and jobs into app/
+  \draw[md arrow] (f2 |- api.south) -- (f2 |- tools.north)
+    node[midway, md edge label] {calls};
+  \draw[md arrow] (tm.south) -- (pipe.north)
+    node[midway, md edge label] {job};
+  % app/ -> analysis packages -> core and IO
+  \draw[md arrow] (pipe.south) -- (pipe.south |- engine.north);
+  \draw[md arrow] (tools.south) -- (tools.south |- engine.north)
+    node[midway, md edge label] {Python calls};
+  \draw[md arrow] (core.north |- b4.south) -- (core.north)
+    node[midway, md edge label] {DumpSource};
+
+  \end{scope}
+
+  % ---------------------------------------------------------------- legend
+  \def\ly{-17.35}
+  \node[md box, minimum width=0.45cm, minimum height=0.3cm, inner sep=0] (l1) at (0.25, \ly) {};
+  \node[md label, anchor=west] at (l1.east) {\,MemDiver component};
+  \node[md band, minimum width=0.45cm, minimum height=0.3cm, inner sep=0] (l2) at (3.6, \ly) {};
+  \node[md label, anchor=west] at (l2.east) {\,layer};
+  \node[md external, minimum width=0.9cm, minimum height=0.35cm, inner sep=0,
+    rounded corners=1.75mm] (l3) at (5.3, \ly) {};
+  \node[md label, anchor=west] at (l3.east) {\,outside MemDiver};
+  \node[md artifact, minimum width=0.45cm, minimum height=0.3cm, inner sep=0] (l4) at (8.6, \ly) {};
+  \node[md label, anchor=west] at (l4.east) {\,on disk};
+  \node[md box, faded, minimum width=0.45cm, minimum height=0.3cm, inner sep=0] (l5) at (10.2, \ly) {};
+  \node[md label, anchor=west] at (l5.east) {\,not used by the pipeline};
+  \draw[two way] (13.75, \ly) -- ++(0.6, 0);
+  \node[md label, anchor=west] at (14.4, \ly) {imports both ways};
+\end{tikzpicture}
+\end{document}

@@ -37,23 +37,22 @@ Consumers outside the package:
 
 ## Data flow
 
-```{mermaid}
-flowchart LR
-    Src[DumpSource<br/>.msl · ELF core · regioned raw · flat raw] --> Plat[platform_of<br/>memory_map_of]
-    Plat --> Ctx[DetectContext<br/>lazy platform · regions · modules · memory]
-    Ctx --> Det[detect_in_context<br/>name signals ⊕ content probe]
-    Det --> Order[attempt order<br/>hint, or ranked candidates, then generic]
-    Order --> Parse[descriptor.parse<br/>VaMemory reads]
-    Parse --> Layout[HeapLayout<br/>chunks · free lists · coverage]
-    Layout --> Runs[role_runs lo..hi]
-    Runs --> Tools[app/tools_heap<br/>CLI · web · MCP · library]
-    Runs --> Proj[consensus_heap<br/>slab projection + merge]
-    Proj --> Cand[candidate_heap<br/>annotate / mask]
-    Layout --> Hits[heap_hits<br/>locate-key annotation]
-```
+The figure shows the three phases: detect the allocator, parse the heap with
+a fallback, and use the layout.
 
-1. **Source → platform and memory map.** `platform_of` asks each source in the
-   way that source can answer. `memory_map_of` returns one `MappedRegion` shape
+:::{figure} ../_static/figures/architecture/heap_dataflow.svg
+:alt: Three phase bands, read from left to right. The Detect band goes from top to bottom. A DumpSource (an .msl file, an ELF core, a raw dump, or an image process view) goes to analyze_heap, the facade with an LRU cache. analyze_heap first builds a DetectContext of the source (step 1). Its fields platform, regions, modules and memory are computed lazily. detect_in_context (step 2) skips the detectors when an allocator hint is given. Otherwise run_detector scores each entry of registered_allocators(), with an OS gate and a clamp to the range 0 to 1. The result is a ranked DetectionResult with the score 1 minus (1 minus names) times (1 minus probe). The Parse band goes from bottom to top. _attempt_order lists the hint, or the candidates with a positive score in rank order, plus generic. The allocator-specific desc.parse(ctx.memory, ctx, ParseOptions) runs for each attempt. A diamond asks whether the layout is usable (step 3): it has chunks, or for libmalloc regions. If not, a dashed fallback arrow goes back to parse the next candidate. If yes, the result is a HeapLayout with chunks, free lists and coverage, drawn with a small strip of header, user data and freed bytes. A note says that when no layout is usable, the first layout a parser returned is used. The Use band fans the HeapLayout out to HeapLayout.role_runs (step 4), app/tools_heap (the CLI, web and MCP heap producers), heap_hits (annotates locate-key and keyfinder hits) and pointer_alignment (heap objects as pointer targets). role_runs feeds compute_consensus_heap (step 5), which runs analyze_heap once per dump and is called by build_consensus. Its cm.heap goes to write_consensus_heap in app/_pipeline_heap, which writes the files heap_roles.npz and consensus.json["heap"]. reduce_search_space reads the heap runs and applies metadata_mask and user_data_mask, and writes candidates.json whose regions carry a heap block. A legend names allocator-specific boxes, input and output, files on disk, the fallback route, and header, user data and freed bytes.
+:width: 100%
+:align: center
+
+Data flow of the heap layer: detect, parse with fallback, then use the layout.
+:::
+
+The numbers in the figure match the steps below.
+
+1. **Source → context, platform and memory map.** `analyze_heap` first wraps
+   the source in a `DetectContext`. Its lazy `platform` field calls
+   `platform_of`, which asks each source in the way that source can answer. `memory_map_of` returns one `MappedRegion` shape
    (`va, size, perms, name, module_path, captured`) whatever the format.
 2. **Detect.** `DetectContext` computes each field on first use, so a detector
    that only needs region names never builds a `VaMemory`. A built-in detector
@@ -188,6 +187,17 @@ The frontend keeps its own cache. See [UI layer](#ui-layer).
 
 Three coordinate systems meet in the heap layer. Mixing them up is the most
 common bug.
+
+The figure shows one key byte in an `.msl` with three different offsets, one
+per byte view, and the address spaces of a full RAM image.
+
+:::{figure} ../_static/figures/architecture/byte_views.svg
+:alt: Two bands. The top band shows one .msl file in three byte views, stacked as byte strips with thin lines joining the same page in each view. The raw view is the file bytes: a file header, the header of region 1, the page data of the pages at 0x10000 and 0x11000, the header of region 2, and the page data of the page at 0x16000. The va view is sparse: its offset is the VA minus the first mapped VA, and it keeps holes. It shows the captured pages 0x10000 and 0x11000, the NotResident page 0x12000, the Failed page 0x13000, the Unmapped page 0x14000, a gap between the regions, and the captured page 0x16000. A brace says that the NotResident, Failed and Unmapped pages have no bytes in the file. The vas view packs the captured runs end to end, with the same offsets as MslVasLayer: pages 0x10000, 0x11000 and 0x16000. One key byte is marked in all three views and joined by a line. Its numbers are file offset 0x2480 in raw, VA 0x16240 and va offset 0x6240 in va, and vas offset 0x2240 in vas. A double arrow between the va and vas numbers is labelled VaMemory.va_to_view_offset and view_offset_to_va. A box explains the slab offset of the consensus: the rows of cm.msl_layout, (slab_offset, page_size, [va per dump]), map one slab offset to one VA in each dump. A note says that keys scan defaults to --view va for an .msl, and verify --offset defaults to vas, so an offset must be given in the view it came from. The bottom band shows the Location spaces of an .mdview of a full RAM image: kernel_va (--view kernel) and process_va (--view process --pid) go through a page-table walk to physical (--view physical), and the physical address goes to an offset in the image file. A line of text says that memdiver image translate VIEW VA, or --offset with --coordinate va or vas, returns pa and image_offset. All numbers are an example with 0x1000-byte pages.
+:width: 100%
+:align: center
+
+The same byte has a different offset in each view, so always name the view of an offset.
+:::
 
 | Space | Who uses it | Notes |
 |---|---|---|

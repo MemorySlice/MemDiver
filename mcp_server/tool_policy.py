@@ -107,6 +107,8 @@ READ_TOOLS = frozenset({
     "identify_structure",
     "image_probe",
     "image_processes",
+    # Translates a view's VA range to PA + image offset; reads the view only.
+    "image_translate",
     "inspect_pcap",
     "inspect_pcap_protocols",
     "isf_draft_diff",

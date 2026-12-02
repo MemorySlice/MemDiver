@@ -99,3 +99,11 @@ memdiver export-keylog --secrets secrets.json -o session.keylog
 ```
 
 Omit `-o` to write the key log to stdout.
+
+## Sources and further reading
+
+- IETF RFC 9850 documents the TLS key-log fields and secret labels.
+  [The SSLKEYLOGFILE Format for TLS](https://www.rfc-editor.org/info/rfc9850/)
+- The Wireshark wiki explains where to load a TLS key log and how Wireshark
+  uses it to decrypt matching sessions.
+  [Wireshark TLS decryption](https://wiki.wireshark.org/TLS)

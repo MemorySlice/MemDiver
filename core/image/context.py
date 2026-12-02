@@ -47,17 +47,49 @@ def cache_dir() -> Path:
     return path
 
 
+#: In-process memo of ``file_sha256`` (key = index file + path|size|mtime), so a hot
+#: request path does not re-read and re-parse ``sha256_index.json`` per call.
+_SHA_MEMO_MAX = 512
+_sha_memo: "OrderedDict[str, str]" = OrderedDict()
+_sha_lock = threading.Lock()          # guards the memo only (never held while hashing)
+_index_lock = threading.Lock()        # serialises read-modify-write of the on-disk index
+
+
 def file_sha256(path: Path, index_dir: Optional[Path] = None) -> str:
     """Return the SHA-256 digest cached by resolved path, size, and modification time."""
     path = Path(path).resolve()
     stat = path.stat()
     key = f"{path}|{stat.st_size}|{stat.st_mtime_ns}"
     index_file = (index_dir or cache_dir()) / "sha256_index.json"
-    index = _load_json(index_file)
-    if key not in index:
-        index[key] = _hash_file(path)
-        _write_atomic(index_file, json.dumps(index, indent=1))
-    return index[key]
+    memo_key = f"{index_file}|{key}"
+    with _sha_lock:
+        known = _sha_memo.get(memo_key)
+        if known is not None:
+            _sha_memo.move_to_end(memo_key)
+            return known
+    digest = _indexed_digest(index_file, key, path)
+    with _sha_lock:
+        _sha_memo[memo_key] = digest
+        while len(_sha_memo) > _SHA_MEMO_MAX:
+            _sha_memo.popitem(last=False)
+    return digest
+
+
+def _indexed_digest(index_file: Path, key: str, path: Path) -> str:
+    """The digest stored under *key* in the on-disk index; hash and store it on a miss.
+
+    The (slow) hash runs outside the lock, so a miss never blocks other lookups.
+    """
+    with _index_lock:
+        known = _load_json(index_file).get(key)
+    if known is not None:
+        return known
+    digest = _hash_file(path)
+    with _index_lock:
+        index = _load_json(index_file)  # re-read: another caller may have added entries
+        digest = index.setdefault(key, digest)
+        _write_atomic(index_file, json.dumps(index, separators=(",", ":")))
+    return digest
 
 
 def _write_atomic(target: Path, text: str) -> None:
@@ -230,8 +262,9 @@ def _profile_os_mismatch(isf_path: Path, message: str) -> Optional[CapabilityErr
     os_family = isf_os_family(isf_path)
     if os_family in (None, OS_LINUX):
         return None
-    hint = (" A Windows image is analysed by the sibling differential and key discovery "
-            "with this ISF, which extract the selected processes as .msl slices first."
+    hint = (" Open it as an image view (view 'image') to run Volatility 3 plugins on it with "
+            "this ISF; the sibling differential and key discovery extract the selected "
+            "processes as .msl slices first."
             if os_family == OS_WINDOWS else "")
     return CapabilityError(
         f"profile {isf_path.name} is a {os_family} kernel profile; MemDiver's image views "
@@ -412,6 +445,8 @@ def get_image_context(image_path: Path, image_sha: str, isf_path: Optional[Path]
 
 def image_context_for(descriptor: Any, descriptor_path: Path) -> ImageContext:
     """The cached :class:`ImageContext` a ``.mdview`` descriptor's views are read through."""
+    from memdiver.core.image.view_descriptor import require_address_space
+    require_address_space(descriptor)
     isf = descriptor.isf_path(descriptor_path)
     paging = descriptor.paging
     return get_image_context(

@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import contextlib
 import datetime as _dt
+import functools
 import io
 import re
 import time
@@ -84,8 +85,13 @@ def _first_doc_line(cls: Any) -> str:
     return doc.splitlines()[0].strip() if doc else ""
 
 
-def list_plugins(os_family: str = "linux") -> List[PluginInfo]:
-    """Bundled plugins whose CLI name starts with ``<os_family>.``, sorted."""
+#: Bound of the per-OS-family listing caches (a free-form query value must not grow them).
+_OS_FAMILY_CACHE_MAX = 8
+
+
+@functools.lru_cache(maxsize=_OS_FAMILY_CACHE_MAX)
+def _stock_catalogue(os_family: str) -> Tuple[PluginInfo, ...]:
+    """The stock plugins of *os_family*, sorted by name (classes never change once loaded)."""
     found: Dict[str, PluginInfo] = {}
     for cls in _plugin_classes():
         name = _cli_name(cls)
@@ -93,7 +99,12 @@ def list_plugins(os_family: str = "linux") -> List[PluginInfo]:
             continue
         found[name] = PluginInfo(name, _first_doc_line(cls),
                                  tuple(getattr(cls, "_version", ()) or ()), cls)
-    return [found[k] for k in sorted(found)]
+    return tuple(found[k] for k in sorted(found))
+
+
+def list_plugins(os_family: str = "linux") -> List[PluginInfo]:
+    """Bundled plugins whose CLI name starts with ``<os_family>.``, sorted."""
+    return list(_stock_catalogue(os_family))
 
 
 def resolve_plugin(name: str, os_family: str = "linux") -> PluginInfo:

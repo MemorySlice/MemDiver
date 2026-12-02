@@ -451,3 +451,16 @@ session refuses with `consensus.no_heap_method` immediately.
 | Web method panel and verdict table | `frontend/src/components/pipeline/stages/ScudoMethodPanel.tsx`, `frontend/src/components/pipeline/run/ScudoFunnel.tsx` |
 | MCP tool | `mcp_server/tool_families/pipeline_stages.py` (`search_reduce_scudo`) |
 | Tests and fixtures | `tests/test_scudo_chunk_consensus.py`, `tests/test_search_reduce_scudo.py`, `tests/test_pipeline_runner_scudo.py`, `tests/fixtures/generate_scudo_msl_fixtures.py`, `tests/e2e/specs/pipeline-scudo.spec.ts` |
+
+## Sources and further reading
+
+- **Design and Android integration.** LLVM explains the primary and
+  secondary allocators, chunk headers, and quarantine. Android documents
+  how it integrates Scudo into the platform.
+  [LLVM Scudo Hardened Allocator](https://llvm.org/docs/ScudoHardenedAllocator.html),
+  [Android Scudo documentation](https://source.android.com/docs/security/test/scudo).
+- **Allocator source.** LLVM's standalone chunk header is a source for the
+  field definitions and checksum handling. For the size-class values
+  MemDiver applies to Android 17 captures, see the implementation reference
+  above.
+  [LLVM Scudo standalone chunk header](https://github.com/llvm/llvm-project/blob/main/compiler-rt/lib/scudo/standalone/chunk.h).

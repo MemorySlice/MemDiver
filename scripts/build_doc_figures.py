@@ -35,7 +35,8 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 DOCS_DIR = REPO_ROOT / "docs"
 SOURCE_ROOT = DOCS_DIR / "figures_src"
 OUTPUT_ROOT = DOCS_DIR / "_static" / "figures"
-SECTIONS = ("heap",)
+SECTIONS = ("heap", "architecture", "overview", "algorithms", "formats", "image", "vol3", "oracle",
+            "keyfinders", "guide")
 
 _DVISVGM_COMMENT = re.compile(r"<!--.*?-->\s*", re.DOTALL)
 

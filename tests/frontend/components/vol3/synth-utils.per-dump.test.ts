@@ -7,7 +7,7 @@ const draft = (dumps: SynthDraft["dumps"]): SynthDraft => ({
   dumps, name: "memdiver_enc_r1", oracleKind: "derived-state", caseDir: "", context: "64",
   verifyOnMsl: true, allowHighEntropy: false, fullImage: "", pid: "", fullImageSample: "",
   fullImageSecretHex: "", symbolDirs: "", oracleChain: "aes", oracleProtocol: "ssh",
-  keysKind: "", keys: [],
+  keysKind: "", keys: [], provePaths: "",
 });
 
 describe("initialDumpDrafts", () => {

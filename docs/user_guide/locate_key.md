@@ -84,7 +84,7 @@ needle.
   shortened list sets `offsets_truncated: true`.
 - **`--allocator NAME`** (default `auto`): the heap allocator used to add chunk
   context to each hit. Use `auto` for detection or choose a name from
-  [Supported allocators](../heap/index.md#supported-allocators).
+  [Allocator internals](../heap/index.md#allocator-internals).
   Use `off` to disable heap annotation. The web body field
   and the MCP `locate_key` parameter are both called `allocator`. On stderr,
   each hit inside a chunk gets one line with the chunk address, its size and

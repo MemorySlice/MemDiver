@@ -198,3 +198,23 @@ describe("getVasRegions", () => {
     expect(out.vas_entries[0].mapped_path).toBe("/lib/libc.so");
   });
 });
+
+describe("requestBlob", () => {
+  it("sends caller headers (an API token) and returns the body", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response("abc", { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+    const { requestBlob } = await import("@/api/client");
+    const blob = await requestBlob("/api/x", { headers: { Authorization: "Bearer t0k" } });
+    expect(await blob.text()).toBe("abc");
+    expect(fetchMock).toHaveBeenCalledWith("/api/x", { headers: { Authorization: "Bearer t0k" } });
+    vi.unstubAllGlobals();
+  });
+
+  it("rejects with an ApiError carrying the status on a 401", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("nope", { status: 401 })));
+    const { requestBlob, ApiError } = await import("@/api/client");
+    await expect(requestBlob("/api/x")).rejects.toMatchObject({ status: 401, body: "nope" });
+    await expect(requestBlob("/api/x")).rejects.toBeInstanceOf(ApiError);
+    vi.unstubAllGlobals();
+  });
+});

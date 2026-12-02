@@ -183,3 +183,16 @@ annotation. `consensus-begin` and `search-reduce` do not accept it, because
 - [Consensus integration](consensus_integration.md)
 - [Troubleshooting](troubleshooting.md)
 - [Linux allocators](glibc_allocators.md)
+
+## Sources and further reading
+
+- **Apple source and design.** Use the libmalloc source for magazine
+  allocator implementation details, the xzone design for its slab
+  organization, and the XNU header for VM tag definitions. Compare the
+  revision with the OS build in your capture.
+  [Apple libmalloc sources](https://github.com/apple-oss-distributions/libmalloc/tree/main/src),
+  [Apple xzone design](https://github.com/apple-oss-distributions/libmalloc/blob/main/doc/xzone_malloc.md),
+  [Apple XNU VM tags](https://github.com/apple-oss-distributions/xnu/blob/main/osfmk/mach/vm_statistics.h).
+- **Independent analysis.** Jonathan Levin's Darwin XZone analysis explains
+  how to inspect heap state and includes observations from specific Darwin
+  releases. [Darwin: libsystem_malloc .dylib and XZone](https://df-f.com/blog/darwin-libsystem-malloc-dylib-and-xzone).

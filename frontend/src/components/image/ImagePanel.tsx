@@ -9,10 +9,11 @@ import {
 } from "@/api/image";
 import { useActiveDump } from "@/hooks/useActiveDump";
 import { useDebounced } from "@/hooks/useDebounced";
-import { invalidateImageViewFacts, useImageViewFacts, viewFactsOf } from "@/hooks/useImageViewFacts";
-import { useImageStore } from "@/stores/image-store";
+import { useImageViewFacts, viewFactsOf } from "@/hooks/useImageViewFacts";
+import { useImageStore, type ImageSubView, type RamMapRequest } from "@/stores/image-store";
 import { useSelectionStore } from "@/stores/selection-store";
 import { KernelViewVariants } from "./KernelViewVariants";
+import { OpenProcessViews } from "./OpenProcessViews";
 import { ImageError } from "./ImageError";
 import { RamMap } from "./RamMap";
 import { JobStatus } from "./JobStatus";
@@ -25,12 +26,17 @@ import { isMdview, openViewInWorkspace } from "./open-view-in-workspace";
 import { processListGate } from "./process-list-gate";
 import { SiblingsSection } from "./SiblingsSection";
 import { PAKUNODA_REPO_URL } from "./third-party";
+import { recordViewDescriptor } from "./record-view-descriptor";
 import { useImageJob } from "./useImageJob";
 
 /** The image path is typed key by key: only a path that has rested is probed. */
 const PROBE_DEBOUNCE_MS = 300;
 
-type Intent = ({ kind: "open" } | { kind: "kernel" } | { kind: "extract"; pid: number }) & { sourceView?: string };
+type Intent = ({ kind: "open" } | { kind: "kernel" } | { kind: "physical" } | { kind: "extract"; pid: number }) & {
+  sourceView?: string;
+  /** A process row being opened: registered as an image sub-view once its view exists. */
+  process?: Pick<ProcessRow, "pid" | "comm">;
+};
 
 const inputClass =
   "w-full px-2 py-1 text-xs rounded border border-[var(--md-border)] bg-[var(--md-bg-secondary)]";
@@ -38,9 +44,13 @@ const buttonClass =
   "px-2 py-1 text-xs rounded border border-[var(--md-border)] hover:bg-[var(--md-bg-hover)] disabled:opacity-40";
 
 /** Probe, profile and view actions for a full memory image, plus its process list. */
-export function ImagePanel({ section = "all", sourcePath = "", onProcessPlugin, onCrossCheck }: {
+export function ImagePanel({ section = "all", sourcePath = "", subView: subViewProp, toolsView = "", onProcessPlugin, onCrossCheck }: {
   section?: "all" | "image" | "processes";
   sourcePath?: string;
+  /** The active process sub-view (from the workspace context); defaults to the registered one. */
+  subView?: ImageSubView | null;
+  /** The view the image tools read (workspace context `vol3ViewPath`): wins when set. */
+  toolsView?: string;
   onProcessPlugin?: (plugin: string) => void;
   onCrossCheck?: (viewPath: string) => void;
 } = {}) {
@@ -53,8 +63,13 @@ export function ImagePanel({ section = "all", sourcePath = "", onProcessPlugin, 
   const selectedPid = useSelectionStore((s) => s.pid);
   const { setImagePath, setIsfPath, setCaseDir, setKernelViewPath } = useImageStore.getState();
   const activePath = useActiveDump()?.path ?? "";
-  // The process list reads a kernel/process view: the one opened here, or the active .mdview.
-  const kernelView = isMdview(activePath) ? activePath : storedKernelView;
+  const registeredSubView = useImageStore((s) => s.imageSubViews[activePath]);
+  const subView = subViewProp === undefined ? registeredSubView ?? null : subViewProp;
+  // The process list reads a kernel view: the one a process sub-view came from, the
+  // active .mdview, or the one opened here.
+  // The workspace's tools view covers the physical view of an image with a profiled kernel view.
+  const kernelView = toolsView || (subView ? subView.sourceView || storedKernelView
+    : isMdview(activePath) ? activePath : storedKernelView);
 
   const probe: ImageProbe | null = useImageStore((s) => s.probes[imagePath.trim()]) ?? null;
   const [probing, setProbing] = useState(false);
@@ -85,6 +100,7 @@ export function ImagePanel({ section = "all", sourcePath = "", onProcessPlugin, 
   const extra = comparison ? rows.filter(({ pid }) => !baselinePids.has(pid)) : [];
   const checkKey = `${kernelView}:${source}`;
   const [isfDraft, setIsfDraft] = useState(isfPath);
+  useEffect(() => { setIsfDraft(isfPath); }, [isfPath]);
   const intent = useRef<Intent>({ kind: "open" });
   const latestProbe = useRef(0);
 
@@ -123,17 +139,12 @@ export function ImagePanel({ section = "all", sourcePath = "", onProcessPlugin, 
   const pathRested = restedPath === imagePath.trim();
   useEffect(() => { if (pathRested) void runProbe(false); }, [pathRested, runProbe]);
 
-  const profileJob = useImageJob<ProfileResult>(() => { void runProbe(false); });
   const extractJob = useImageJob<ExtractResult>();
   const viewJob = useImageJob<OpenViewResult>((result) => {
     const current = intent.current;
     if (current.sourceView && current.sourceView !== kernelView) return;
-    // The backend's `ViewDescriptor.to_dict()` OMITS `profile` when the view has none, so
-    // a descriptor without the key (or with `profile: null`) is a profile-less view.
-    invalidateImageViewFacts(result.view_path);
-    if (result.descriptor) {
-      useImageStore.getState().setViewHasProfile(result.view_path, Boolean(result.descriptor.profile));
-    }
+    recordViewDescriptor(result.view_path, result.descriptor);
+    registerOpenedView(current, result.view_path);
     if (current.kind === "extract") {
       void extractJob.start(() => startExtractProcessJob(
         result.view_path, result.view_path.replace(/\.mdview$/i, ".msl")));
@@ -152,6 +163,8 @@ export function ImagePanel({ section = "all", sourcePath = "", onProcessPlugin, 
   const [needsProfile, setNeedsProfile] = useState(false);
   const primedProfile = useImageStore((s) => s.viewHasProfile[kernelView]);
   const facts = useImageViewFacts(kernelView);
+  const viewProfile = viewFactsOf(facts)?.profile ?? null;
+  const builtBy = probe?.profile.details?.cached_origin === "pakunoda" ? "pakunoda" : "";
   const gate = processListGate(kernelView, facts, primedProfile);
   useEffect(() => {
     setNeedsProfile(false);
@@ -191,14 +204,55 @@ export function ImagePanel({ section = "all", sourcePath = "", onProcessPlugin, 
       image_path: imagePath.trim(), view, pid, isf: isfPath || undefined, case_dir: caseDir.trim(), ...extra,
     }));
   };
+  // Registered synchronously, before the view opens: the workspace never shows it out of context.
+  const registerOpenedView = (opened: Intent, viewPath: string) => {
+    const image = useImageStore.getState();
+    if (opened.kind === "physical") image.setPhysicalViewPath(viewPath);
+    if (opened.kind !== "open" || !opened.process) return;
+    image.addImageSubView(viewPath, {
+      ...opened.process, sourceView: opened.sourceView ?? kernelView, origin: "processes",
+      imagePath: image.imagePath,
+    });
+  };
   const openProcess = (row: ProcessRow, next: Intent) => {
-    intent.current = { ...next, sourceView: kernelView };
+    intent.current = { ...next, sourceView: kernelView, process: { pid: row.pid, comm: row.comm } };
     void viewJob.start(() => startOpenViewJob({ view_path: kernelView, view: "process", pid: row.pid }));
   };
+  // A found profile becomes the one in use: stored, shown in the ISF input, and given to a
+  // kernel view that was opened without one. Otherwise the same result only re-probes.
+  // The image and explicit ISF a profile job was started for: its result is only applied to
+  // that same image, and never overrides an ISF the user chose. The job only runs from the
+  // Extract click ("build and apply now"), so a profile-less view, even a deliberate no-profile
+  // one, gets a NEW profiled kernel view opened beside it (the old view stays in the dump list).
+  const profileJobFor = useRef({ image: "", isf: "" });
+  const adoptProfile = (result: ProfileResult) => {
+    const { image, isf: chosenIsf } = profileJobFor.current;
+    if (image !== imagePath.trim()) return;
+    const isf = result.status === "found" ? chosenIsf || result.isf : undefined;
+    if (!isf || isf === isfPath) return void runProbe(false);
+    if (!chosenIsf) { setIsfPath(isf); setIsfDraft(isf); }
+    const viewFacts = viewFactsOf(facts);
+    const viewLacksProfile = viewFacts ? !viewFacts.has_profile : primedProfile === false;
+    const sameImage = !viewFacts || viewFacts.image_path === image;
+    if (kernelView && viewLacksProfile && sameImage) {
+      openView("kernel", { kind: "kernel" }, undefined, { isf });
+    }
+  };
+  const profileJob = useImageJob<ProfileResult>(adoptProfile);
   const rowOpen = (row: ProcessRow) => openProcess(row, { kind: "open" });
   const rowExtract = (row: ProcessRow) => openProcess(row, { kind: "extract", pid: row.pid });
   const busy = viewJob.state.status === "running" || extractJob.state.status === "running";
   const [ramMap, setRamMap] = useState<string | null>(null);
+  const [ramMapFocus, setRamMapFocus] = useState<RamMapRequest>();
+  // "Show in RAM Map" from a process sub-view: adopt the request, then consume it.
+  const ramMapRequest = useImageStore((s) => s.ramMapRequest);
+  if (ramMapRequest && ramMapRequest.seq !== ramMapFocus?.seq) {
+    setRamMapFocus(ramMapRequest);
+    setRamMap(ramMapRequest.viewPath);
+  }
+  useEffect(() => {
+    if (ramMapRequest) useImageStore.getState().clearRamMapRequest();
+  }, [ramMapRequest]);
   const [showProfileControls, setShowProfileControls] = useState(false);
   const profileAction = useRef<HTMLButtonElement>(null);
   const focusProfile = useRef(false);
@@ -219,10 +273,13 @@ export function ImagePanel({ section = "all", sourcePath = "", onProcessPlugin, 
     }
     image.setRamMapProcessViewPath("");
     setRamMap(null);
+    setRamMapFocus(undefined);
   }
 
+  const focusPhysical = ramMapFocus?.viewPath === ramMap ? ramMapFocus.physical : undefined;
   if (ramMap) return <div className="p-3 overflow-auto h-full text-sm">
-    <RamMap key={ramMap} viewPath={ramMap} onClose={() => void closeRamMap()} onResolveProfile={() => {
+    <RamMap key={`${ramMap}:${ramMapFocus?.seq ?? 0}`} viewPath={ramMap} focusPhysical={focusPhysical}
+      onClose={() => void closeRamMap()} onResolveProfile={() => {
       if (ramMapFacts && ramMapFacts.image_path !== imagePath) {
         setImagePath(ramMapFacts.image_path);
         setIsfPath("");
@@ -254,7 +311,10 @@ export function ImagePanel({ section = "all", sourcePath = "", onProcessPlugin, 
           {/* aria-label keeps the full name ("... with pakunoda"); it contains the visible text (WCAG 2.5.3). */}
           <button ref={profileAction} disabled={!hasImage || profileJob.state.status === "running"} className={buttonClass}
             aria-label={t("profile.extract")}
-            onClick={() => void profileJob.start(() => startProfileJob(imagePath.trim(), isfPath || undefined))}>
+            onClick={() => {
+              profileJobFor.current = { image: imagePath.trim(), isf: isfPath };
+              void profileJob.start(() => startProfileJob(imagePath.trim(), isfPath || undefined));
+            }}>
             {t("profile.extractAction")}
           </button>
           {/*
@@ -283,6 +343,12 @@ export function ImagePanel({ section = "all", sourcePath = "", onProcessPlugin, 
           <p data-testid="profile-done" className="md-text-secondary">
             {t("profile.done", { isf: profileJob.state.result.isf })}</p>
         )}
+        {kernelView && <p data-testid="profile-in-use" className="md-text-secondary"
+          title={isfPath || viewProfile?.isf_name}>
+          {viewProfile
+            ? t(builtBy && viewProfile.origin === "cache" ? "profile.inUseBuilt" : "profile.inUse",
+              { name: viewProfile.isf_name, origin: viewProfile.origin, tool: builtBy })
+            : viewFactsOf(facts) ? t("profile.noneInView") : null}</p>}
         <div className="flex gap-1">
           <input type="text" value={isfDraft} onChange={(e) => setIsfDraft(e.target.value)}
             aria-label={t("profile.isfLabel")} placeholder={t("profile.isfPlaceholder")}
@@ -301,7 +367,7 @@ export function ImagePanel({ section = "all", sourcePath = "", onProcessPlugin, 
         <button disabled={!hasImage || busy} className={buttonClass}
           onClick={() => openView("kernel", { kind: "kernel" })}>{t("views.openKernel")}</button>
         <button disabled={!hasImage || busy} className={buttonClass}
-          onClick={() => openView("physical", { kind: "open" })}>{t("views.openPhysical")}</button>
+          onClick={() => openView("physical", { kind: "physical" })}>{t("views.openPhysical")}</button>
       </div>
       <KernelViewVariants disabled={!hasImage || busy} caseDir={caseDir}
         onOpen={(extra) => openView("kernel", { kind: "kernel" }, undefined, extra)} />
@@ -327,6 +393,7 @@ export function ImagePanel({ section = "all", sourcePath = "", onProcessPlugin, 
           </button>}
         {onProcessPlugin && <button type="button" onClick={() => launchProcessPlugin("")} className={buttonClass}>{t("processes.openVol3")}</button>}
       </div>
+      <OpenProcessViews />
       {crossCheckView && crossCheckView === kernelView &&
         <ProcessCrossCheck key={crossCheckView} viewPath={crossCheckView} onClose={() => setCrossCheckView("")} />}
       {gate === "wait" && <p role="status" className="md-text-muted">{t("processes.loading")}</p>}

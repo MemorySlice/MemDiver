@@ -10,7 +10,10 @@ import { useTranslation } from "react-i18next";
 import { Panel, Group, Separator, type PanelImperativeHandle } from "react-resizable-panels";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { SettingsMenu } from "@/components/settings/SettingsMenu";
-import { useImageStore } from "@/stores/image-store";
+import { useImageStore, type ImageSubView } from "@/stores/image-store";
+import { ImageBreadcrumb } from "@/components/image/ImageBreadcrumb";
+import { ImageOnlyMain } from "@/components/image/ImageOnlyMain";
+import { ProcessInImageSection } from "@/components/image/ProcessInImageSection";
 import { useAppStore } from "@/stores/app-store";
 import { useAnalysisStore } from "@/stores/analysis-store";
 import { useResultsStore } from "@/stores/results-store";
@@ -174,10 +177,10 @@ function Sidebar({ context, openHunt, huntOpen, onCloseHunt, openVol3, vol3Targe
 }) {
   const { t } = useTranslation("layout");
   const mode = useAppStore((s) => s.mode);
-  const { activePath, fullImage } = context;
+  const { activePath, imageSession } = context;
   const mainView = useDumpStore((s) => s.mainView);
-  const consensus = !fullImage && mainView === "overlay";
-  const [sideTab, setSideTab] = useState<SideTab>(fullImage ? "image" : consensus ? "dumps" : mode === "heap" ? "heap" : "bookmarks");
+  const consensus = !imageSession && mainView === "overlay";
+  const [sideTab, setSideTab] = useState<SideTab>(imageSession ? "image" : consensus ? "dumps" : mode === "heap" ? "heap" : "bookmarks");
   const [previousConsensus, setPreviousConsensus] = useState(consensus);
   if (previousConsensus !== consensus) {
     setPreviousConsensus(consensus);
@@ -185,13 +188,22 @@ function Sidebar({ context, openHunt, huntOpen, onCloseHunt, openVol3, vol3Targe
   }
   const sideDefs = visibleTabs(SIDE_TAB_DEFS, tabVisibilityOf(context, mode));
   const sideTabs: SideTab[] = sideDefs.map((def) => def.id);
-  const selected = sideTabs.includes(sideTab) ? sideTab : fullImage ? "image" : "bookmarks";
+  const selected = sideTabs.includes(sideTab) ? sideTab : imageSession ? "image" : "bookmarks";
+  // vol3 follows its target view: switching between process sub-views keeps the kernel's pane.
+  const vol3Key = context.vol3ViewPath || activePath;
   const [openedVol3Path, setOpenedVol3Path] = useState("");
-  if (selected === "vol3" && openedVol3Path !== activePath) setOpenedVol3Path(activePath);
+  if (selected === "vol3" && openedVol3Path !== vol3Key) setOpenedVol3Path(vol3Key);
   const [lastRequest, setLastRequest] = useState(imageSettingsRequest);
   if (lastRequest !== imageSettingsRequest) {
     setLastRequest(imageSettingsRequest);
-    if (fullImage) setSideTab("image");
+    if (imageSession) setSideTab("image");
+  }
+  // "Show in RAM Map" from a process sub-view: the RAM Map lives in the image pane.
+  const ramMapRequest = useImageStore((s) => s.ramMapRequest);
+  const [lastRamMapRequest, setLastRamMapRequest] = useState(ramMapRequest);
+  if (lastRamMapRequest !== ramMapRequest) {
+    setLastRamMapRequest(ramMapRequest);
+    if (ramMapRequest && imageSession) setSideTab("image");
   }
   const [lastVol3Request, setLastVol3Request] = useState(vol3Request);
   if (lastVol3Request !== vol3Request) {
@@ -201,19 +213,20 @@ function Sidebar({ context, openHunt, huntOpen, onCloseHunt, openVol3, vol3Targe
   const [previousMode, setPreviousMode] = useState(mode);
   if (previousMode !== mode) {
     setPreviousMode(mode);
-    if (mode === "heap" && !fullImage) setSideTab("heap");
+    if (mode === "heap" && !imageSession) setSideTab("heap");
   }
-  const [previousContext, setPreviousContext] = useState(fullImage);
-  if (previousContext !== fullImage) {
-    setPreviousContext(fullImage);
-    setSideTab(fullImage ? "image" : "bookmarks");
+  // Keyed on the image SESSION: opening a process sub-view keeps the selected image tab.
+  const [previousContext, setPreviousContext] = useState(imageSession);
+  if (previousContext !== imageSession) {
+    setPreviousContext(imageSession);
+    setSideTab(imageSession ? "image" : "bookmarks");
   }
   const activeDump = useActiveDump();
   const dumpPath = activeDump?.path ?? "";
   // "afterFirstShow" panes (vol3) stay mounted once the guard above has
   // recorded that they were opened for the active dump.
   const isMounted = (def: (typeof sideDefs)[number]) =>
-    def.mount === "afterFirstShow" ? openedVol3Path === activePath : def.mount === "whileVisible" || selected === def.id;
+    def.mount === "afterFirstShow" ? openedVol3Path === vol3Key : def.mount === "whileVisible" || selected === def.id;
   const vol3 = { resultsTarget: vol3Target, openRuns: openVol3, requestedPlugin, requestedSource, requestId: vol3Request };
 
   return (
@@ -489,7 +502,12 @@ export function PairAlignedOverlay({ ids }: { ids: [string, string] }) {
   return <HexOverlayPane />;
 }
 
-function MainContent({ fullImage, differencesTarget }: { fullImage: boolean; differencesTarget?: HTMLElement | null }) {
+function MainContent({ fullImage, imageOnly = false, differencesTarget }: {
+  fullImage: boolean;
+  /** An image view: no bytes to show (the image is read by `vol` subprocesses only). */
+  imageOnly?: boolean;
+  differencesTarget?: HTMLElement | null;
+}) {
   const { t } = useTranslation("layout");
   const inputMode = useAppStore((s) => s.inputMode);
   const inputPath = useAppStore((s) => s.inputPath);
@@ -520,6 +538,8 @@ function MainContent({ fullImage, differencesTarget }: { fullImage: boolean; dif
       </div>
     );
   }
+
+  if (imageOnly) return <ImageOnlyMain />;
 
   if (inputMode === "file" || activeDump) {
     if (!fullImage && (viewMode === "overlay" || viewMode === "comparison") && comparisonDumpIds) {
@@ -564,7 +584,7 @@ function MainContent({ fullImage, differencesTarget }: { fullImage: boolean; dif
   return <DatasetOverview path={path} />;
 }
 
-function DetailPanel({ fullImage }: { fullImage: boolean }) {
+function DetailPanel({ fullImage, subView }: { fullImage: boolean; subView: ImageSubView | null }) {
   const { t } = useTranslation("layout");
   const neighborhoodOverlay = useHexStore((s) => s.activeNeighborhoodOverlay);
   const overlay = useHexStore((s) => s.activeStructureOverlay);
@@ -592,6 +612,7 @@ function DetailPanel({ fullImage }: { fullImage: boolean }) {
   if (!result) {
     return (
       <div role="region" tabIndex={0} aria-label={t("details")} className="h-full overflow-auto md-bg-secondary">
+        {subView && <ProcessInImageSection subView={subView} />}
         {fullImage && <ImageSelectionInspector />}
         <div className="p-3">
           <h3 className="text-xs font-semibold uppercase tracking-wider mb-2 md-text-muted">{t("details")}</h3>
@@ -968,14 +989,14 @@ export function Workspace() {
     setImageSettingsRequest((value) => value + 1);
   };
   const showVol3 = useCallback((plugin = "") => {
-    if (!context.msl && (!context.fullImage || context.kind !== "kernel" || !context.hasProfile)) return;
+    if (!context.msl && (!context.imageSession || !context.kernelWithProfile)) return;
     setHuntOpen(false);
     sidebarRef.current?.expand();
     setRequestedPlugin(plugin);
     setRequestedSource(undefined);
     setVol3Request((value) => value + 1);
-  }, [context.fullImage, context.hasProfile, context.kind, context.msl]);
-  const canOpenRegistered = context.fullImage && context.kind === "kernel" && context.hasProfile;
+  }, [context.imageSession, context.kernelWithProfile, context.msl]);
+  const canOpenRegistered = context.imageSession && context.kernelWithProfile;
   const openRegistered = (target: RegisteredVol3Target) => {
     showVol3();
     useImageStore.getState().setCaseDir(target.caseDir);
@@ -1024,8 +1045,8 @@ export function Workspace() {
 
   return (
     <div className="md-session-redesign h-screen flex flex-col" style={{ background: "var(--md-bg-primary)" }}>
-      <Toolbar onFindingOpen={() => { setHuntOpen(false); setAgentOpen(false); }} onNewSession={guard.requestNewSession} image={context.fullImage ? context.imagePath : ""}
-        onImageSettings={showImageSettings} showHeap={!context.fullImage} agentOpen={agentOpen} onAgent={toggleAgent} />
+      <Toolbar onFindingOpen={() => { setHuntOpen(false); setAgentOpen(false); }} onNewSession={guard.requestNewSession} image={context.imageSession ? context.imagePath : ""}
+        onImageSettings={showImageSettings} showHeap={!context.imageSession} agentOpen={agentOpen} onAgent={toggleAgent} />
       <div className="flex min-h-0 flex-1">
       <Group orientation="vertical" id="memdiver-v-layout" className="flex-1">
         <Panel id="top" defaultSize="72%" minSize="25%">
@@ -1043,10 +1064,10 @@ export function Workspace() {
                 openVol3={openVol3Run} vol3Target={vol3Target} imageSettingsRequest={imageSettingsRequest} vol3Request={vol3Request} requestedPlugin={requestedPlugin} requestedSource={requestedSource} onProcessPlugin={showVol3} onCrossCheck={openCrossCheck} />
             </Panel>
             <ResizeHandle />
-            <Panel id="main" defaultSize={context.fullImage ? "55%" : "49%"} minSize="20%">
+            <Panel id="main" defaultSize={context.imageSession ? "55%" : "49%"} minSize="20%">
               <HexFocusBridge />
               <div data-tour-id="workspace-main" className="h-full flex flex-col min-h-0">
-                {!context.fullImage && <HeapModeBridge />}
+                {!context.imageSession && <HeapModeBridge />}
                 {Object.keys(captureIssues).length > 0 && <ul className="max-h-28 overflow-auto border-b border-[var(--md-border)] p-2 text-xs" aria-label={t("captureIssues.title")}>
                   {Object.entries(captureIssues).map(([path, issue]) => <li key={path} className="flex items-center justify-between gap-2 py-1">
                     <span title={path}>{t(`captureIssues.${issue}`, { name: baseName(path) })}</span>
@@ -1068,8 +1089,11 @@ export function Workspace() {
                       <button type="button" onClick={openHunt} className="rounded px-2 py-1 md-text-accent hover:bg-[var(--md-bg-hover)]">{t("backToHunt")}</button>
                     </div>
                   </div>}
-                  <MainAreaDumpBar fullImage={context.fullImage} />
-                  <div className="flex-1 min-h-0"><MainContent fullImage={context.fullImage} differencesTarget={differencesTarget} /></div>
+                  {context.imageSession
+                    ? <ImageBreadcrumb context={context} onShowImage={showImageSettings} />
+                    : <MainAreaDumpBar fullImage={false} />}
+                  {/* An image session is always one view at a time: the N-dump layouts stay stored, not shown. */}
+                  <div className="flex-1 min-h-0"><MainContent fullImage={context.imageSession} imageOnly={context.imageOnly} differencesTarget={differencesTarget} /></div>
                 </div>
                 {huntMounted && <div hidden={!huntOpen} className="min-h-0 flex-1 overflow-auto">{extractionFolder
                   ? <ImageHuntExtraction key={extractionFolder.path} folder={extractionFolder} />
@@ -1079,7 +1103,7 @@ export function Workspace() {
             <ResizeHandle />
             <Panel
               id="detail"
-              defaultSize={context.fullImage ? "20%" : "26%"}
+              defaultSize={context.imageSession ? "20%" : "26%"}
               minSize="8%"
               maxSize="45%"
               collapsible={true}
@@ -1097,7 +1121,7 @@ export function Workspace() {
                 </div>
                 <div hidden={agentOpen} className={agentOpen ? "" : "flex h-full min-h-0 flex-col"}>
                   <div ref={setDifferencesTarget} hidden={huntOpen} className="shrink-0" />
-                  <div className="min-h-0 flex-1"><DetailPanel fullImage={context.fullImage} /></div>
+                  <div className="min-h-0 flex-1"><DetailPanel fullImage={context.imageSession} subView={context.subView} /></div>
                 </div>
               </div>
             </Panel>

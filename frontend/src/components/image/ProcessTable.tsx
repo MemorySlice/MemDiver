@@ -8,6 +8,7 @@ import { filterAndSort, type ProcessSortKey } from "./process-sort";
 const ROW_HEIGHT = 29;
 
 const GRID = "grid grid-cols-[minmax(2.5rem,auto)_minmax(2rem,auto)_minmax(3rem,1fr)_minmax(2rem,auto)_auto] gap-1 items-center px-1";
+const ACTION_BUTTON = "inline-flex size-6 items-center justify-center rounded md-text-accent hover:bg-[var(--md-bg-hover)] disabled:opacity-40";
 type DisplayRow = { group: string; count: number } | { process: ProcessRow; depth: number };
 type Arrangement = "flat" | "byBinary" | "tree";
 
@@ -161,15 +162,23 @@ export function ProcessTable({ rows, onOpen, onExtract, busy, selectedPid = null
                 <span>{row.ppid}</span>
                 <span className="truncate" style={{ paddingInlineStart: Math.min(depth, 4) * 8 }} title={row.comm}>{row.comm}</span>
                 <span>{row.uid ?? ""}</span>
-                <span className="flex gap-1 font-sans">
-                  <button disabled={busy} onClick={() => onOpen(row)}
+                <span className="flex shrink-0 gap-0.5 font-sans">
+                  <button type="button" disabled={busy} onClick={() => onOpen(row)}
                     title={t("processes.openProcess")} aria-label={`${t("processes.openProcess")} ${row.pid}`}
-                    className="underline md-text-accent disabled:opacity-40">
-                    {t("processes.openProcess")}</button>
-                  <button disabled={busy} onClick={() => onExtract(row)}
-                    aria-label={`${t("processes.extract")} ${row.pid}`}
-                    className="underline md-text-accent disabled:opacity-40">
-                    {t("processes.extract")}</button>
+                    className={ACTION_BUTTON}>
+                    <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"
+                      strokeLinecap="round" strokeLinejoin="round" className="size-3.5">
+                      <path d="M6 3H3v10h10v-3M9 3h4v4M13 3 7 9" />
+                    </svg>
+                  </button>
+                  <button type="button" disabled={busy} onClick={() => onExtract(row)}
+                    title={t("processes.extract")} aria-label={`${t("processes.extract")} ${row.pid}`}
+                    className={ACTION_BUTTON}>
+                    <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"
+                      strokeLinecap="round" strokeLinejoin="round" className="size-3.5">
+                      <path d="M8 2v8M5 7l3 3 3-3M3 13h10" />
+                    </svg>
+                  </button>
                 </span>
               </div>
             );

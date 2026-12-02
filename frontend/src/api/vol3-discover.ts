@@ -113,6 +113,47 @@ export interface DiscoverResult {
   verdict: DiscoverVerdict;
   verdict_reason: string;
   seconds: number;
+  /** The plugin synthesis of a `synthesize` run (`tools_discover._SynthRun.done` / `_refusal`); null otherwise. */
+  synthesis?: DiscoverSynthesis | null;
+}
+
+/** One learned key label of a synthesized plugin. */
+export interface DiscoverSynthesisLabel {
+  label: string;
+  slot: string;
+  oracle: WireOracle | null;
+}
+
+/** `synthesize_vol3_plugin`'s result as the discovery carries it (its `source` dropped). */
+export interface DiscoverSynthesisResult {
+  /** The plugin recipe: vol runs it as `<name>.<class_name>`. */
+  recipe?: { name: string; class_name: string } & Record<string, unknown>;
+  self_test?: Record<string, unknown> | null;
+  proven?: boolean;
+  /** Number of proven hits over every verdict. */
+  proven_hits?: number;
+  /** Every held-out verdict proved; null when no verdict was held out. */
+  held_out_proven?: boolean | null;
+  export_files?: string[];
+  stored?: Record<string, unknown> | null;
+  vol_command?: string;
+  /** The folder holding the plugin: what `vol -p` (the "Run a plugin" plugin dirs) takes. */
+  plugin_dir?: string;
+}
+
+/** A discovery's synthesis: `done` with the plugin, or `refused` with a coded reason. */
+export interface DiscoverSynthesis {
+  status: "done" | "refused";
+  /** The held-out member id (the dump index over N dumps). */
+  held_out?: number;
+  plugin_path?: string;
+  learners?: number[];
+  left_out?: string[];
+  labels?: DiscoverSynthesisLabel[];
+  result?: DiscoverSynthesisResult;
+  pairing?: string;
+  code?: string;
+  reason?: string;
 }
 
 /** Body of `POST /api/vol3/discover` (the subset the UI sends; the rest keep server defaults). */
@@ -125,6 +166,80 @@ export interface DiscoverArgs {
   case_dir?: string;
   top?: number;
   budget_s?: number;
+  /** Prove keys by packet residue (`--residue`). */
+  residue?: boolean;
+  /** The oracle kind (`packet-residue`, ...); unset picks one automatically. */
+  oracle_kind?: string;
+  oracle_params?: Record<string, unknown>;
+  /** Key lengths to prove (`--length`). */
+  lengths?: number[];
+  /** Synthesize a vol3 plugin from the proven keys (`--synthesize <synth_name>`). */
+  synthesize?: boolean;
+  synth_name?: string;
+  /** The member held out to verify the plugin on (the dump index over N dumps). */
+  hold_out?: number;
+  /** Synthesis options the server accepts remotely; `case_dir` stores the plugin in that case. */
+  synth_options?: { case_dir?: string; symbol_dirs?: string[] };
+}
+
+/** The "Verify with oracle" options as the form holds them (blank = server default). */
+export interface DiscoverOptions {
+  residue: boolean;
+  /** `""` = automatic. */
+  oracleKind: string;
+  protocol: string;
+  length: string;
+  top: string;
+  synthesize: boolean;
+  synthName: string;
+  /** Dump index as a string; `""` = the server's default (the last dump). */
+  holdOut: string;
+}
+
+export const DEFAULT_DISCOVER_OPTIONS: DiscoverOptions = {
+  residue: false, oracleKind: "", protocol: "", length: "", top: "",
+  synthesize: false, synthName: "", holdOut: "",
+};
+
+/** A positive integer typed into a form field, else undefined (blank keeps the default). */
+function positiveInt(text: string): number | undefined {
+  const n = Number(text.trim());
+  return text.trim() !== "" && Number.isInteger(n) && n > 0 ? n : undefined;
+}
+
+function oracleArgsOf(o: DiscoverOptions): Partial<DiscoverArgs> {
+  if (!o.oracleKind) return {};
+  const protocol = o.oracleKind === "packet-residue" ? o.protocol.trim() : "";
+  return { oracle_kind: o.oracleKind, ...(protocol ? { oracle_params: { protocol } } : {}) };
+}
+
+function synthesisArgsOf(o: DiscoverOptions): Partial<DiscoverArgs> {
+  if (!o.synthesize) return {};
+  const name = o.synthName.trim();
+  const holdOut = o.holdOut === "" ? undefined : Number(o.holdOut);
+  return { synthesize: true, ...(name ? { synth_name: name } : {}),
+    ...(holdOut !== undefined && Number.isInteger(holdOut) ? { hold_out: holdOut } : {}) };
+}
+
+/** The backend's plugin-name rule (`NAME_PATTERN`, analysis/plugin_store.py; the synthesizer enforces it). */
+export const SYNTH_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
+
+/** A typed synthesis name the backend would refuse after the whole discovery (blank keeps its default). */
+export const badSynthName = (o: DiscoverOptions): boolean =>
+  o.synthesize && o.synthName.trim() !== "" && !SYNTH_NAME_PATTERN.test(o.synthName.trim());
+
+/** The discover body for *dumpPaths*: only the options the user set, the rest server defaults. */
+export function discoverArgsOf(dumpPaths: readonly string[], o: DiscoverOptions): DiscoverArgs {
+  const length = positiveInt(o.length);
+  const top = positiveInt(o.top);
+  return {
+    dump_paths: [...dumpPaths],
+    ...(o.residue ? { residue: true } : {}),
+    ...oracleArgsOf(o),
+    ...(length !== undefined ? { lengths: [length] } : {}),
+    ...(top !== undefined ? { top } : {}),
+    ...synthesisArgsOf(o),
+  };
 }
 
 export const startDiscoverJob = (args: DiscoverArgs): Promise<ImageJobTicket> =>

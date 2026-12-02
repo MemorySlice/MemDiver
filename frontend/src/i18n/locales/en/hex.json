@@ -217,7 +217,8 @@
     "view": {
       "physical": "Physical",
       "kernel": "Kernel",
-      "process": "Process"
+      "process": "Process",
+      "image": "Image"
     },
     "viewProcess": "Process {{pid}}"
   },

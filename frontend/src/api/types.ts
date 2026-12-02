@@ -700,7 +700,7 @@ export interface ImportSelectionCounts {
  * `profile` / `paging` are `null` (never omitted) when the descriptor has none.
  */
 export interface ImageViewFacts {
-  kind: "process" | "kernel" | "physical";
+  kind: "process" | "kernel" | "physical" | "image";
   /** The process view's pid; `null` for physical / kernel views. */
   pid: number | null;
   capture_id: string | null;
@@ -713,6 +713,8 @@ export interface ImageViewFacts {
   /** The image file, resolved against the descriptor's directory. */
   image_path: string;
   image_sha256: string;
+  /** The profile ISF's OS family; `null` without a readable ISF (absent on older servers). */
+  os_family?: "linux" | "windows" | "mac" | null;
 }
 
 /** Shape returned by `POST /api/dumps/preview`. */
@@ -744,7 +746,7 @@ export interface ImportPreview {
   /** Captured bytes of the `runtime` regions. */
   runtime_bytes?: number;
   /** `.mdview` image views only: which address space the view exposes. */
-  view_kind?: "process" | "kernel" | "physical";
+  view_kind?: "process" | "kernel" | "physical" | "image";
   /** `.mdview` only: the view's facts (`app/image_preview.py::view_block`). */
   view?: ImageViewFacts | null;
   /**

@@ -12,18 +12,17 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Set, Tuple, Type, Union
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple, Type
 
+from memdiver.app.view_admission import ReadAdmitter, admit_view_files
 from memdiver.core.constants import memdiver_home
 from memdiver.core.image import ram_map
 from memdiver.core.image import ram_map_compare as comparison
 from memdiver.core.image.adapters import PhysicalAdapter
 from memdiver.core.image.context import get_image_context
 from memdiver.core.image.view_descriptor import ViewDescriptor, ViewKind, read_view_descriptor
-from memdiver.core.service_errors import CapabilityError, invalid_input, require_file
+from memdiver.core.service_errors import CapabilityError, invalid_input
 
-#: Admit a path for reading under the caller's policy (returns the admitted path).
-ReadAdmitter = Callable[[Union[str, Path]], Path]
 #: Contain a case directory within the caller's write roots (returns it as a string).
 CaseContainer = Callable[[str], str]
 #: Map a user view path to ``(admitted view path, writable case dir)``.
@@ -34,19 +33,8 @@ ByteReader = Callable[[int, int], Optional[bytes]]
 
 def _admit_view_files(view_path: str,
                      admit_read: ReadAdmitter) -> Tuple[Path, ViewDescriptor]:
-    """Read a view descriptor and admit its image (and ISF), which must still exist.
-
-    A moved or unmounted image raises ``NOT_FOUND`` (``image_not_found``), a
-    missing profile ``isf_not_found``, instead of failing later while hashing.
-    """
-    path, descriptor = read_view_descriptor(str(admit_read(view_path)))
-    require_file(str(admit_read(descriptor.image_path(path))), param="image_path",
-                 label="memory image", code="image_not_found")
-    isf = descriptor.isf_path(path)
-    if isf:
-        require_file(str(admit_read(isf)), param="isf", label="ISF profile",
-                     code="isf_not_found")
-    return path, descriptor
+    """Read a view descriptor and admit its image (and ISF); see :mod:`memdiver.app.view_admission`."""
+    return admit_view_files(view_path, admit_read)
 
 
 def ram_map_inputs(view_path: str, admit_read: ReadAdmitter,

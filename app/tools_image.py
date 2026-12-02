@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
 from memdiver.analysis.case import case_path
+from memdiver.core.address import parse_address
 from memdiver.core.image.context import (
     ImageContext,
     cache_dir,
@@ -36,6 +37,7 @@ from memdiver.core.image.profiles import (
     plausible_banners_first,
     scan_linux_banners,
 )
+from memdiver.core.image.isf_os import isf_os_family
 from memdiver.core.image.pakunoda_view import require_va_bits
 from memdiver.core.image.staging import staged_image
 from memdiver.core.image.view_descriptor import (
@@ -45,6 +47,7 @@ from memdiver.core.image.view_descriptor import (
     ViewDescriptor,
     ViewKind,
     read_view_descriptor,
+    require_address_space,
 )
 from memdiver.core.path_sandbox import admit
 from memdiver.core.service_errors import invalid_input, CapabilityError, ErrorCategory, require_file
@@ -105,7 +108,8 @@ def _known_sha256(image: Path) -> Optional[str]:
 
 def _resolution_dict(hit: ProfileResolution, chain: ProfileChain) -> Dict[str, Any]:
     return {"status": "found", "isf": str(hit.isf_path), "sha256": hit.sha256,
-            "origin": hit.origin, "banner": hit.banner, "details": hit.details,
+            "origin": hit.origin, "os_family": isf_os_family(Path(hit.isf_path)),
+            "banner": hit.banner, "details": hit.details,
             "attempts": [list(a) for a in chain.attempts]}
 
 
@@ -120,7 +124,7 @@ def _probe_profile(image: Path, isf: Optional[Path]) -> Dict[str, Any]:
         sha = ""   # the explicit provider never looks at the hash
     if sha is None:
         return {"status": "unknown",
-                "reason": "image not hashed yet; run `image profile` or `image open`"}
+                "reason": "image not hashed yet; run `image profile` or `image open` (both build it)"}
     chain = _cheap_chain(isf)
     try:
         return _resolution_dict(chain.resolve(image, sha), chain)
@@ -161,6 +165,12 @@ def _full_chain(isf: Optional[Path], allow_pakunoda: bool,
     return chain
 
 
+def _resolve_staged(chain: ProfileChain, image: Path, sha: str) -> ProfileResolution:
+    """Run *chain* over the image's physical (decompressed/staged) bytes."""
+    with staged_image(image) as physical:
+        return chain.resolve(physical, sha)
+
+
 def image_profile_result(image_path: str, isf: Optional[str] = None,
                          allow_pakunoda: bool = True,
                          progress: Optional[Callable[[str, float], None]] = None,
@@ -174,8 +184,7 @@ def image_profile_result(image_path: str, isf: Optional[str] = None,
     image = _image_file(image_path)
     sha = file_sha256(image)
     chain = _full_chain(_isf_file(isf), allow_pakunoda, progress, cancel)
-    with staged_image(image) as physical:
-        hit = chain.resolve(physical, sha)
+    hit = _resolve_staged(chain, image, sha)
     return ServiceResult.ok({"image": str(image), "image_sha256": sha,
                              **_resolution_dict(hit, chain)})
 
@@ -194,7 +203,26 @@ def _view_kind(view: str, pid: Optional[int]) -> ViewKind:
     return kind
 
 
-def _profile_for_view(image: Path, sha: str, isf: Optional[Path]) -> ProfileRef:
+def _profile_build_failed(exc: CapabilityError) -> CapabilityError:
+    return CapabilityError(
+        f"kernel profile build failed: {exc.message}",
+        category=ErrorCategory.PRECONDITION, code="profile_required",
+        details={**(exc.details or {}), "build_failed": True})
+
+
+def _profile_for_view(image: Path, sha: str, isf: Optional[Path], build: bool = False,
+                      progress: Optional[Callable[[str, float], None]] = None) -> ProfileRef:
+    """The profile a view opens with.
+
+    The cheap chain (explicit + cache) by default. With *build* the full chain
+    runs (pakunoda, which caches its ISF; then vol3 symbol dirs) so one call
+    both builds and uses the profile.
+    """
+    if build:
+        try:
+            return _resolve_staged(_full_chain(isf, True, progress), image, sha).to_profile_ref()
+        except CapabilityError as exc:
+            raise _profile_build_failed(exc) from exc
     chain = _cheap_chain(isf)
     try:
         return chain.resolve(image, sha).to_profile_ref()
@@ -213,7 +241,7 @@ def _check_profile_loads(descriptor: ViewDescriptor, target: Path) -> None:
     Raise ``profile_build_failed`` with any implicated entries if Volatility 3
     cannot load the profile.
     """
-    if descriptor.profile is None or descriptor.view is ViewKind.PHYSICAL:
+    if descriptor.profile is None or descriptor.view in (ViewKind.PHYSICAL, ViewKind.IMAGE):
         return
     try:
         _context_for(descriptor, target)
@@ -319,7 +347,9 @@ def _discovered_paging(image: Path, paging: Optional[Dict[str, Any]]) -> PagingS
 def _profile_choice(image: Path, sha: str, kind: ViewKind, isf: Optional[Path],
                     no_profile: bool, draft: Optional[str], draft_version: Optional[str],
                     case_dir: Optional[str],
-                    draft_tag: Optional[Dict[str, str]] = None) -> Optional[ProfileRef]:
+                    draft_tag: Optional[Dict[str, str]] = None,
+                    build: bool = False,
+                    progress: Optional[Callable[[str, float], None]] = None) -> Optional[ProfileRef]:
     if kind is ViewKind.PHYSICAL or no_profile:
         return None
     if draft:
@@ -335,7 +365,7 @@ def _profile_choice(image: Path, sha: str, kind: ViewKind, isf: Optional[Path],
         if draft_tag is not None:
             draft_tag["tag"] = f"{draft}-{str(hit.details.get('state_id', ''))[:8]}"
         return hit.to_profile_ref()
-    return _profile_for_view(image, sha, isf)
+    return _profile_for_view(image, sha, isf, build, progress)
 
 
 def image_open_view_result(image_path: Optional[str], view: str, pid: Optional[int] = None,
@@ -345,8 +375,18 @@ def image_open_view_result(image_path: Optional[str], view: str, pid: Optional[i
                            draft: Optional[str] = None,
                            draft_version: Optional[str] = None,
                            view_path: Optional[str] = None,
-                           source_read_roots: Optional[Sequence[str]] = None) -> "ServiceResult":
+                           source_read_roots: Optional[Sequence[str]] = None,
+                           build_profile: bool = False,
+                           progress: Optional[Callable[[str, float], None]] = None) -> "ServiceResult":
     """Write a ``.mdview`` descriptor for one view of the image; return its path.
+
+    ``build_profile`` resolves a missing profile with the full chain (pakunoda,
+    then vol3 symbol dirs) and uses it in the same call; the default only reads
+    an explicit or cached profile (the web UI builds it in a separate job).
+
+    ``view='image'`` writes the image plus its profile (any OS, e.g. a Windows
+    ISF) without building an in-process context: Volatility 3 plugins run on
+    it as a ``vol`` subprocess (exec-view); MemDiver never pages it itself.
 
     ``no_profile`` opens a KERNEL view without any ISF (plan T4.3): ``paging``
     supplies ``pgd_phys``/``arch``/... or, without ``pgd_phys``, pakunoda finds a
@@ -359,6 +399,9 @@ def image_open_view_result(image_path: Optional[str], view: str, pid: Optional[i
         raise invalid_input("no_profile applies to the kernel view only", "no_profile_view")
     if no_profile and (isf or draft):
         raise invalid_input("no_profile excludes isf and draft", "no_profile_conflict")
+    if kind is ViewKind.IMAGE and paging:
+        raise invalid_input("an image view has no paging (it is read by vol subprocesses only)",
+                            "image_view_paging")
     draft_tag: Dict[str, str] = {}
     if view_path:
         if kind is not ViewKind.PROCESS or any((image_path, isf, no_profile, paging, draft, draft_version)):
@@ -387,7 +430,7 @@ def image_open_view_result(image_path: Optional[str], view: str, pid: Optional[i
         isf_file = _isf_file(isf)
         sha = file_sha256(image)
         profile = _profile_choice(image, sha, kind, isf_file, no_profile, draft, draft_version,
-                                  case_dir, draft_tag)
+                                  case_dir, draft_tag, build_profile, progress)
         spec = _discovered_paging(image, paging) if no_profile else (
             PagingSpec.from_dict(paging) if paging else None)
     descriptor = ViewDescriptor(str(image), sha, kind, pid=pid, profile=profile, paging=spec)
@@ -411,6 +454,7 @@ def _context_for(descriptor: ViewDescriptor, path: Path) -> ImageContext:
     kept here because it resolves ``get_image_context``/``file_sha256`` through
     this module (the seam the app-layer tests patch).
     """
+    require_address_space(descriptor)
     isf = descriptor.isf_path(path)
     profile = descriptor.profile
     isf_sha = profile.sha256 if profile and profile.sha256 else (
@@ -505,6 +549,68 @@ def image_process_source_result(view_path: str, limit: int, source: str) -> "Ser
     return ServiceResult.ok({"view_path": str(path), "capture_id": descriptor.capture_id,
                              "row_source": source, "count": len(processes), "processes": processes,
                              "truncated": output["truncated"], "stop_reason": output["stop_reason"]})
+
+
+def _translate_inputs(view_path: str, admit_read: Optional[Callable[[Any], Path]]
+                      ) -> "tuple[Path, ViewDescriptor]":
+    if admit_read is None:
+        return _read_descriptor(view_path)
+    from memdiver.app.view_admission import admit_view_files
+    return admit_view_files(view_path, admit_read)
+
+
+def _translate_start(target: Any, va: Any, length: int, offset: Optional[int],
+                     coordinate: Optional[str]) -> "tuple[int, int]":
+    """The ``(va, length)`` to translate: an address, or a hex-view ``offset`` in ``coordinate``."""
+    from memdiver.core.image.translate import check_range, view_range_to_address
+    if (va is None) == (coordinate is None) or (coordinate is None) != (offset is None):
+        raise invalid_input("give either va, or offset with coordinate", "invalid_translate_address")
+    if coordinate is None or offset is None:
+        address = parse_address(va, "invalid_translate_address", "va")
+    else:
+        check_range(0, length)
+        address, length = view_range_to_address(target.adapter, coordinate, offset, length,
+                                                target.index)
+    check_range(address, length)
+    return address, length
+
+
+def image_translate_result(view_path: str, va: Any = None, length: int = 1,
+                           admit_read: Optional[Callable[[Any], Path]] = None, *,
+                           offset: Optional[int] = None,
+                           coordinate: Optional[str] = None) -> "ServiceResult":
+    """Translate a virtual range of a view to physical addresses and image-file offsets.
+
+    Uses the view's own page-table walk (process, kernel with or without a
+    profile; the identity for a physical view). The range starts at ``va``, or
+    at a hex-view ``offset`` in ``coordinate`` (``"va"`` / ``"vas"``), mapped
+    server-side with the run index the hex view reads. Addresses in the result
+    are hex strings; ``length`` is capped at ``MAX_TRANSLATE_LENGTH``. A sandboxed
+    surface passes *admit_read*: the view AND the image/ISF it names must pass it.
+    """
+    from memdiver.core.image.staging import is_image_archive
+    from memdiver.core.image.translate import (
+        translate_view_range, translation_target, unmapped_stretches)
+
+    if coordinate is None:
+        _translate_start(None, va, length, offset, coordinate)   # refuse bad input before any I/O
+    path, descriptor = _translate_inputs(view_path, admit_read)
+    image_ctx = _context_for(descriptor, path)
+    target = translation_target(path, image_ctx, descriptor)
+    address, length = _translate_start(target, va, length, offset, coordinate)
+    fragments = translate_view_range(image_ctx, target.adapter, address, length)
+    first = fragments[0].to_dict()
+    image = descriptor.image_path(path)
+    origin = {} if coordinate is None else {"coordinate": coordinate, "offset": offset}
+    return ServiceResult.ok({
+        "view_path": str(path), "view": descriptor.view.value, "pid": descriptor.pid,
+        "capture_id": descriptor.capture_id, "image_path": str(image),
+        "image_offset_basis": "decompressed" if is_image_archive(image) else "file",
+        "va": hex(address), "length": length, **origin,
+        **{key: first[key] for key in ("pa", "image_offset", "page_size", "present",
+                                                 "captured")},
+        "fragments": [frag.to_dict() for frag in fragments],
+        "unmapped": unmapped_stretches(fragments)})
 
 
 def _note_fields(descriptor: ViewDescriptor, meta: Dict[str, Any],
@@ -847,4 +953,5 @@ def image_siblings_result(image_path: str, isf: Optional[str] = None,
 
 __all__ = ["DEFAULT_PROCESS_LIMIT", "PROBE_BANNER_LIMIT", "image_probe_result",
            "image_profile_result", "image_open_view_result", "image_processes_result",
+           "image_translate_result",
            "image_extract_process_result", "image_siblings_result"]

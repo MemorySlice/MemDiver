@@ -20,6 +20,7 @@ vi.mock("@/hooks/useImageViewFacts", async (importOriginal) => {
       ? { status: "ready", preview: { view: {
         kind: path.includes(".process.") ? "process" : "kernel",
         has_profile: true, image_path: "/d/host.lime",
+        pid: path.includes(".process.") ? Number(/\.process\.(\d+)\./.exec(path)?.[1]) : null,
       } } }
       : { status: "idle" },
   };
@@ -50,7 +51,7 @@ vi.stubGlobal("IntersectionObserver", NoopObserver);
 beforeEach(() => {
   useAppStore.setState({ inputPath: "/d/host.kernel.mdview", inputMode: "file", mode: "verification", captureFolder: null });
   useDumpStore.setState({ dumps: [], activeDumpId: null, selectedDumpIds: [], mainView: "single", viewMode: "single", comparisonDumpIds: null });
-  useImageStore.setState({ imagePath: "/d/host.lime" });
+  useImageStore.setState({ imagePath: "/d/host.lime", kernelViewPath: "", imageSubViews: {} });
 });
 
 it("shows the selected captures in the viewer for a saved folder session", () => {
@@ -85,7 +86,23 @@ it("switches tools with the active capture instead of a previously opened image"
   expect(screen.queryByTestId("tab-import")).toBeNull();
   expect(screen.getByTestId("tab-pipeline")).toBeInTheDocument();
 
-  act(() => { useAppStore.setState({ inputPath: "/d/host.process.813.mdview" }); });
+  // A process view of the OPEN image is a sub-view: the image tools stay, the process tools join them.
+  act(() => {
+    useImageStore.setState({ kernelViewPath: "/d/host.kernel.mdview" });
+    useAppStore.setState({ inputPath: "/d/host.process.813.mdview" });
+  });
+  expect(screen.getByTestId("tab-image")).toBeInTheDocument();
+  expect(screen.getByTestId("tab-processes")).toBeInTheDocument();
+  expect(screen.getByTestId("tab-vol3")).toBeInTheDocument();
+  expect(screen.getByTestId("tab-isf")).toBeInTheDocument();
+  expect(screen.getByTestId("tab-format")).toBeInTheDocument();
+  expect(screen.queryByTestId("tab-import")).toBeNull();
+  expect(screen.getByTestId("tab-pipeline")).toBeInTheDocument();
+  expect(screen.getByTestId("image-breadcrumb")).toHaveTextContent("PID 813");
+  expect(screen.queryByTestId("main-area-dump-bar")).toBeNull();
+
+  // A process view of ANOTHER image is a stand-alone process capture, as before.
+  act(() => { useImageStore.setState({ imagePath: "/d/other.lime" }); });
   expect(screen.queryByTestId("tab-image")).toBeNull();
   expect(screen.queryByTestId("tab-processes")).toBeNull();
   expect(screen.queryByTestId("tab-vol3")).toBeNull();
@@ -136,4 +153,24 @@ it("uses a single image view while preserving the process comparison layout", ()
 
   act(() => { store.setActiveDump(second); });
   expect(screen.getByTestId("pairwise-hex-test")).toBeInTheDocument();
+});
+
+it("keeps a process sub-view in one single view with the breadcrumb instead of the dump bar", () => {
+  const store = useDumpStore.getState();
+  const first = store.addDump({ name: "p813.msl", path: "/d/p813.msl", size: 1000, format: "msl" });
+  const second = store.addDump({ name: "p814.msl", path: "/d/p814.msl", size: 1000, format: "msl" });
+  const sub = store.addDump({ name: "host.process.9945.mdview", path: "/d/host.process.9945.mdview", size: 1, format: "raw" });
+  useImageStore.getState().addImageSubView("/d/host.process.9945.mdview",
+    { pid: 9945, comm: "gocryptfs", sourceView: "/d/host.kernel.mdview", origin: "processes" });
+  store.setActiveDump(sub);
+  store.setSelectedDumps([first, second, sub]);
+  store.setMainView("sideBySide");
+
+  render(<ThemeProvider><Workspace /></ThemeProvider>);
+  expect(screen.getByTestId("single-hex-test")).toHaveTextContent("/d/host.process.9945.mdview");
+  expect(screen.queryByTestId("split-hex-test")).toBeNull();
+  expect(screen.queryByTestId("main-area-dump-bar")).toBeNull();
+  expect(screen.getByTestId("breadcrumb-process")).toHaveTextContent("PID 9945 gocryptfs");
+  expect(screen.getByTestId("process-in-image")).toBeInTheDocument();
+  expect(useDumpStore.getState().mainView).toBe("sideBySide");
 });

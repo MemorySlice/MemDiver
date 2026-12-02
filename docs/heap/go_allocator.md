@@ -1091,3 +1091,17 @@ the package root.
 | `golang` in the heap policy and `user_data` | `app/_pipeline_heap.py`, `heap/builtin.py` | |
 | itab route (vol3) | `vol3plugins/memdiver/go_itab.py`, `gocryptfs_engine.py`, `gocryptfs.py` | `tests/test_vol3plugins_go_itab.py`, `tests/test_vol3plugins_corpus_gate.py` |
 | gocryptfs oracle | `oracles/formats/gocryptfs_gcm.py` | |
+
+## Sources and further reading
+
+- **Runtime source.** Compare `mheap`, `heapArena`, and `mspan` in the
+  release that matches your capture. The bitmap code describes how the runtime
+  interprets heap metadata. [Go 1.24 heap source](https://github.com/golang/go/blob/go1.24.0/src/runtime/mheap.go),
+  [Go 1.26 heap source](https://github.com/golang/go/blob/go1.26.0/src/runtime/mheap.go),
+  [Go 1.22 bitmap source](https://github.com/golang/go/blob/go1.22.0/src/runtime/mbitmap.go).
+- **Research and companion code.** Hala Ali, Andrew Case, and Irfan Ahmed
+  (2026) describe a separate Go memory-forensics framework. Its Volatility 3
+  plugins reconstruct runtime metadata and walk typed heap objects.
+  [Memory Forensics Techniques for Automated Detection and Analysis of Go Malware](https://www.sciencedirect.com/science/article/pii/S2666281726000752),
+  [open preprint](https://arxiv.org/abs/2605.14020),
+  [Go Memory Forensics plugins](https://github.com/HalaAli198/Go-Memory-Forensics).

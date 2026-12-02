@@ -981,6 +981,7 @@ subcommand probe: "Size, layer chain and profile status of an image"
 subcommand profile: "Resolve the kernel profile (may run pakunoda, ~15 s)"
 subcommand open: "Write a .mdview descriptor for one view of an image"
 subcommand processes: "List the tasks of a kernel or process .mdview"
+subcommand translate: "Translate a view's virtual address to physical + image offset"
 subcommand extract: "Extract a process .mdview into an .msl file"
 subcommand siblings: "Sibling groups: processes of one binary in the image (N captures in one image)"
 subcommand sibling-diff: "Differential over one sibling group: ranked candidates per member VA"
@@ -1007,11 +1008,12 @@ description: null
 {"action": "_StoreAction", "choices": null, "default": null, "dest": "output", "help": "Write the JSON payload to this file", "metavar": null, "nargs": null, "options": ["-o", "--output"], "required": false, "type": null}
 {"action": "_StoreTrueAction", "choices": null, "default": false, "dest": "verbose", "help": null, "metavar": null, "nargs": 0, "options": ["-v", "--verbose"], "required": false, "type": null}
 {"action": "_StoreAction", "choices": null, "default": null, "dest": "image", "help": null, "metavar": "IMAGE", "nargs": null, "options": [], "required": true, "type": null}
-{"action": "_StoreAction", "choices": ["physical", "kernel", "process"], "default": null, "dest": "view", "help": null, "metavar": null, "nargs": null, "options": ["--view"], "required": true, "type": null}
+{"action": "_StoreAction", "choices": ["physical", "kernel", "process", "image"], "default": null, "dest": "view", "help": "image: the image plus its ISF for vol plugin runs only (any OS, e.g. Windows; no in-process paging)", "metavar": null, "nargs": null, "options": ["--view"], "required": true, "type": null}
 {"action": "_StoreAction", "choices": null, "default": null, "dest": "pid", "help": "Process id (process view only)", "metavar": null, "nargs": null, "options": ["--pid"], "required": false, "type": "int"}
 {"action": "_StoreAction", "choices": null, "default": null, "dest": "isf", "help": "Use this ISF file instead of the cached profile", "metavar": null, "nargs": null, "options": ["--isf"], "required": false, "type": null}
 {"action": "_StoreAction", "choices": null, "default": null, "dest": "case_dir", "help": "Case directory or bare name; the view goes to <case>/views/", "metavar": null, "nargs": null, "options": ["--case"], "required": false, "type": null}
 {"action": "_StoreAction", "choices": null, "default": null, "dest": "out_path", "help": "Write the descriptor here", "metavar": null, "nargs": null, "options": ["--out"], "required": false, "type": null}
+{"action": "_StoreTrueAction", "choices": null, "default": false, "dest": "no_pakunoda", "help": "Do not build a missing profile with pakunoda; use only --isf or the cache", "metavar": null, "nargs": 0, "options": ["--no-pakunoda"], "required": false, "type": null}
 {"action": "_StoreTrueAction", "choices": null, "default": false, "dest": "no_profile", "help": "Kernel view without any ISF (paging from --paging/--pgd or discovered)", "metavar": null, "nargs": 0, "options": ["--no-profile"], "required": false, "type": null}
 {"action": "_StoreAction", "choices": null, "default": null, "dest": "paging", "help": "Paging spec as JSON, e.g. '{\"pgd_phys\": 4096, \"arch\": \"x86_64\"}'", "metavar": null, "nargs": null, "options": ["--paging"], "required": false, "type": null}
 {"action": "_StoreAction", "choices": null, "default": null, "dest": "pgd", "help": "Page-table root (physical)", "metavar": null, "nargs": null, "options": ["--pgd"], "required": false, "type": "<lambda>"}
@@ -1026,6 +1028,16 @@ description: null
 {"action": "_StoreTrueAction", "choices": null, "default": false, "dest": "verbose", "help": null, "metavar": null, "nargs": 0, "options": ["-v", "--verbose"], "required": false, "type": null}
 {"action": "_StoreAction", "choices": null, "default": null, "dest": "view", "help": ".mdview descriptor", "metavar": "VIEW", "nargs": null, "options": [], "required": true, "type": null}
 {"action": "_StoreAction", "choices": null, "default": 100000, "dest": "limit", "help": "Row cap", "metavar": null, "nargs": null, "options": ["--limit"], "required": false, "type": "int"}
+## image translate
+description: null
+{"action": "_HelpAction", "choices": null, "default": null, "dest": "help", "help": "show this help message and exit", "metavar": null, "nargs": 0, "options": ["-h", "--help"], "required": false, "type": null}
+{"action": "_StoreAction", "choices": null, "default": null, "dest": "output", "help": "Write the JSON payload to this file", "metavar": null, "nargs": null, "options": ["-o", "--output"], "required": false, "type": null}
+{"action": "_StoreTrueAction", "choices": null, "default": false, "dest": "verbose", "help": null, "metavar": null, "nargs": 0, "options": ["-v", "--verbose"], "required": false, "type": null}
+{"action": "_StoreAction", "choices": null, "default": null, "dest": "view", "help": ".mdview descriptor (process, kernel, physical)", "metavar": "VIEW", "nargs": null, "options": [], "required": true, "type": null}
+{"action": "_StoreAction", "choices": null, "default": null, "dest": "va", "help": "Virtual address, e.g. 0x55d0c0de0000 (or --offset with --coordinate)", "metavar": "VA", "nargs": "?", "options": [], "required": false, "type": null}
+{"action": "_StoreAction", "choices": null, "default": null, "dest": "offset", "help": "Hex-view offset instead of VA (needs --coordinate)", "metavar": null, "nargs": null, "options": ["--offset"], "required": false, "type": "int"}
+{"action": "_StoreAction", "choices": ["va", "vas"], "default": null, "dest": "coordinate", "help": "Hex view the --offset is in: va (from the first mapped address) or vas (packed)", "metavar": null, "nargs": null, "options": ["--coordinate"], "required": false, "type": null}
+{"action": "_StoreAction", "choices": null, "default": 1, "dest": "length", "help": "Range length in bytes (default 1, max 1 MiB)", "metavar": null, "nargs": null, "options": ["--len"], "required": false, "type": "int"}
 ## image extract
 description: null
 {"action": "_HelpAction", "choices": null, "default": null, "dest": "help", "help": "show this help message and exit", "metavar": null, "nargs": 0, "options": ["-h", "--help"], "required": false, "type": null}
@@ -1283,11 +1295,12 @@ description: "Keys are secrets: prefer --key-hex-file FILE (or '-' for stdin, on
 {"action": "_StoreAction", "choices": null, "default": null, "dest": "vol_bin", "help": "vol / vol.py launcher (default: MEMDIVER_VOL3_BIN, else PATH)", "metavar": null, "nargs": null, "options": ["--vol-bin"], "required": false, "type": null}
 {"action": "_StoreAction", "choices": null, "default": null, "dest": "vol_python", "help": "Interpreter owning that launcher's volatility3", "metavar": null, "nargs": null, "options": ["--vol-python"], "required": false, "type": null}
 ## vol3 exec
-description: "Options go BEFORE the plugin name; everything after it is passed to the plugin, e.g. `vol3 exec --image x.msl msl.info` or `vol3 exec --image img.lime -p <case>/vol3/plugins mymod.MyPlugin --pid 42`. vol GLOBAL options after the name (-p -s -l -u -v --cache-path --clear-cache --offline --parallelism, their abbreviations and short clusters, a bare --) are refused; plugin flags such as --output/--filter/--save are fine; path arguments the plugin itself takes are passed through unchecked."
+description: "Options go BEFORE the plugin name; everything after it is passed to the plugin, e.g. `vol3 exec --image x.msl msl.info` or `vol3 exec --image img.lime -p <case>/vol3/plugins mymod.MyPlugin --pid 42` or `vol3 exec --view-path kernel.mdview linux.dmcrypt`. vol GLOBAL options after the name (-p -s -l -u -v --cache-path --clear-cache --offline --parallelism, their abbreviations and short clusters, a bare --) are refused; plugin flags such as --output/--filter/--save are fine; path arguments the plugin itself takes are passed through unchecked."
 {"action": "_HelpAction", "choices": null, "default": null, "dest": "help", "help": "show this help message and exit", "metavar": null, "nargs": 0, "options": ["-h", "--help"], "required": false, "type": null}
 {"action": "_StoreAction", "choices": null, "default": null, "dest": "output", "help": "Write the JSON payload to this file", "metavar": null, "nargs": null, "options": ["-o", "--output"], "required": false, "type": null}
 {"action": "_StoreTrueAction", "choices": null, "default": false, "dest": "verbose", "help": null, "metavar": null, "nargs": 0, "options": ["-v", "--verbose"], "required": false, "type": null}
-{"action": "_StoreAction", "choices": null, "default": null, "dest": "image_path", "help": "Memory image / .msl for vol -f", "metavar": null, "nargs": null, "options": ["--image"], "required": true, "type": null}
+{"action": "_StoreAction", "choices": null, "default": null, "dest": "image_path", "help": "Memory image / .msl for vol -f", "metavar": null, "nargs": null, "options": ["--image", "-f"], "required": false, "type": null}
+{"action": "_StoreAction", "choices": null, "default": null, "dest": "view_path", "help": "Kernel, process or image view (image: e.g. a Windows image + its ISF): vol -f its image, -s its ISF profile (unless -s is given) and, for a process view, --pid when the plugin takes one", "metavar": "X.mdview", "nargs": null, "options": ["--view-path"], "required": false, "type": null}
 {"action": "_AppendAction", "choices": null, "default": [], "dest": "plugin_dirs", "help": "Extra vol -p directory (repeatable; no ';', never one holding vol3/history)", "metavar": "DIR", "nargs": null, "options": ["-p", "--plugin-dir"], "required": false, "type": null}
 {"action": "_AppendAction", "choices": null, "default": [], "dest": "symbol_dirs", "help": "ISF directory for vol -s (repeatable; adds --offline)", "metavar": "DIR", "nargs": null, "options": ["-s", "--symbol-dir"], "required": false, "type": null}
 {"action": "_StoreFalseAction", "choices": null, "default": true, "dest": "include_memdiver_plugins", "help": "Do not put memdiver/vol3plugins first on -p", "metavar": null, "nargs": 0, "options": ["--no-memdiver-plugins"], "required": false, "type": null}

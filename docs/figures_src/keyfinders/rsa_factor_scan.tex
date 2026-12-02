@@ -1,0 +1,82 @@
+% rsa_factor_scan -- the rsa_factor finder (algorithms/keyfinders/rsa_factor.py).
+% Lane 1: collect_moduli -- rsa_moduli ("extra") plus moduli harvested from the
+%   same capture: _spki_moduli ("spki"), _bare_public_moduli ("rsa_public_key"),
+%   _ssh_rsa_moduli ("ssh-rsa"); keep odd N in rsa_min_bits..rsa_max_bits, at most
+%   rsa_max_moduli; group by window length L = bytes(N) // 2.
+% Lane 2: _scan_order -- windows of L bytes, little-endian at rsa_le_stride (8) and
+%   big-endian at rsa_be_stride (1); _candidate_offsets prefilter; _divisors_at:
+%   1 < w < N and N % w == 0 -> _factor_match (rsa_prime_factor, q = N // p).
+\documentclass[tikz,border=6pt]{standalone}
+\usepackage{memdiver-figures}
+\begin{document}
+\begin{tikzpicture}[
+    fstep/.style={md box, minimum height=1.25cm, text width=3.0cm, font=\sffamily\footnotesize},
+    src/.style={md box, minimum height=0.75cm, text width=3.4cm, font=\sffamily\footnotesize},
+    lc/.style={md cell, minimum width=0.7cm, font=\sffamily\tiny},
+    bc/.style={md cell, minimum width=0.4cm, font=\sffamily\tiny},
+    nextwin/.style={draw=mdBlack!70, densely dashed, rounded corners=1pt},
+  ]
+  % ======================= lane 1: moduli =======================
+  \node[src, md external] (s0) at (2.1, 3.95) {\texttt{rsa\_moduli}: moduli you give};
+  \node[src] (s1) at (2.1, 3.0) {SPKI or certificate key\\source \texttt{spki}};
+  \node[src] (s2) at (2.1, 2.05) {\texttt{RSAPublicKey} (DER)\\source \texttt{rsa\_public\_key}};
+  \node[src] (s3) at (2.1, 1.1) {\texttt{ssh-rsa} wire blob\\source \texttt{ssh-rsa}};
+  \node[fstep] (col) at (7.3, 2.5)
+    {\texttt{collect\_moduli}\\keep odd $N$ in the size\\range, at most \texttt{rsa\_max\_moduli}};
+  \node[fstep] (mod) at (11.7, 2.5)
+    {moduli $N$, grouped by\\window length\\$L$ = bytes($N$) / 2};
+  \foreach \s in {s0, s1, s2, s3} \draw[md arrow] (\s.east) -- (col.west);
+  \draw[md arrow] (col) -- (mod);
+  \draw[md brace mirrored] ($(s1.north west)+(-0.12,0)$) -- ($(s3.south west)+(-0.12,0)$)
+    node[midway, left=4pt, md tiny, rotate=90, anchor=south] {same capture};
+
+  % ======================= lane 2: windows =======================
+  % little-endian limbs, stride 8
+  \node[md label, anchor=west] at (0.3, -0.8)
+    {little-endian 8-byte limbs, stride 8 (\texttt{rsa\_le\_stride})};
+  \mdByteStrip{le}{0.4}{-1.6}{8 B/md plain, 8 B/md key, 8 B/md key, 8 B/md key,
+    8 B/md key, 8 B/md plain, 8 B/md plain}
+  \draw[nextwin] ($(le-3.south west)+(0,-0.09)$) rectangle ($(le-6.north east)+(0,0.09)$);
+  % big-endian bytes, stride 1
+  \node[md label, anchor=west] at (0.3, -2.3)
+    {big-endian bytes, stride 1 (\texttt{rsa\_be\_stride})};
+  \renewcommand{\mdCellW}{0.36}
+  \mdByteStrip{be}{0.4}{-3.1}{{}/md plain, {}/md plain, {}/md key, {}/md key, {}/md key,
+    {}/md key, {}/md key, {}/md key, {}/md key, {}/md plain, {}/md plain, {}/md plain}
+  \draw[nextwin] ($(be-4.south west)+(0,-0.09)$) rectangle ($(be-10.north east)+(0,0.09)$);
+  \draw[md brace mirrored] ($(be-3.south west)+(0,-0.15)$) -- ($(be-9.south east)+(0,-0.15)$)
+    node[midway, below=3pt, md tiny, align=center] {window $w$: $L$ bytes read as one integer;\\dashed: the next window};
+
+  \node[fstep, text width=3.2cm] (pre) at (7.75, -2.0)
+    {\texttt{\_candidate\_offsets}\\$w$ odd, top 8 bytes not 0,\\no 16 equal bytes, sieve};
+  \node[md decision] (dec) at (11.7, -2.0) {$1 < w < N$ and\\$N \bmod w = 0$?};
+  \node[fstep, md kept, text width=2.7cm] (out) at (15.55, -2.0)
+    {hit \texttt{rsa\_prime\_factor}\\$p = w$, $q = N / p$};
+  \node[fstep, md dropped, minimum height=0.7cm, text width=2.2cm] (drop) at (9.5, -3.9)
+    {window dropped};
+
+  \draw[md arrow] (5.0, -2.0) -- node[above=1pt, md edge label] {w} (pre.west);
+  \draw[md arrow] (pre) -- (dec);
+  \draw[md arrow] (dec) -- node[above, md tiny] {yes} (out);
+  \draw[md arrow] (mod) -- node[right=1pt, md edge label] {N} (dec);
+  \draw[md bad link] (pre.south) |- (drop.west);
+  \draw[md bad link] (dec.south) |- node[pos=0.25, right, md tiny, text=mdVermillion] {no} (drop.east);
+  \node[md tiny, anchor=north, text width=3.2cm] at ($(out.south)+(0,-0.12)$)
+    {metadata adds \texttt{probable\_prime},\\\texttt{modulus\_source}, \texttt{d\_offset}};
+
+  % ======================= bands =======================
+  \begin{scope}[on background layer]
+    \fill[md band] (-0.3, 0.45) rectangle (17.3, 4.95);
+    \fill[md band] (-0.3, -4.6) rectangle (17.3, 0.1);
+  \end{scope}
+  \node[md band label] at (-0.2, 4.9) {1\; Collect the moduli $N$};
+  \node[md band label] at (-0.2, 0.05) {2\; Slide a window $w$ over the capture (\texttt{\_scan\_order})};
+
+  % ======================= legend =======================
+  \node[md external, rounded corners=1.5mm, minimum width=0.8cm, minimum height=0.32cm, inner sep=0pt] (lx) at (0.3, -5.15) {};
+  \node[md label, anchor=west] at (lx.east) {\,user input};
+  \mdLegendItem{2.4}{-5.3}{md key}{window being tested}
+  \mdLegendItem{6.0}{-5.3}{md kept}{factor found}
+  \mdLegendItem{8.7}{-5.3}{md dropped}{window dropped}
+\end{tikzpicture}
+\end{document}

@@ -61,6 +61,10 @@
     "pakunodaNote": "pakunoda is a third-party open-source project (github.com/monkeywave/pakunoda) that MemDiver uses to build Linux kernel profiles (ISF). It is not part of MemDiver.",
     "running": "Extracting profile...",
     "done": "Profile ready: {{isf}}",
+    "foundBuilt": "Found ({{origin}}, built with {{tool}})",
+    "inUse": "Profile in use: {{name}} ({{origin}})",
+    "inUseBuilt": "Profile in use: {{name}} ({{origin}}, built with {{tool}})",
+    "noneInView": "No profile in this view",
     "cancelled": "Profile extraction cancelled",
     "stage": "Stage: {{stage}} · {{elapsed}} s",
     "total": " · total {{total}} s",
@@ -153,6 +157,42 @@
     "installHint": "Install the optional image support: pip install \"memdiver[image]\"",
     "implicated": "Implicated items:"
   },
+  "imageOnly": {
+    "title": "Image for Volatility 3",
+    "notice": "MemDiver does not page this image itself: its profile is not a Linux kernel. Volatility 3 plugins run on it as a vol process with this ISF. There are no kernel, physical or process hex views.",
+    "image": "Image",
+    "isf": "ISF",
+    "view": "View",
+    "mainTitle": "No hex view for this image",
+    "mainBody": "MemDiver does not page this image itself. Use the Processes tab to list processes and find keys, and the Vol3 tab to run any plugin on the image.",
+    "listProcesses": "List processes",
+    "listSource": "with {{plugin}}",
+    "listFailed": "The process listing failed: {{stderr}}",
+    "noListing": "The ISF does not name an operating system MemDiver knows, so there is no process listing. Run a plugin from the Vol3 tab.",
+    "noDiscovery": "Key discovery over sibling processes is not supported for {{os}} images. Run plugins from the Vol3 tab.",
+    "filter": "Filter by name or PID",
+    "processesCaption": "Processes of the image",
+    "ppid": "PPID",
+    "actions": "Actions",
+    "runOnPid": "Run plugin on this PID",
+    "runOnPidLabel": "Run a plugin on PID {{pid}} ({{name}})",
+    "findSiblings": "Find siblings",
+    "noGroups": "No two processes have the same name.",
+    "synthesize": "Synthesize a plugin",
+    "synthName": "Plugin name",
+    "holdOut": "Hold out PID",
+    "holdOutDefault": "Last member",
+    "discover": "Find and prove keys",
+    "discoverHint": "Find keys in these processes without ground truth and prove them with an oracle. With synthesis, the plugin learns from all processes but one and must prove the keys of the held-out process.",
+    "memberKeys_one": "PID {{pid}}: {{count}} proven key",
+    "memberKeys_other": "PID {{pid}}: {{count}} proven keys",
+    "synthRefused": "No plugin was synthesized: {{reason}}",
+    "heldOutProven": "Plugin {{plugin}} learned from PIDs {{learners}} and proved its keys on the held-out PID {{pid}}.",
+    "heldOutNotProven": "Plugin {{plugin}} learned from PIDs {{learners}} but did not prove its keys on the held-out PID {{pid}}.",
+    "runOnHeldOut": "Run it on PID {{pid}} in Vol3",
+    "synthLabels_one": "{{count}} learned label: {{labels}}.",
+    "synthLabels_other": "{{count}} learned labels: {{labels}}."
+  },
   "wizard": {
     "choice": "Memory image",
     "choiceDesc": "A full LiME / ELF core / raw image. Opens the Image panel (probe, profile, process list) instead of importing a dump.",
@@ -176,8 +216,14 @@
         "label": "Page-table walk",
         "description": "Find a paging root and open a kernel view without a profile.",
         "action": "Walk page tables"
+      },
+      "image": {
+        "label": "Image for Volatility 3",
+        "description": "Run any Volatility 3 plugin on the image with its ISF (as a vol process). MemDiver does not page this image itself, so there are no hex views.",
+        "action": "Open image for Volatility 3"
       }
     },
+    "imageOnlyNote": "The profile is a {{os}} kernel profile. MemDiver reads only Linux kernels itself, so this image opens for Volatility 3 plugins, process listing and key discovery.",
     "lookupProfile": "Find or build profile"
   },
   "siblings": {
@@ -210,6 +256,7 @@
     "openGroup": "Open group in workspace",
     "runDiff": "Run sibling differential",
     "needTwo": "A group needs at least two analysed members.",
+    "needTwoSessions": "A comparison needs at least two session processes (children or standalone instances). The listener and intermediate processes, such as OpenSSH monitors, are not compared.",
     "taxonomy": {
       "session_secret_candidate": "session secret candidate",
       "per_process_long_term": "per-process long-term",
@@ -264,6 +311,10 @@
       "exportReadFailed": "The proven key could not be read back from every member's memory, so nothing was exported.",
       "sameKeyAs": "(same key as {{label}})",
       "exportShort": "Export plugin",
+      "exportAll": "Export one plugin with all keys",
+      "exportAllHint": "Runs the discovery again and builds ONE plugin with every proven key label, learned from all members but the held-out one (one key per member per label), and proves it on the held-out member. The plugin is stored in the case.",
+      "exportAllName": "Plugin name",
+      "exportAllNoCase": "Open the image in a case to store the plugin there.",
       "exportAria": "Export {{label}} as a Volatility 3 plugin (one key per member)",
       "slotRank": "r{{rank}}",
       "slotKey": "{{n}} member(s) · key {{keyId}}",
@@ -525,6 +576,60 @@
       "virtualAxis": "Virtual address · {{start}} to {{end}} (exclusive)",
       "point_one": "{{virtual}} → {{physical}} · {{count}} byte",
       "point_other": "{{virtual}} → {{physical}} · {{count}} bytes"
+    }
+  },
+  "subView": {
+    "breadcrumb": "Image navigation",
+    "image": "Image",
+    "kernelView": "Kernel view",
+    "imageView": "Image (Volatility 3)",
+    "physicalView": "Physical view",
+    "process": "PID {{pid}}",
+    "processNamed": "PID {{pid}} {{comm}}",
+    "switch": "Switch process view",
+    "switchPlaceholder_one": "{{count}} open process view",
+    "switchPlaceholder_other": "{{count}} open process views",
+    "openViews": "Open process views",
+    "switchAction": "Switch",
+    "switchTo": "Switch to {{label}}",
+    "closeAction": "Close",
+    "close": "Close {{label}}",
+    "section": "Process in image",
+    "pid": "PID",
+    "comm": "Name",
+    "profile": "Profile",
+    "noProfile": "No profile",
+    "openPhysicalHere": "Open physical view here",
+    "showInRamMap": "Show in RAM Map",
+    "buildRamMap": "Build RAM map",
+    "translate": {
+      "noCursor": "Place the cursor on a captured byte in the Memory (VAS) or VA view to see where it is in the image.",
+      "loading": "Translating the address...",
+      "va": "Virtual address",
+      "pa": "Physical address",
+      "imageOffset": "Image offset",
+      "pageSize": "Page size",
+      "bytes_one": "{{count}} byte",
+      "bytes_other": "{{count}} bytes",
+      "state": "Page",
+      "captured": "Present and in the image",
+      "notCaptured": "Present, but the page is not in the image",
+      "notPresent": "Not present",
+      "capped_one": "Only the first {{count}} byte of the selection is translated.",
+      "capped_other": "Only the first {{count}} bytes of the selection are translated.",
+      "fragments_one": "{{count}} page piece",
+      "fragments_other": "{{count}} page pieces",
+      "fragment": "{{va}} → {{pa}} ({{size}} B)",
+      "basis": {
+        "file": "Offset in the image file",
+        "decompressed": "Offset in the decompressed image stream"
+      },
+      "reason": {
+        "empty_entry": "Not mapped: the page-table entry is empty",
+        "non_present_entry": "Not present: the page is swapped out or not yet loaded",
+        "no_translation": "Not mapped: the address has no translation",
+        "table_not_captured": "Unknown: a page table is not in the image"
+      }
     }
   }
 }

@@ -14,6 +14,16 @@ The measurements below use the [test captures](VALIDATION.md#test-captures) v2b 
 five-level paging. See [Validation](VALIDATION.md) for how each
 measurement is checked against ground truth.
 
+The figure shows the whole pipeline: find the sibling groups, compare their members, then learn a plugin and prove it on a member it has not seen.
+
+:::{figure} ../_static/figures/vol3/sibling_diff.svg
+:alt: A pipeline in three horizontal bands, plus an example. Band one, Find the siblings with image siblings: one full RAM image (LiME, AVML or raw, with --isf) leads to sibling groups, grouped by build-id, else executable path, else comm. Then the shape of each pair is decided from exe_file and the anon_vma root, giving forked, independent or mixed. Then each page gets a frame class such as private_dirty, shared_lineage or zero. An arrow labelled --frames private leads into band two, Compare the members with image sibling-diff, which runs right to left: align the members with module_relative, then pointers up to depth 4 and Go span signatures; compare every aligned byte across the members; and output ranked regions, each with a label session_secret_candidate, group_tier or per_process_long_term. An arrow labelled candidate keys leads into band three, Learn and prove with vol3 synthesize: learn a pointer_path on N minus 1 members, keeping only paths equal in all of them; prove the held-out member, selected with --prove-pid, with the derived-state or packet-residue oracle; and output a verdict with the key, its role label and held_out true. A dashed box below gives an example of a learned path: a pointer word at sshd+0xe1f90 in the module points to a heap object, whose pointer at +0x0 points to a second heap object, whose pointer at +0x158 or +0x160 points to newkeys, whose pointer at +0x20 (sshenc) or +0x40 (sshmac) points to the key bytes. This one depth-4 path reaches the OpenSSH session keys in all 4 sessions of capture v2b. A legend marks outside MemDiver, a MemDiver step, an output, a pointer word and key bytes.
+:width: 100%
+:align: center
+
+The sibling differential inside one RAM image, from sibling groups to a key proven on a held-out member.
+:::
+
 ## The claim
 
 What the sibling differential needs:

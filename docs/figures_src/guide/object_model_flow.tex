@@ -1,0 +1,161 @@
+% object_model_flow -- the object-model flow of docs/user_guide/object_model.md
+% ("The idea in four steps"), as a 2x2 snake (row 2 runs right to left):
+% 1 Anchor consensus: N learning dumps, each cut around its own anchor (a
+%   key-log secret resolved per dump, engine/keylog_anchors.py
+%   KeylogResolution); per-delta variance and class over the instances
+%   (engine/anchor_consensus.py AnchorConsensus).
+% 2 Propose a layout: FieldProposal kinds anchor / verified_field / pointer /
+%   constant / small_set / variable / undetermined, plus object bounds from the
+%   allocator chunk (engine/layout_proposal.py). Worked-example numbers
+%   (-0x5bc, 0x1510, user + 0x6fc) are copied from the page.
+% 3 Build and export: ArtifactModel JSON (layout, assertions, relationships
+%   owned_by, Locator = prefilter + up to 2 alternatives;
+%   engine/artifact_builder.py select_prefilters, build_structure_model) ->
+%   Volatility 3 plugin (architect/volatility3_exporter.py).
+% 4 Validate on held-out dumps: expected = key-log secrets present in the dump
+%   (app/tools_semantic.py, absent ones -> not_in_memory), score rows
+%   (engine/artifact_validation.py score_capture), totals, verdict
+%   pass / fail / indeterminate, written back as the model's Validation.
+\documentclass[tikz,border=6pt]{standalone}
+\usepackage{memdiver-figures}
+\begin{document}
+\begin{tikzpicture}[
+    fstep/.style={md box, minimum height=1.05cm, text width=2.15cm, font=\sffamily\footnotesize},
+    ext/.style={md external, minimum height=0.9cm},
+    seg/.style={md cell, minimum height=0.6cm, font=\sffamily\scriptsize},
+    elab/.style={md edge label, align=center},
+  ]
+  % bands: columns x 0..8.3 and 8.7..17.0; rows y 0..-5.4 and -5.8..-11.2
+  \begin{scope}[on background layer]
+    \foreach \i/\x/\y/\name in {1/0/0/{1\enspace Anchor consensus},
+        2/8.7/0/{2\enspace Propose a layout},
+        3/8.7/-5.8/{3\enspace Build and export},
+        4/0/-5.8/{4\enspace Validate on held-out dumps}} {
+      \node[md band, minimum width=8.3cm, minimum height=5.4cm, anchor=north west]
+        (band\i) at (\x, \y) {};
+      \node[md band label] at ($(band\i.north west)+(0.1,-0.05)$) {\name};
+    }
+  \end{scope}
+  \foreach \i in {1,2,3,4}
+    \node[md step] at ($(band\i.north east)+(-0.35,-0.3)$) {\i};
+
+  % ============================================================ 1 anchor consensus
+  \node[ext, text width=4.2cm] (dumps) at (3.15, -0.95)
+    {N learning dumps: same program,\\one cohort, \texttt{.msl} files};
+  % rows: 7 deltas (-5 .. +1), anchor at delta 0 and +1
+  \mdMatrix{r}{1.0}{-2.35}{
+    {00/md dumpA, 18/md dumpA, 7f/md dumpA, e1/md dumpA, 03/md dumpA, K/md key, K/md key},
+    {00/md dumpB, a0/md dumpB, 55/md dumpB, 07/md dumpB, 03/md dumpB, K/md key, K/md key},
+    {00/md dumpC, c8/md dumpC, 61/md dumpC, 5c/md dumpC, 03/md dumpC, K/md key, K/md key}}
+  \node[md label, anchor=east] at (0.95, -2.1) {dump 1};
+  \node[md label, anchor=east] at (0.95, -2.6) {dump 2};
+  \node[md label, anchor=east] at (0.95, -3.1) {dump N};
+  \draw[md arrow] (dumps.south -| r-1-3.north) -- (r-1-3.north);
+  % key log -> the anchor of each dump
+  \node[ext, text width=1.9cm] (kl) at (7.15, -2.6) {key log\\(NSS format)};
+  \draw[md arrow] (kl.west) -- (r-2-7.east);
+  \node[md tiny, anchor=north] at ($(kl.south)+(0,-0.05)$) {anchor = a secret\\found in each dump};
+  % per-delta statistics strip
+  \mdByteStrip{c}{1.0}{-4.25}{inv/md invariant, ptr/md pointer, ptr/md pointer,
+    var/md plain, inv/md invariant, key/md key, key/md key}
+  \node[md label, anchor=east] at (0.95, -4.0) {class};
+  \draw[md link] (r-3-4.south) -- (c-4.north)
+    node[midway, right=2pt, md tiny] {variance per delta};
+  \foreach \d [count=\k] in {$-$5,$-$4,$-$3,$-$2,$-$1,0,+1}
+    \node[md tiny] at ($(c-\k.south)+(0,-0.2)$) {\d};
+  \node[md tiny, anchor=east] at (0.95, -4.45) {delta};
+  \node[md tiny, anchor=north west, align=left] at (0.15, -4.75)
+    {Each row is cut around that dump's own anchor, so\\the address of the object may differ in every run.};
+
+  % ============================================================ 2 propose a layout
+  % field bar relative to the anchor (one object)
+  \def\segY{-2.3}
+  \node[seg, md meta, minimum width=0.45cm] (s1) at (9.05, \segY) {hdr};
+  \node[seg, md invariant, minimum width=0.75cm, anchor=west] (s2) at (s1.east) {const};
+  \node[seg, md pointer, minimum width=0.55cm, anchor=west] (s3) at (s2.east) {ptr};
+  \node[seg, md highlight, minimum width=1.55cm, anchor=west] (s4) at (s3.east) {client\_random};
+  \node[seg, minimum width=0.9cm, anchor=west] (s5) at (s4.east) {var};
+  \node[seg, md pointer, minimum width=0.55cm, anchor=west] (s6) at (s5.east) {ptr};
+  \node[seg, md invariant, minimum width=0.75cm, anchor=west] (s7) at (s6.east) {const};
+  \node[seg, md key, minimum width=1.2cm, anchor=west] (s8) at (s7.east) {anchor};
+  \node[seg, minimum width=0.85cm, anchor=west] (s9) at (s8.east) {var};
+  % callouts above
+  \node[md tiny, anchor=south] (c4) at ($(s4.north)+(0,0.25)$) {\texttt{verified\_field}\\delta $-$0x5bc};
+  \draw[md link] (c4.south) -- (s4.north);
+  \node[md tiny, anchor=south] (c8) at ($(s8.north)+(0,0.25)$) {\texttt{anchor}\\delta 0};
+  \draw[md link] (c8.south) -- (s8.north);
+  % object bounds
+  \draw[md brace mirrored] ($(s2.south west)+(0,-0.08)$) -- ($(s9.south east)+(0,-0.08)$)
+    node[midway, below=4pt, md tiny] {object bounds: user range of the allocator chunk\\(worked example: 0x1510 bytes, anchor at user + 0x6fc)};
+  \node[md tiny, anchor=north] at ($(s1.south)+(0,-0.12)$) {chunk\\header};
+  % field kinds
+  \node[md tiny, anchor=west] at (9.0, -3.75) {field kinds:};
+  \mdLegendItem{10.35}{-3.9}{md key}{\texttt{anchor}}
+  \mdLegendItem{12.3}{-3.9}{md highlight}{\texttt{verified\_field}}
+  \mdLegendItem{15.3}{-3.9}{md pointer}{\texttt{pointer}}
+  \mdLegendItem{10.35}{-4.4}{md invariant}{\texttt{constant}}
+  \mdLegendItem{12.3}{-4.4}{md plain}{\texttt{variable}}
+  \node[md tiny, anchor=west, align=left] at (9.0, -5.0) {Also \texttt{small\_set} and \texttt{undetermined}.\\
+    Alternatives are kept, never silently merged.};
+
+  % 1 -> 2
+  \draw[md arrow] (c-7.east) -- (8.5, -4.0) |- (s1.west)
+    node[pos=0.25, elab, rotate=90] {statistics};
+
+  % ============================================================ 3 build and export
+  \node[md artifact, md highlight, text width=3.4cm, align=left, font=\sffamily\scriptsize] (model) at (14.8, -7.75)
+    {\textbf{\footnotesize model JSON}\\
+     \texttt{layout}: the proposed fields\\
+     \texttt{assertions}: field $\to$ meaning,\\\quad NSS label\\
+     \texttt{relationships}: \texttt{owned\_by}\\
+     \texttt{locator}: prefilter window\\\quad + up to 2 alternatives};
+  \node[md artifact, md highlight, text width=2.3cm, font=\sffamily\footnotesize] (plugin) at (10.2, -7.75)
+    {Volatility 3\\plugin \texttt{.py}\\embeds the model};
+  \draw[md arrow] (model.west) -- (plugin.east)
+    node[midway, above=1pt, md edge label] {model-export};
+  \node[ext, text width=3.2cm, font=\sffamily\itshape\scriptsize] (mean) at (14.8, -10.15)
+    {field meanings from you,\\or the key-log defaults};
+  \draw[md arrow] (mean.north) -- (model.south);
+  % 2 -> 3
+  \draw[md arrow] (s9.east) -- (17.25, \segY+0.3) -- (17.25, -6.4) -| (model.north)
+    node[pos=0.25, elab] {fields};
+
+  \node[md note, text width=3.4cm, anchor=north] at (10.6, -9.25)
+    {Worked example: learn 8, hold out 41. 82/82 secrets found, 0 false positives, verdict \texttt{pass}.};
+
+  % ============================================================ 4 validate
+  \node[fstep] (score) at (6.75, -7.7) {run the plugin,\\score its rows\\per dump};
+  \node[fstep] (tot) at (4.15, -7.7) {\texttt{totals}\\expected, tp, fp, fn,\\relationships};
+  \node[fstep, md highlight] (verd) at (1.5, -7.7) {\texttt{verdict}\\pass, fail or\\indeterminate};
+  \draw[md arrow] (plugin.west) -- (score.east);
+  \draw[md arrow] (score) -- (tot);
+  \draw[md arrow] (tot) -- (verd);
+
+  \node[ext, text width=2.3cm] (held) at (6.75, -9.85) {M held-out dumps\\not used to learn};
+  \node[fstep] (exp) at (4.15, -9.85) {expected: secrets\\present in the dump};
+  \node[ext, text width=1.9cm] (gt) at (1.5, -9.85) {key log\\ground truth};
+  \draw[md arrow] (held) -- (score);
+  \draw[md arrow] (held) -- (exp);
+  \draw[md arrow] (gt) -- (exp);
+  \draw[md arrow] (exp.north east) -- (score.south west);
+  \node[md tiny, anchor=north] at ($(exp.south)+(0,-0.05)$) {absent: \texttt{not\_in\_memory},\\never a false negative};
+
+  % verdict written back into the model
+  \draw[md link] (verd.north) |- (13.5, -6.5) -- ($(model.north)+(-1.3,0)$);
+  \node[elab] at (5.0, -6.5) {written back as the model's validation};
+
+  % ============================================================ legend
+  \node[md external, rounded corners=1.6mm, minimum width=0.8cm, minimum height=0.34cm, inner sep=0pt] (l1) at (0.5, -11.75) {};
+  \node[md label, anchor=west] at (l1.east) {\,outside MemDiver};
+  \node[md cell, minimum width=0.4cm, minimum height=0.3cm, anchor=center] (l2) at (3.6, -11.75) {};
+  \node[md label, anchor=west] at (l2.east) {\,MemDiver step};
+  \node[md artifact, md highlight, minimum width=0.45cm, minimum height=0.35cm, inner sep=0pt] (l3) at (6.4, -11.75) {};
+  \node[md label, anchor=west] at (l3.east) {\,file on disk};
+  \node[md cell, md dumpA, minimum width=0.4cm, minimum height=0.3cm, anchor=center] (l4) at (8.9, -11.75) {};
+  \node[md cell, md dumpB, minimum width=0.4cm, minimum height=0.3cm, anchor=center] at (9.3, -11.75) {};
+  \node[md cell, md dumpC, minimum width=0.4cm, minimum height=0.3cm, anchor=center] (l5) at (9.7, -11.75) {};
+  \node[md label, anchor=west] at (l5.east) {\,one row per dump};
+  \node[md cell, md key, minimum width=0.4cm, minimum height=0.3cm, anchor=center] (l6) at (12.6, -11.75) {};
+  \node[md label, anchor=west] at (l6.east) {\,anchor (key bytes)};
+\end{tikzpicture}
+\end{document}

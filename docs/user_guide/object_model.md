@@ -38,6 +38,17 @@ learn on N dumps -> model (JSON) -> exported vol3 plugin -> held-out validation 
    used for learning. Only these numbers count. The learning dumps' own numbers
    are circular.
 
+The figure shows the four steps, from the learning dumps to the verdict that
+is written back into the model.
+
+:::{figure} ../_static/figures/guide/object_model_flow.svg
+:alt: Four panels in a loop. Panel 1, Anchor consensus: N learning dumps of the same program and one cohort are shown as three rows, dump 1, dump 2 and dump N. Each row is cut around that dump's own anchor, so the anchor bytes line up in the same columns although the object address differs per run. A key log in NSS format gives the anchor, a secret found in each dump. Below the rows, the variance per delta gives one class per delta, such as invariant, pointer, variable and key, on an axis of deltas from -5 to +1. An arrow carries these statistics to panel 2, Propose a layout. It shows one object as a bar relative to the anchor: a chunk header, constant bytes, pointer words, the client_random as a verified_field at delta -0x5bc, variable bytes and the anchor at delta 0. A brace marks the object bounds, the user range of the allocator chunk, which is 0x1510 bytes with the anchor at user + 0x6fc in the worked example. A legend lists the field kinds anchor, verified_field, pointer, constant and variable, and also small_set and undetermined. Alternatives are kept and never silently merged. An arrow carries the fields to panel 3, Build and export. The model JSON holds the layout, the assertions from field to meaning and NSS label, the owned_by relationships, and the locator, a prefilter window plus up to two alternatives. Field meanings come from you or from the key-log defaults. model-export writes a Volatility 3 plugin that embeds the model. A note gives the worked example: learn 8, hold out 41, 82 of 82 secrets found, 0 false positives, verdict pass. Panel 4, Validate on held-out dumps: the plugin runs on M held-out dumps that were not used to learn and its rows are scored per dump. The expected set is the key-log ground truth secrets that are present in each dump. A secret that is absent is reported as not_in_memory and is never a false negative. The scores add up to totals for expected, tp, fp, fn and relationships, and these give the verdict pass, fail or indeterminate. The verdict is written back as the model's validation.
+:width: 100%
+:align: center
+
+The object-model flow: learn a layout around a verified anchor in N dumps, export it as a Volatility 3 plugin and validate the plugin on held-out dumps.
+:::
+
 ```{admonition} Requirements
 :class: important
 - The dumps must be **`.msl` captures with a virtual-address view**. A raw dump
@@ -311,3 +322,25 @@ with the parameters and the traps) mirror these steps.
 - [](keyfinders.md) finds the key in a single capture and verifies it.
 - [](locate_key.md) searches for a known secret in N dumps.
 - [](keylog_export.md) writes the NSS key log from recovered secrets.
+
+## Sources and further reading
+
+- Benjamin Taubmann, Omar Alabduljaleel and Hans P. Reiser (2018) learn where
+  the TLS key material lives on a training snapshot and then extract it fast
+  from new memory. This page uses the same idea: learn on some dumps, find in
+  others.
+  [DroidKex: Fast extraction of ephemeral TLS keys from the memory of Android apps](https://doi.org/10.1016/j.diin.2018.04.013)
+- Daniel Baier and Martin Lambertz (2026) describe the Memory Slice format
+  and the synthesis of Volatility 3 plugins that this page builds on.
+  [Memory Slice: A Process-Centric Dump Format for Differential Memory Analysis and Volatility 3 Plugin Synthesis](https://doi.org/10.1145/3848418)
+- Christofer Fellicious, Stewart Sentanoe and colleagues (2022) learn the
+  location of SSH session keys from many OpenSSH heap dumps. This page also
+  learns from many dumps, but it builds an explicit object layout.
+  [SmartKex: Machine Learning Assisted SSH Keys Extraction From The Heap Dump](https://arxiv.org/abs/2209.05243)
+- Daniel Baier, Alexander Basse, Jan-Niclas Hilgert and Martin Lambertz (2024)
+  survey how TLS key material is identified and extracted from memory. The
+  object model is one way to identify that material in later images.
+  [TLS key material identification and extraction in memory: Current state and future challenges](https://doi.org/10.1016/j.fsidi.2024.301766)
+- RFC 9850 specifies the SSLKEYLOGFILE format. The anchors and the ground
+  truth on this page come from key logs in this format.
+  [The SSLKEYLOGFILE Format for TLS](https://www.rfc-editor.org/rfc/rfc9850.html)

@@ -342,3 +342,14 @@ process.
 - [Consensus integration](consensus_integration.md)
 - [Troubleshooting](troubleshooting.md)
 - [Linux allocators](glibc_allocators.md)
+
+## Sources and further reading
+
+- **Allocator documentation.** The Python C API documents allocation
+  domains, the small-object threshold, arena sizes, and allocator settings.
+  [Python 3.12 memory management](https://docs.python.org/3.12/c-api/memory.html#the-pymalloc-allocator).
+- **Allocator source.** Compare the structures and constants in
+  `obmalloc.c` for the interpreter release in your capture. The 3.9 and
+  3.12 sources illustrate the older and newer arena and pool layouts.
+  [CPython 3.9.0 allocator source](https://github.com/python/cpython/blob/v3.9.0/Objects/obmalloc.c),
+  [CPython 3.12.0 allocator source](https://github.com/python/cpython/blob/v3.12.0/Objects/obmalloc.c).

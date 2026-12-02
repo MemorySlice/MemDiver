@@ -1,0 +1,127 @@
+% case_directory -- what a case directory holds and which command writes each entry
+% (docs/user_guide/vol3.md, "Cases").
+% Layout from the code:
+%   analysis/case.py            case.json, tables/<name>/<run_id>/<stem>.parquet
+%                               (+ .meta.json); Case.init makes tables annotations
+%                               views plugins isf (_SUBDIRS)
+%   app/tools_image.py          image open -> views/<image>.<kind>[.<tag>].mdview
+%                               (no --case: a case named after the image stem)
+%   engine/vol3_runner.py       vol3 run --case -> table vol3__<os>_<plugin>
+%   analysis/record_store.py    annotations/<capture_id>.jsonl (annotations add,
+%                               vol3 annotate, isf draft ops via AnalysisRecord)
+%   analysis/plugin_store.py    vol3 source put -> plugins/<name>.py + .meta.json,
+%                               replaced sources in plugins/history/
+%   app/tools_vol3_sources.py   vol3 synthesize --case -> vol3/plugins/, vol3/history/
+%   isf/draft.py                isf_drafts/blobs/ (import), isf_drafts/<capture>/<draft>/
+%                               *.isf.json (export without --out)
+%   analysis/fixture_store.py   vol3 fixture put -> fixtures/vol3/
+%   app/tools_case.py           case manifest: *.msl anywhere outside the managed
+%                               dirs, *.isf.json under isf/ and isf_drafts/
+%   core/image/context.py       kernel profile cache: <memdiver home>/cache/isf (not in the case)
+\documentclass[tikz,border=6pt]{standalone}
+\usepackage{memdiver-figures}
+% a CLI option: two hyphens, no en-dash ligature
+\newcommand{\opt}[1]{\texttt{-{}-#1}}
+\begin{document}
+\begin{tikzpicture}[
+    folder/.style={md box, rounded corners=1pt, inner sep=2.5pt, minimum height=0.42cm,
+      font=\ttfamily\footnotesize},
+    file/.style={md artifact, inner sep=2.5pt, minimum height=0.42cm,
+      font=\ttfamily\footnotesize},
+    opt/.style={font=\sffamily\itshape\scriptsize, text=mdBlack!60, anchor=west, inner sep=1pt},
+    note/.style={font=\sffamily\footnotesize, anchor=west, inner sep=1pt},
+    leader/.style={draw=mdBlack!22, thin},
+    tree/.style={draw=mdBlack!70, thick},
+  ]
+  \def\pitch{0.62}
+  \def\indent{0.55}
+  \def\notex{7.55}
+  % \entry{style}{name}{depth}{row}{text}
+  \newcommand{\entry}[5]{%
+    \node[#1, anchor=west] (#2) at ({0.25+#3*\indent}, {-#4*\pitch}) {#5};}
+  % \foldertab{node}: the small tab on top of a folder box
+  \newcommand{\foldertab}[1]{%
+    \draw[draw=mdBlack!70, fill=white, rounded corners=0.6pt]
+      ($(#1.north west)+(0.06,0)$) -- ++(0,0.1) -- ++(0.3,0) -- ++(0.07,-0.1);}
+  % \note{name}{text}: the right-hand note of a row, with a faint leader line
+  \newcommand{\note}[2]{%
+    \node[note] (#1-n) at (\notex, 0 |- #1.west) {#2};
+    \draw[leader] (#1-end.east) -- (#1-n.west);}
+  % \kids{parent}{child, child, ...}: classic tree connectors (|- gives the corner)
+  \newcommand{\kids}[2]{%
+    \foreach \c in {#2}
+      \draw[tree] ($(#1.south west)+(0.22,0)$) |- (\c.west);}
+
+  % ------------------------------------------------------------- the tree
+  \entry{folder, md highlight}{root}{0}{0}{demo/}
+  \entry{file}{manifest}{1}{1}{case.json}
+  \entry{folder}{views}{1}{2}{views/}
+  \entry{file}{mdview}{2}{3}{<image>.<view>.<profile>.mdview}
+  \entry{folder}{tables}{1}{4}{tables/}
+  \entry{folder}{run}{2}{5}{vol3\_\_<os>\_<plugin>/<run\_id>/}
+  \entry{file}{parquet}{3}{6}{<stem>.parquet  + .meta.json}
+  \entry{folder}{ann}{1}{7}{annotations/}
+  \entry{file}{jsonl}{2}{8}{<capture\_id>.jsonl}
+  \entry{folder}{plugins}{1}{9}{plugins/}
+  \entry{file}{pluginpy}{2}{10}{<name>.py  + .meta.json}
+  \entry{folder}{synth}{1}{11}{vol3/plugins/}
+  \entry{folder}{drafts}{1}{12}{isf\_drafts/}
+  \entry{folder}{fixtures}{1}{13}{fixtures/vol3/}
+  \entry{folder}{isf}{1}{14}{isf/}
+  \entry{file}{msl}{1}{15}{<name>.msl}
+
+  % where each row's leader line starts (after the optional tag, if any)
+  \foreach \n in {root, manifest, views, mdview, tables, run, parquet, ann, jsonl,
+      plugins, pluginpy, isf}
+    \coordinate (\n-end) at (\n.east);
+  \foreach \n in {synth, drafts, fixtures, msl}
+    \node[opt] (\n-end) at (\n.east) {\,optional};
+  \foreach \n in {root, views, tables, run, ann, plugins, synth, drafts, fixtures, isf}
+    {\foldertab{\n}}
+
+  \kids{root}{manifest, views, tables, ann, plugins, synth, drafts, fixtures, isf, msl}
+  \kids{views}{mdview}
+  \kids{tables}{run}
+  \kids{run}{parquet}
+  \kids{ann}{jsonl}
+  \kids{plugins}{pluginpy}
+
+  % ------------------------------------------------------------- the notes
+  \node[md label, font=\sffamily\bfseries\footnotesize, anchor=south west]
+    at (0.25, 0.45) {Case directory};
+  \node[md label, font=\sffamily\bfseries\footnotesize, anchor=south west]
+    at (\notex, 0.45) {Written by \,$\cdot$\, holds};
+  \note{root}{\texttt{case init demo}: a bare name lives in \texttt{\textasciitilde/.memdiver/cases/}}
+  \note{manifest}{\texttt{case init}: format version, name, creation time}
+  \note{views}{\texttt{image open} without \opt{case} makes a case named after the image}
+  \note{mdview}{\texttt{image open \opt{view} \dots}: JSON descriptor of image, view, profile}
+  \note{tables}{\texttt{case query} reads every table with DuckDB SQL}
+  \note{run}{\texttt{vol3 run \opt{case}}: one folder per plugin and per run}
+  \note{parquet}{plugin rows plus standard columns (\texttt{pid}, \texttt{space}, \texttt{addr}, \dots)}
+  \note{ann}{also the SQL view \texttt{annotations} in \texttt{case query}}
+  \note{jsonl}{\texttt{annotations add}, \texttt{vol3 annotate}, \texttt{isf draft}: append-only record}
+  \note{plugins}{\texttt{vol3 source put}; replaced sources move to \texttt{plugins/history/}}
+  \note{pluginpy}{your Volatility 3 plugin source and its hash sidecar}
+  \note{synth}{\texttt{vol3 synthesize \opt{case}}: generated plugins (\texttt{vol3/history/})}
+  \note{drafts}{\texttt{isf draft import} (\texttt{blobs/}), \texttt{isf draft export} (\texttt{.isf.json})}
+  \note{fixtures}{\texttt{vol3 fixture put}: plugin test cases (plugin, view, row checks)}
+  \note{isf}{made empty by \texttt{case init}; \texttt{case manifest} lists \texttt{.isf.json} here}
+  \note{msl}{\texttt{image extract \opt{out} PATH}: you pick the path; any \texttt{.msl} in the case is listed}
+
+  % ------------------------------------------------------------- outside the case + legend
+  \def\ly{-10.55}
+  \node[md tiny, anchor=west, align=left] at (0.25, -9.85)
+    {Not in the case: resolved kernel profiles are cached per image in
+     \texttt{\textasciitilde/.memdiver/cache/isf/<image sha256>/}.};
+  \node[folder, minimum width=0.6cm, minimum height=0.32cm, inner sep=0pt] (l1) at (0.6, \ly) {};
+  \foldertab{l1}
+  \node[md label, anchor=west] at (l1.east) {\,folder};
+  \node[file, minimum width=0.5cm, minimum height=0.34cm, inner sep=0pt] (l2) at (2.6, \ly) {};
+  \node[md label, anchor=west] at (l2.east) {\,file on disk};
+  \node[folder, md highlight, minimum width=0.6cm, minimum height=0.32cm, inner sep=0pt] (l3) at (5.0, \ly) {};
+  \foldertab{l3}
+  \node[md label, anchor=west] at (l3.east) {\,the case itself};
+  \node[opt] (l4) at (7.4, \ly) {optional};
+  \node[md label, anchor=west] at (l4.east) {\,= exists only after that command ran};
+\end{tikzpicture}
+\end{document}

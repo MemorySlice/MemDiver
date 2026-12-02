@@ -81,6 +81,40 @@
       "length": "Length",
       "oracle": "Oracle",
       "where": "Dump and VA"
+    },
+    "options": {
+      "summary": "Oracle and plugin options",
+      "residue": "Residue proof",
+      "kind": "Oracle",
+      "kindAuto": "automatic",
+      "protocol": "Protocol",
+      "protocolPlaceholder": "e.g. wireguard",
+      "length": "Key length",
+      "top": "Top regions",
+      "default": "default",
+      "synthesize": "Synthesize a plugin",
+      "synthName": "Plugin name",
+      "synthNameInvalid": "The plugin name must start with a letter or an underscore and hold only letters, digits and underscores (64 characters at most).",
+      "holdOut": "Held-out dump",
+      "holdOutDefault": "default (last dump)"
+    },
+    "synthesis": {
+      "status": "Synthesis:",
+      "statusValue": {
+        "done": "done",
+        "refused": "refused"
+      },
+      "reason": "Reason:",
+      "heldOut": "Held-out dump:",
+      "learners": "Learned from:",
+      "labels": "Key labels:",
+      "heldOutProven": "Proven on held-out dump:",
+      "yes": "yes",
+      "no": "no",
+      "pluginPath": "Plugin file:",
+      "pluginDir": "Plugin dir (for plugin dirs):",
+      "pluginName": "vol plugin name:",
+      "noReason": "the server gave no reason"
     }
   }
 }

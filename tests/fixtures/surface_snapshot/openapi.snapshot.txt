@@ -581,6 +581,16 @@ operationId: siblings_job_api_image_siblings_post
 body {"application/json": {"schema": {"$ref": "#/components/schemas/SiblingsRequest"}}}
 response 200 {"application/json": {"schema": {}}}
 response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## GET /api/image/translate
+operationId: translate_view_range_api_image_translate_get
+param {"in": "query", "name": "coordinate", "required": false, "schema": {"anyOf": [{"enum": ["va", "vas"], "type": "string"}, {"type": "null"}]}}
+param {"in": "query", "name": "len", "required": false, "schema": {"anyOf": [{"type": "integer"}, {"type": "null"}]}}
+param {"in": "query", "name": "length", "required": false, "schema": {"anyOf": [{"type": "integer"}, {"type": "null"}]}}
+param {"in": "query", "name": "offset", "required": false, "schema": {"anyOf": [{"type": "integer"}, {"type": "null"}]}}
+param {"in": "query", "name": "va", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+param {"in": "query", "name": "view_path", "required": true, "schema": {"type": "string"}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
 ## GET /api/inspect/blocks
 operationId: list_blocks_api_inspect_blocks_get
 param {"in": "query", "name": "kem_key_hex", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
@@ -1305,6 +1315,17 @@ operationId: exec_plugin_api_vol3_exec_post
 body {"application/json": {"schema": {"$ref": "#/components/schemas/ExecRequest"}}}
 response 200 {"application/json": {"schema": {}}}
 response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/vol3/exec-view
+operationId: exec_plugin_on_view_api_vol3_exec_view_post
+body {"application/json": {"schema": {"$ref": "#/components/schemas/ExecViewRequest"}}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## GET /api/vol3/exports/{run_id}/{name}
+operationId: download_exec_export_api_vol3_exports__run_id___name__get
+param {"in": "path", "name": "name", "required": true, "schema": {"type": "string"}}
+param {"in": "path", "name": "run_id", "required": true, "schema": {"type": "string"}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
 ## GET /api/vol3/fixtures
 operationId: list_fixtures_api_vol3_fixtures_get
 param {"in": "query", "name": "case_dir", "required": true, "schema": {"type": "string"}}
@@ -1332,7 +1353,10 @@ operationId: plugin_dir_api_vol3_plugin_dir_get
 response 200 {"application/json": {"schema": {}}}
 ## GET /api/vol3/plugins
 operationId: list_plugins_api_vol3_plugins_get
+param {"in": "query", "name": "case_dir", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+param {"in": "query", "name": "detailed", "required": false, "schema": {"default": false, "type": "boolean"}}
 param {"in": "query", "name": "os_family", "required": false, "schema": {"default": "linux", "type": "string"}}
+param {"in": "query", "name": "view_path", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
 response 200 {"application/json": {"schema": {}}}
 response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
 ## POST /api/vol3/query
@@ -1954,6 +1978,20 @@ prop plugin_dirs: {"items": {"type": "string"}, "type": "array"}
 prop symbol_dirs: {"items": {"type": "string"}, "type": "array"}
 prop task_id: {"anyOf": [{"type": "string"}, {"type": "null"}]}
 prop timeout_s: {"default": 900, "maximum": 900.0, "minimum": 1.0, "type": "integer"}
+prop vol_bin: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop vol_python: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+## schema ExecViewRequest
+required: ["plugin", "view_path"]
+prop args: {"items": {"type": "string"}, "type": "array"}
+prop async: {"default": false, "type": "boolean"}
+prop case_dir: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop max_rows: {"default": 1000, "type": "integer"}
+prop out_dir: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop plugin: {"type": "string"}
+prop plugin_dirs: {"items": {"type": "string"}, "type": "array"}
+prop symbol_dirs: {"items": {"type": "string"}, "type": "array"}
+prop timeout_s: {"default": 900, "maximum": 900.0, "minimum": 1.0, "type": "integer"}
+prop view_path: {"type": "string"}
 prop vol_bin: {"anyOf": [{"type": "string"}, {"type": "null"}]}
 prop vol_python: {"anyOf": [{"type": "string"}, {"type": "null"}]}
 ## schema ExperimentRunRequest

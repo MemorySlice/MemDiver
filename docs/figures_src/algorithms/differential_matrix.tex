@@ -1,0 +1,96 @@
+% differential_matrix -- how the differential / consensus method reads N dumps.
+% Top: the same region from three dumps (matched by its region_align key),
+% stacked as a byte matrix. Middle: the population variance of every column
+% (log scale) against the ByteClass thresholds 200 and 3000 (core/variance.py).
+% Bottom: the class of every column; a contiguous KEY_CANDIDATE run of a key
+% size becomes a candidate region (algorithms/unknown_key/differential.py).
+% The byte values are real: their np.var gives exactly the classes shown.
+\documentclass[tikz,border=6pt]{standalone}
+\usepackage{memdiver-figures}
+\begin{document}
+\begin{tikzpicture}
+  % column x centre: (c - 0.5) * cell width
+  \newcommand{\colx}[1]{(#1 - 0.5) * \mdCellW}
+  % bar chart geometry: baseline y, cm per decade of log10(1 + variance)
+  \def\base{-3.35}
+  \def\dec{0.42}
+
+  % ---------------- region alignment note ----------------
+  \node[md note, anchor=south west, text width=13.6cm] at (0, 2.2)
+    {One region, three dumps of the same program, byte columns aligned. For \texttt{.msl} dumps,
+     consensus first pairs regions by \texttt{region\_align} key (here \texttt{anon:HEAP:0x21000:0}), not by address.};
+
+  % ---------------- field braces ----------------
+  \draw[md brace] (0, 1.3) -- ({3 * \mdCellW}, 1.3)
+    node[midway, above=3pt, md tiny] {header};
+  \draw[md brace] ({3 * \mdCellW + 0.04}, 1.3) -- ({5 * \mdCellW}, 1.3)
+    node[midway, above=3pt, md tiny] {counter};
+  \draw[md brace] ({5 * \mdCellW + 0.04}, 1.3) -- ({13 * \mdCellW}, 1.3)
+    node[midway, above=3pt, md tiny] {8-byte pointer};
+  \draw[md brace] ({13 * \mdCellW + 0.04}, 1.3) -- ({20 * \mdCellW}, 1.3)
+    node[midway, above=3pt, md tiny] {32-byte secret, new in every run};
+
+  % ---------------- offsets ----------------
+  \foreach \off [count=\c] in {+0,+1,+2,+3,+4,+5,+6,+7,+8,+9,+10,+11,+12,
+                               +13,+14,+15,+16,+17,\dots,+44}
+    \node[md tiny] at ({\colx{\c}}, 0.8) {\off};
+  \node[md label, anchor=east] at (-0.15, 0.8) {offset};
+
+  % ---------------- byte matrix (one row per dump) ----------------
+  \mdMatrix{m}{0}{0}{
+    {4d/md plain, 53/md plain, 4c/md plain, 02/md plain, 10/md plain,
+     30/md plain, c2/md plain, 41/md plain, 5a/md plain, 55/md plain, 7f/md plain, 00/md plain, 00/md plain,
+     12/md plain, e7/md plain, 3b/md plain, a9/md plain, 6c/md plain, \dots/md plain, d0/md plain},
+    {4d/md plain, 53/md plain, 4c/md plain, 03/md plain, 14/md plain,
+     60/md plain, a7/md plain, 29/md plain, 80/md plain, 6a/md plain, 7f/md plain, 00/md plain, 00/md plain,
+     9c/md plain, 05/md plain, d2/md plain, 17/md plain, e3/md plain, \dots/md plain, 2f/md plain},
+    {4d/md plain, 53/md plain, 4c/md plain, 04/md plain, 18/md plain,
+     90/md plain, e0/md plain, 60/md plain, 6e/md plain, 7f/md plain, 7f/md plain, 00/md plain, 00/md plain,
+     f1/md plain, 8a/md plain, 61/md plain, f4/md plain, 08/md plain, \dots/md plain, 95/md plain}}
+  \node[md label, anchor=east] at (-0.15, 0.25) {dump 0};
+  \node[md label, anchor=east] at (-0.15, -0.25) {dump 1};
+  \node[md label, anchor=east] at (-0.15, -0.75) {dump 2};
+
+  % ---------------- variance per column (log scale) ----------------
+  \node[md label, anchor=east, align=right] at (-0.15, {\base + 0.85})
+    {variance\\per column\\(log scale)};
+  % threshold lines: log10(201) = 2.30, log10(3001) = 3.48
+  \draw[mdBlack!55, dashed] (0, {\base + 2.30 * \dec}) -- ({20 * \mdCellW}, {\base + 2.30 * \dec});
+  \draw[mdBlack!55, dashed] (0, {\base + 3.48 * \dec}) -- ({20 * \mdCellW}, {\base + 3.48 * \dec});
+  \node[md tiny, anchor=south west, fill=white] at (0.03, {\base + 2.30 * \dec}) {200};
+  \node[md tiny, anchor=south west, fill=white] at (0.03, {\base + 3.48 * \dec}) {3000};
+  % bars: log10(1 + np.var(column)); invariant columns have no bar
+  \foreach \c/\lv in {4/0.22, 5/1.07, 6/3.19, 7/2.73, 8/2.71, 9/2.38, 10/2.47,
+                      14/3.93, 15/3.93, 16/3.61, 17/3.93, 18/3.90, 20/3.65}
+    \fill[mdBlack!45] ({\colx{\c} - 0.2}, \base) rectangle ({\colx{\c} + 0.2}, {\base + \lv * \dec});
+  \foreach \c in {1, 2, 3, 11, 12, 13}
+    \node[md tiny, anchor=south] at ({\colx{\c}}, \base) {0};
+  \draw[mdBlack!70] (0, \base) -- ({20 * \mdCellW}, \base);
+
+  % ---------------- class of every column ----------------
+  \mdByteStrip{v}{0}{-4.25}{inv/md invariant, inv/md invariant, inv/md invariant,
+    str/md structural, str/md structural,
+    ptr/md pointer, ptr/md pointer, ptr/md pointer, ptr/md pointer, ptr/md pointer,
+    inv/md invariant, inv/md invariant, inv/md invariant,
+    key/md key, key/md key, key/md key, key/md key, key/md key, \dots/md plain, key/md key}
+  \node[md label, anchor=east] at (-0.15, -4.0) {class};
+  \draw[md brace mirrored] ($(v-14.south west)+(0,-0.06)$) -- ($(v-20.south east)+(0,-0.06)$)
+    node[midway, below=4pt, md tiny, align=center]
+    {contiguous high-variance run of 32 B\\$\rightarrow$ candidate region};
+  \node[md tiny, anchor=north east, align=right] at ($(v-13.south east)+(-0.3,-0.12)$)
+    {the top pointer bytes (\texttt{7f 00 00})\\never change, so they stay invariant};
+
+  % ---------------- threshold ladder (right) ----------------
+  \begin{scope}[xshift=12.95cm, yshift=-1.35cm]
+    \node[md title, anchor=west] at (0, 0.75) {\texttt{ByteClass}};
+    \node[md tiny, anchor=west, align=left] at (0, 0.25)
+      {by the variance\\of each column};
+    \mdLegendItem{0}{-0.45}{md key}{\texttt{KEY\_CANDIDATE}: $>$ 3000}
+    \mdLegendItem{0}{-0.95}{md pointer}{\texttt{POINTER}: $\le$ 3000}
+    \mdLegendItem{0}{-1.45}{md structural}{\texttt{STRUCTURAL}: $\le$ 200}
+    \mdLegendItem{0}{-1.95}{md invariant}{\texttt{INVARIANT}: 0}
+    \node[md tiny, anchor=north west, align=left] at (0, -2.45)
+      {\texttt{differential} reports\\runs of 32 or 48 B ($\pm$8 B);\\gaps of up to 4 B are\\bridged first};
+  \end{scope}
+\end{tikzpicture}
+\end{document}

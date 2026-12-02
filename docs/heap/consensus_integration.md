@@ -461,3 +461,5 @@ with `heap_policy="annotate"` as the default.
 | `memdiver.cli.consensus` | `consensus-begin` session modes, `STATE_MODE_HEAP_AUTO` |
 | `memdiver.cli._search_reduce_heap` | `effective_allocator`, the session heap roles |
 | `memdiver.cli.heap_report` | The stderr heap lines |
+
+See [Allocator internals](index.md#allocator-internals) for layout details and sources by allocator.

@@ -1,0 +1,106 @@
+% process_to_key -- the route of docs/user_guide/keyfinders.md "From a process
+% to a verified key", steps 1-5:
+% full image -> (1) `image open` -> .mdview -> (2) `image extract` -> process
+% .msl -> (3) `heap detect` -> (4) `keys scan` -> hits + candidates.json ->
+% (5) verify, three routes:
+%   a) 32/48-byte secret -> `brute-force --pcap` (ResourceOracle derives the
+%      record keys first) -> hits.json (confirmed_by "pcap") -> secrets.json
+%      -> `export-keylog` -> NSS key log -> Wireshark
+%   b) record key (e.g. an aes_schedule hit) -> `memdiver verify` with
+%      ciphertext, nonce, AAD, tag -> opens that record (no hits.json)
+%   c) the finder's own memory proof (proof_class D) -> "role unknown"
+\documentclass[tikz,border=6pt]{standalone}
+\usepackage{memdiver-figures}
+\begin{document}
+\begin{tikzpicture}[
+    fstep/.style={md box, minimum height=1.25cm, text width=2.75cm, font=\sffamily\footnotesize},
+    own/.style={fstep, fill=mdYellow!18},
+    ext/.style={md external, text width=2.6cm, minimum height=1.05cm},
+    art/.style={md artifact, md highlight, text width=2.4cm, minimum height=1.0cm,
+      font=\sffamily\footnotesize},
+    res/.style={fstep, minimum height=1.0cm},
+    badge/.style={md step, anchor=center},
+  ]
+  % ---------------- row 1: image -> process capture ----------------
+  \node[ext] (img) at (0, 0) {full memory image\\LiME, AVML, raw};
+  \node[fstep] (open) at (3.4, 0) {\texttt{image open}\\\texttt{-{}-view process}\\\texttt{-{}-pid PID}};
+  \node[art] (view) at (6.8, 0) {view descriptor\\\texttt{.mdview}};
+  \node[fstep] (extr) at (10.2, 0) {\texttt{image extract}\\one process,\\minutes on a big image};
+  \node[art] (msl) at (13.6, 0) {process \texttt{.msl}\\keeps VA view and\\page states};
+
+  % ---------------- row 2 (right to left): heap, finders ----------------
+  \node[own] (heap) at (13.6, -2.4) {\texttt{heap detect}\\allocator parse:\\check its confidence};
+  \node[fstep] (scan) at (10.2, -2.4) {\texttt{keys scan}\\\texttt{-{}-finder} \ldots\\\texttt{-{}-heap-policy}};
+  \node[art] (cand) at (6.8, -2.4) {hits and\\\texttt{candidates.json}};
+
+  \foreach \a/\b in {img/open, open/view, view/extr, extr/msl, heap/scan, scan/cand}
+    \draw[md arrow] (\a) -- (\b);
+  \draw[md arrow] (msl.south) -- (heap.north);
+  \node[md tiny, anchor=north east] at ($(cand.south)+(-0.1,-0.1)$)
+    {every hit is a candidate};
+
+  % step badges (match the numbered steps on the page)
+  \node[badge] at (open.north west) {1};
+  \node[badge] at (extr.north west) {2};
+  \node[badge] at (heap.north west) {3};
+  \node[badge] at (scan.north west) {4};
+
+  % ---------------- 5 verify ----------------
+  \begin{scope}[on background layer]
+    \node[md band, minimum width=17.0cm, minimum height=4.55cm, anchor=north west]
+      (vband) at (-1.55, -4.05) {};
+    \node[md band label] at ($(vband.north west)+(0.1,-0.05)$) {Verify: three routes};
+  \end{scope}
+
+  \node[fstep, text width=3.0cm] (ra) at (3.4, -5.3)
+    {\textbf{secret-sized candidate}\\\texttt{brute-force -{}-pcap}\\\texttt{-{}-key-sizes 32} or \texttt{48}};
+  \node[fstep, text width=3.0cm] (rb) at (10.2, -5.3)
+    {\textbf{record key}, e.g. an\\\texttt{aes\_schedule} hit:\\\texttt{memdiver verify}};
+  \node[fstep, text width=3.0cm] (rc) at (13.9, -5.3)
+    {\textbf{self-proof}, class D\\{\scriptsize\texttt{aes\_schedule} full match,}\\{\scriptsize\texttt{chacha\_state},}\\{\scriptsize\texttt{openssh\_shielded\_key}}};
+
+  % candidates -> the three routes
+  \coordinate (busy) at (0, -3.65);
+  \draw[thick, draw=mdBlack!80] (cand.south) -- (cand.south |- busy);
+  \draw[thick, draw=mdBlack!80] (ra.north |- busy) -- (rc.north |- busy);
+  \foreach \r in {ra, rb, rc}
+    \draw[md arrow] (\r.north |- busy) -- (\r.north);
+  \node[badge] at ($(cand.south |- busy)+(-0.45, 0)$) {5};
+
+  % inputs from outside MemDiver
+  \node[ext, text width=2.2cm] (pcap) at (-0.2, -5.3) {TLS capture\\\texttt{.pcap}};
+  \draw[md arrow] (pcap) -- (ra);
+  \node[ext, text width=2.3cm] (rec) at (6.8, -5.3) {one record:\\ciphertext, nonce,\\AAD, tag};
+  \draw[md arrow] (rec) -- (rb);
+
+  % route a: confirmed secrets -> key log -> Wireshark
+  \node[art] (hits) at (3.4, -7.5) {\texttt{hits.json}\\{\scriptsize\texttt{confirmed\_by: pcap}}};
+  \node[art] (klog) at (8.1, -7.5) {NSS key log\\\texttt{session.keylog}};
+  \node[ext, text width=1.9cm] (ws) at (11.3, -7.5) {Wireshark};
+  \draw[md arrow] (ra) -- (hits)
+    node[midway, md edge label] {32/48 B secret};
+  \draw[md arrow] (hits) -- (klog)
+    node[midway, above=2pt, md edge label] {export-keylog}
+    node[midway, below=2pt, md edge label] {secrets.json};
+  \draw[md arrow] (klog) -- (ws);
+
+  % route b result
+  \node[md tiny, anchor=north, text width=3.2cm] at ($(rb.south)+(0,-0.12)$)
+    {opens that one record;\\TLS 1.3 nonce needs the IV\\derived from the secret};
+  % route c result
+  \node[res, text width=2.4cm] (rcres) at (13.9, -7.5) {proven shape,\\role unknown};
+  \draw[md arrow] (rc) -- (rcres);
+
+  % ---------------- legend ----------------
+  \node[md external, rounded corners=1.6mm, minimum width=0.8cm, minimum height=0.34cm, inner sep=0pt] (l1) at (-0.9, -9.05) {};
+  \node[md label, anchor=west] at (l1.east) {\,outside MemDiver};
+  \node[md cell, minimum width=0.4cm, minimum height=0.3cm] (l2) at (2.6, -9.05) {};
+  \node[md label, anchor=west] at (l2.east) {\,MemDiver command};
+  \node[md cell, minimum width=0.4cm, minimum height=0.3cm, fill=mdYellow!18] (l3) at (5.9, -9.05) {};
+  \node[md label, anchor=west] at (l3.east) {\,allocator-specific};
+  \node[md artifact, md highlight, minimum width=0.45cm, minimum height=0.35cm, inner sep=0pt, text height=0pt, text depth=0pt] (l4) at (9.0, -8.95) {};
+  \node[md label, anchor=west] at (l4.east) {\,file on disk};
+  \node[md step] (l5) at (11.6, -9.05) {1};
+  \node[md label, anchor=west] at (l5.east) {\,step on this page};
+\end{tikzpicture}
+\end{document}

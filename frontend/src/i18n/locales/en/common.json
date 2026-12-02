@@ -24,6 +24,23 @@
     "encrypted_dump_locked": "The dump is an encrypted .msl and no working key was supplied, so it cannot be read. Give its key file, passphrase or KEM key, and check that it is the key this capture was encrypted with.",
     "path": {
       "outside_sandbox": "This path is outside the folders this server is allowed to use. Choose a file inside one of them, or ask the server's operator to admit its folder by adding it to MEMDIVER_ALLOWED_ROOTS."
-    }
+    },
+    "image_not_found": "The memory image this view points to is missing. Restore the file or open the image again.",
+    "isf_not_found": "The symbol file (ISF) of this view is missing. Rebuild the profile in the image setup or point the override at a symbol directory.",
+    "vol3": {
+      "exec_view": {
+        "not_a_view": "This path is not a MemDiver view (.mdview). Open the kernel view of the image first.",
+        "no_profile": "This view has no kernel profile, so vol has no symbols. Find or build a profile for the image, or give a symbol directory override."
+      },
+      "exec": {
+        "global_option": "The arguments contain a vol option the server sets itself (such as -s or -p). Remove it and use the Symbol directory override field instead.",
+        "compressed_capture": "vol cannot read a compressed capture. Decompress the image first, then open it again.",
+        "no_launcher": "No Volatility 3 launcher was found on the server. Install the vol extra (pip install memdiver[vol]) or set the vol path.",
+        "plugin_required": "Pick a plugin before you run.",
+        "timeout_range": "The timeout must be between 1 and 900 seconds in the web UI. Use the CLI for longer runs."
+      }
+    },
+    "view_not_found": "The view file (.mdview) does not exist any more. Open the image again to create a new kernel view.",
+    "image_view_no_address_space": "This is an image view: MemDiver does not read its memory itself. Run a Volatility 3 plugin on it from the Vol3 tab, or list its processes in the Processes tab."
   }
 }

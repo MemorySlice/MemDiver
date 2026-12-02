@@ -1,0 +1,82 @@
+% pcap_oracle_stride -- the --stride alignment trap of brute-force. The grid is
+% absolute: at --stride N only offsets that are multiples of N become candidate
+% windows. Real example from docs/oracle/pcap_oracle.md: the 32-byte TLS
+% traffic secret starts at offset 585148; 585148 mod 8 = 4, 585148 mod 4 = 0.
+% Candidate counts / coverage are the measured numbers from that page.
+% The strip shows offsets 585136 (a multiple of 8) .. 585167.
+\documentclass[tikz,border=6pt]{standalone}
+\usepackage{memdiver-figures}
+\renewcommand{\mdCellW}{0.30}
+\renewcommand{\mdCellH}{0.46}
+\begin{document}
+\begin{tikzpicture}[
+    rowlabel/.style={font=\ttfamily\footnotesize, anchor=east},
+    note/.style={md tiny, anchor=west, align=left, text width=4.4cm},
+    tick/.style={draw=mdBlack!55},
+  ]
+  \def\xo{2.6}    % x of offset 585136
+  \def\w{0.30}    % cell width
+  \def\n{32}      % cells shown
+  % ------------------------------------------------------------ byte strip
+  \foreach \i in {0,...,31} {
+    \ifnum\i<12
+      \node[md cell] (b\i) at ({\xo+\i*\w}, 0) {};
+    \else
+      \node[md cell, md key] (b\i) at ({\xo+\i*\w}, 0) {};
+    \fi
+  }
+  % 8-byte block boundaries and their offsets
+  \foreach \k/\off in {0/585136, 1/585144, 2/585152, 3/585160, 4/585168} {
+    \draw[very thick, mdBlack!85] ({\xo+\k*8*\w}, -0.08) -- ({\xo+\k*8*\w}, 0.54);
+    \node[font=\ttfamily\scriptsize, anchor=north] at ({\xo+\k*8*\w}, -0.1) {\off};
+  }
+  \node[rowlabel, font=\sffamily\footnotesize] at (\xo-0.15, 0.23) {memory};
+  \node[md tiny, anchor=west, align=left] at ({\xo+\n*\w+0.12}, 0.23)
+    {key continues to 585179\\(32 bytes, \texttt{-{}-key-sizes 32})};
+  % key start callout
+  \node[md label, anchor=south, align=center] (ks) at ({\xo+12*\w}, 1.05)
+    {key starts at \texttt{585148}:\enspace \texttt{585148 \% 8 = 4},\enspace \texttt{585148 \% 4 = 0}};
+  \draw[md link] (ks.south) -- ({\xo+12*\w}, 0.48);
+  \node[md tiny, anchor=south] at ({\xo+4*\w}, 0.5) {8-byte block};
+
+  % ------------------------------------------------------------ stride rows
+  % \strideRow{y}{stride}{label}
+  \foreach \y/\s/\lbl in {-1.25/8/{-{}-stride 8}, -2.35/4/{-{}-stride 4}, -3.45/1/{-{}-stride 1}} {
+    \node[rowlabel] at (\xo-0.15, \y+0.12) {\lbl};
+    \draw[mdBlack!35] (\xo, \y) -- ({\xo+\n*\w}, \y);
+    \foreach \i in {0,...,31} {
+      \pgfmathtruncatemacro{\r}{mod(\i, \s)}
+      \ifnum\r=0
+        \draw[tick] ({\xo+\i*\w}, \y) -- ({\xo+\i*\w}, \y+0.25);
+      \fi
+    }
+  }
+  % stride 8: the two nearest windows miss the key start
+  \draw[md bad link, thick] ({\xo+8*\w}, -1.25) -- ({\xo+8*\w}, -0.62);
+  \draw[md bad link, thick] ({\xo+16*\w}, -1.25) -- ({\xo+16*\w}, -0.62);
+  \node[md tiny, text=mdVermillion, anchor=north] at ({\xo+8*\w}, -1.3) {4 bytes early};
+  \node[md tiny, text=mdVermillion, anchor=north] at ({\xo+16*\w}, -1.3) {4 bytes late};
+  \node[md cross] at ({\xo+12*\w}, -1.1) {};
+  % stride 4 and stride 1: a window starts exactly on the key
+  \draw[md good link] ({\xo+12*\w}, -2.35) -- ({\xo+12*\w}, -1.72);
+  \draw[md good link] ({\xo+12*\w}, -3.45) -- ({\xo+12*\w}, -2.82);
+
+  % ------------------------------------------------------------ measured numbers
+  \node[note] at ({\xo+\n*\w+0.12}, -1.13)
+    {110,326 candidates, 15.7\,\% coverage\\\textcolor{mdVermillion}{no window at 585148: key missed}};
+  \node[note] at ({\xo+\n*\w+0.12}, -2.23)
+    {194,720 candidates, 27.8\,\% coverage\\\textcolor{mdGreen!70!black}{a window at 585148: key reachable}};
+  \node[note] at ({\xo+\n*\w+0.12}, -3.33)
+    {701,084 candidates, 100\,\% coverage\\(default)\textcolor{mdGreen!70!black}{: key reachable}};
+
+  % ------------------------------------------------------------ legend
+  \node[md cell, minimum width=0.4cm, minimum height=0.3cm, md key] (l1) at (0.2, -4.6) {};
+  \node[md label, anchor=west] at (l1.east) {\,key bytes};
+  \draw[tick] (3.2, -4.6) -- (3.2, -4.3);
+  \node[md label, anchor=west] at (3.3, -4.45) {tested window start};
+  \draw[md good link] (6.9, -4.6) -- (6.9, -4.25);
+  \node[md label, anchor=west] at (7.0, -4.45) {window on the key start};
+  \draw[md bad link, thick] (11.0, -4.6) -- (11.0, -4.25);
+  \node[md label, anchor=west] at (11.1, -4.45) {nearest window, wrong start};
+\end{tikzpicture}
+\end{document}

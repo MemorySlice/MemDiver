@@ -10,7 +10,7 @@ from __future__ import annotations
 from typing import Any, Dict
 
 from memdiver.app.pipeline.artifact_paths import task_result_artifact
-from memdiver.app.pipeline.progress_emitter import progress_emitter
+from memdiver.app.pipeline.progress_emitter import emit_capability_error, progress_emitter
 
 STAGE = "vol3_synth"
 
@@ -43,9 +43,7 @@ def run_synth_job(params: Dict[str, Any], ctx) -> Dict[str, Any]:
         ctx.emit("error", error="cancelled")
         raise RuntimeError("vol3 synthesis cancelled") from None
     except CapabilityError as exc:
-        ctx.emit("error", error=exc.message,
-                 extra={"code": exc.code, "category": exc.category.name})
-        raise ValueError(exc.message) from None
+        raise emit_capability_error(ctx, exc) from None
     if params.get("registration_case"):
         from pathlib import Path
 

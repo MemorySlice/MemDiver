@@ -264,14 +264,18 @@ class NoIsfKernelAdapter:
 
     def translate(self, address: int) -> Optional[int]:
         """Physical address of a captured kernel VA, else None (used by struct walks)."""
-        leaves = self._all_leaves()
-        i = bisect.bisect_right(self._starts, address) - 1
-        if i < 0:
-            return None
-        leaf = leaves[i]
-        if address >= leaf.va + leaf.size or leaf.state is not RunState.CAPTURED:
+        leaf, _ = self.leaf_at(address)
+        if leaf is None or leaf.state is not RunState.CAPTURED:
             return None
         return leaf.phys + (address - leaf.va)
+
+    def leaf_at(self, address: int) -> Tuple[Optional[Leaf], Optional[int]]:
+        """``(leaf holding address, None)``, or ``(None, start of the next leaf | None)``."""
+        leaves = self._all_leaves()
+        i = bisect.bisect_right(self._starts, address) - 1
+        if i >= 0 and address < leaves[i].va + leaves[i].size:
+            return leaves[i], None
+        return None, leaves[i + 1].va if i + 1 < len(leaves) else None
 
     # -- internals -------------------------------------------------------------
     def _kernel_va_start(self) -> int:

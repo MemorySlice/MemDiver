@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import "@/i18n";
@@ -18,8 +18,12 @@ const api = vi.hoisted(() => ({
   listImageProcesses: vi.fn(),
 }));
 vi.mock("@/api/image", () => api);
+const previewImport = vi.hoisted(() => vi.fn());
 vi.mock("@/api/client", () => ({
+  previewImport,
   getPathInfo: vi.fn(async () => ({ file_size: 123 })),
+  // The RAM map's own requests stay in flight: only whether it opens is tested here.
+  request: vi.fn(() => new Promise(() => {})),
   readableFailure: (e: unknown) => {
     const raw = e instanceof Error ? e.message : String(e);
     try { return (JSON.parse(raw) as { error: string }).error; } catch { return raw; }
@@ -52,6 +56,8 @@ beforeEach(() => {
   stubVirtualizerLayout(400, 240);
   Object.values(api).forEach((m) => m.mockReset());
   ws.calls.length = 0;
+  previewImport.mockReset();
+  previewImport.mockRejectedValue(new Error("no facts"));
   useDumpStore.getState().clearAll();
   useImageStore.getState().reset();
   useImageStore.setState({ imagePath: "/img.lime" });
@@ -288,8 +294,56 @@ describe("ImagePanel", () => {
       expect.objectContaining({ view: "process", pid: 30 })));
     await waitFor(() => expect(ws.calls.some((c) => c.taskId === "tv")).toBe(true));
     act(() => task("tv").onDone({ extra: { view_path: "/cases/p30.mdview", capture_id: "c", descriptor: PROFILED } }));
+    // Registered as an image sub-view synchronously, BEFORE the view opens in the workspace.
+    expect(useImageStore.getState().imageSubViews["/cases/p30.mdview"]).toEqual(
+      { pid: 30, comm: "sshd", sourceView: "/cases/k.mdview", origin: "processes", imagePath: "/img.lime" });
     await waitFor(() => expect(useDumpStore.getState().dumps[0]?.path).toBe("/cases/p30.mdview"));
     expect(useDumpStore.getState().activeDumpId).toBe(useDumpStore.getState().dumps[0].id);
+  });
+
+  it("in a process sub-view the process list keeps reading the kernel view and lists the open views", async () => {
+    api.probeImage.mockResolvedValue({ ...PROBE, profile: { status: "found" } });
+    useImageStore.setState({ kernelViewPath: "/cases/k.mdview" });
+    useImageStore.getState().setViewHasProfile("/cases/k.mdview", true);
+    useImageStore.getState().addImageSubView("/cases/p30.mdview",
+      { pid: 30, comm: "sshd", sourceView: "/cases/k.mdview", origin: "processes" });
+    const id = useDumpStore.getState().addDump({ path: "/cases/p30.mdview", name: "p30.mdview", size: 1, format: "raw" });
+    useDumpStore.getState().setActiveDump(id);
+    render(<ImagePanel section="processes" />);
+    await screen.findAllByTestId("process-row");
+    expect(api.listImageProcesses).toHaveBeenCalledWith("/cases/k.mdview");
+    expect(api.listImageProcesses).not.toHaveBeenCalledWith("/cases/p30.mdview");
+    expect(within(screen.getByTestId("open-process-views")).getByText("PID 30 sshd")).toBeInTheDocument();
+  });
+
+  it("on the physical view the process list reads the tools view (the profiled kernel view)", async () => {
+    useImageStore.setState({ kernelViewPath: "/cases/k.mdview" });
+    useImageStore.getState().setViewHasProfile("/cases/k.mdview", true);
+    const id = useDumpStore.getState().addDump({ path: "/cases/phys.mdview", name: "phys.mdview", size: 1, format: "raw" });
+    useDumpStore.getState().setActiveDump(id);
+    render(<ImagePanel section="processes" toolsView="/cases/k.mdview" />);
+    await screen.findAllByTestId("process-row");
+    expect(api.listImageProcesses).toHaveBeenCalledWith("/cases/k.mdview");
+    expect(api.listImageProcesses).not.toHaveBeenCalledWith("/cases/phys.mdview");
+  });
+
+  it("a Show-in-RAM-Map request opens the kernel view's RAM map and is consumed", async () => {
+    useImageStore.setState({ kernelViewPath: "/cases/k.mdview" });
+    useImageStore.getState().requestRamMap("/cases/k.mdview", "0x3a2b1000");
+    render(<ImagePanel section="processes" />);
+    expect(await screen.findByRole("region", { name: "RAM map" })).toBeInTheDocument();
+    await waitFor(() => expect(useImageStore.getState().ramMapRequest).toBeNull());
+  });
+
+  it("an opened physical view is remembered for the breadcrumb, and is no sub-view", async () => {
+    api.startOpenViewJob.mockResolvedValue({ task_id: "tp", status: "pending" });
+    render(<ImagePanel section="image" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Open physical view" }));
+    await waitFor(() => expect(ws.calls.some((c) => c.taskId === "tp")).toBe(true));
+    act(() => task("tp").onDone({ extra: { view_path: "/cases/phys.mdview", capture_id: "c",
+      descriptor: { image: "/img.lime", image_sha256: "c", view: "physical" } } }));
+    expect(useImageStore.getState().physicalViewPath).toBe("/cases/phys.mdview");
+    expect(useImageStore.getState().imageSubViews).toEqual({});
   });
 
   it("extract chains open-view into extract-process and shows the result", async () => {
@@ -379,5 +433,113 @@ describe("ImagePanel", () => {
     await act(async () => { resolveOld(PROBE); });
     expect(screen.queryByTestId("probe-format")).not.toBeInTheDocument();
     expect(screen.getByText("newer failure")).toBeInTheDocument();
+  });
+});
+
+describe("ImagePanel profile adoption", () => {
+  const FOUND = { status: "found", isf: "/cache/pakunoda.isf.json", origin: "pakunoda", image: "/img.lime", image_sha256: "s" };
+  const factsOf = (hasProfile: boolean) => ({ view: {
+    kind: "kernel", pid: null, capture_id: null, view_path: "", has_profile: hasProfile,
+    profile: hasProfile ? { origin: "pakunoda", sha256: null, isf_name: "pakunoda.isf.json" } : null,
+    paging: null, image_path: "/img.lime", image_sha256: "s" } });
+  const runExtractStarted = async () => {
+    api.startProfileJob.mockResolvedValue({ task_id: "tp", status: "pending" });
+    fireEvent.click(await screen.findByRole("button", { name: "Extract profile with pakunoda" }));
+    await waitFor(() => expect(ws.calls.some((c) => c.taskId === "tp")).toBe(true));
+  };
+  const runExtract = async () => {
+    await runExtractStarted();
+    act(() => task("tp").onDone({ extra: FOUND }));
+  };
+  const openKernelView = (view: string, hasProfile: boolean) => {
+    previewImport.mockResolvedValue(factsOf(hasProfile));
+    useAppStore.setState({ inputPath: view, inputMode: "file" });
+    api.startOpenViewJob.mockResolvedValue({ task_id: "tv", status: "pending" });
+  };
+  afterEach(() => useAppStore.setState({ inputPath: "", inputMode: "dataset" }));
+
+  it("stores the found profile, syncs the ISF input and reopens a profile-less kernel view with it", async () => {
+    openKernelView("/cases/lacking.mdview", false);
+    render(<ImagePanel />);
+    await runExtract();
+    await waitFor(() => expect(useImageStore.getState().isfPath).toBe(FOUND.isf));
+    expect(screen.getByTestId("isf-input")).toHaveValue(FOUND.isf);
+    await waitFor(() => expect(api.startOpenViewJob).toHaveBeenCalledWith(
+      expect.objectContaining({ image_path: "/img.lime", view: "kernel", isf: FOUND.isf })));
+  });
+
+  it("does not reopen a kernel view that already has a profile", async () => {
+    openKernelView("/cases/has.mdview", true);
+    render(<ImagePanel />);
+    await screen.findByTestId("profile-in-use");
+    await runExtract();
+    await waitFor(() => expect(useImageStore.getState().isfPath).toBe(FOUND.isf));
+    expect(api.startOpenViewJob).not.toHaveBeenCalled();
+  });
+
+  it("ignores a profile result that belongs to an image the user has since left", async () => {
+    openKernelView("/cases/switch.mdview", false);
+    render(<ImagePanel />);
+    await runExtractStarted();
+    act(() => useImageStore.getState().setImagePath("/other.lime"));
+    act(() => task("tp").onDone({ extra: FOUND }));
+    expect(useImageStore.getState().isfPath).toBe("");
+    expect(api.startOpenViewJob).not.toHaveBeenCalled();
+  });
+
+  it("an explicit Extract on a deliberate no-profile view opens a profiled kernel view and keeps the old one", async () => {
+    openKernelView("/cases/walk.mdview", false);
+    useImageStore.setState({ kernelViewPath: "/cases/walk.mdview" });
+    useDumpStore.getState().addDump({ path: "/cases/walk.mdview", name: "walk", format: "mdview", size: 1 } as never);
+    render(<ImagePanel />);
+    await runExtract();
+    await waitFor(() => expect(api.startOpenViewJob).toHaveBeenCalledWith(
+      expect.objectContaining({ view: "kernel", isf: FOUND.isf, image_path: "/img.lime" })));
+    await waitFor(() => expect(ws.calls.some((c) => c.taskId === "tv")).toBe(true));
+    act(() => task("tv").onDone({ extra: { view_path: "/cases/profiled.mdview", capture_id: "c", descriptor: PROFILED } }));
+    await waitFor(() => expect(useImageStore.getState().kernelViewPath).toBe("/cases/profiled.mdview"));
+    expect(useDumpStore.getState().dumps.some((d) => d.path === "/cases/walk.mdview")).toBe(true);
+  });
+
+  it("does not reopen a view that belongs to a different image", async () => {
+    openKernelView("/cases/foreign.mdview", false);
+    previewImport.mockResolvedValue({ view: { ...factsOf(false).view, image_path: "/elsewhere.lime" } });
+    render(<ImagePanel />);
+    await runExtract();
+    await waitFor(() => expect(useImageStore.getState().isfPath).toBe(FOUND.isf));
+    expect(api.startOpenViewJob).not.toHaveBeenCalled();
+  });
+
+  it("keeps the user's explicit ISF when the job resolves another profile", async () => {
+    openKernelView("/cases/explicit.mdview", false);
+    useImageStore.setState({ isfPath: "/mine.isf.json" });
+    render(<ImagePanel />);
+    await runExtract();
+    await waitFor(() => expect(api.probeImage).toHaveBeenCalledTimes(2));
+    expect(useImageStore.getState().isfPath).toBe("/mine.isf.json");
+    expect(screen.getByTestId("isf-input")).toHaveValue("/mine.isf.json");
+  });
+
+  it("says the cached profile was built with pakunoda", async () => {
+    api.probeImage.mockResolvedValue({ ...PROBE, profile: {
+      status: "found", origin: "cache", isf: "/c/p.json", details: { cached_origin: "pakunoda" } } });
+    openKernelView("/cases/built.mdview", true);
+    previewImport.mockResolvedValue({ view: { ...factsOf(true).view, profile: {
+      origin: "cache", sha256: null, isf_name: "pakunoda.isf.json" } } });
+    render(<ImagePanel />);
+    expect(await screen.findByTestId("probe-profile")).toHaveTextContent("Found (cache, built with pakunoda)");
+    expect(await screen.findByTestId("profile-in-use")).toHaveTextContent("(cache, built with pakunoda)");
+  });
+
+  it("shows the profile in use from the view's facts", async () => {
+    openKernelView("/cases/facts-yes.mdview", true);
+    render(<ImagePanel />);
+    expect(await screen.findByTestId("profile-in-use")).toHaveTextContent("Profile in use: pakunoda.isf.json (pakunoda)");
+  });
+
+  it("says so when the view has no profile", async () => {
+    openKernelView("/cases/facts-no.mdview", false);
+    render(<ImagePanel />);
+    expect(await screen.findByTestId("profile-in-use")).toHaveTextContent("No profile in this view");
   });
 });

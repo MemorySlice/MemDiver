@@ -31,4 +31,16 @@ describe("ProcessTable selection (D14)", () => {
     render(<ProcessTable rows={[row(1, "init")]} busy={false} onOpen={vi.fn()} onExtract={vi.fn()} />);
     expect(screen.queryByTestId("process-select")).toBeNull();
   });
+
+  it("row actions are compact icon buttons that keep their accessible names", () => {
+    stubVirtualizerLayout(600, 240);
+    const onOpen = vi.fn();
+    render(<ProcessTable rows={[row(7, "init")]} busy={false} onOpen={onOpen} onExtract={vi.fn()} />);
+    const open = screen.getByRole("button", { name: "Open process view 7" });
+    expect(open).toHaveAttribute("title", "Open process view");
+    expect(open).toHaveTextContent("");
+    expect(screen.getByRole("button", { name: "Extract to .msl 7" })).toHaveTextContent("");
+    fireEvent.click(open);
+    expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ pid: 7 }));
+  });
 });

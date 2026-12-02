@@ -75,7 +75,7 @@ The allocator labels the heap role of each byte. The analysis does not change th
 | Value | Effect |
 |---|---|
 | `auto` | Detect the allocator. |
-| A [registered allocator name](../heap/index.md#supported-allocators) | Use the parser of that allocator. |
+| A [registered allocator name](../heap/index.md#allocator-internals) | Use the parser of that allocator. |
 | `off` | Turn heap analysis off. |
 
 `consensus` reports the result under `heap` and writes `heap_roles.npz` beside `variance.npy`.
@@ -124,7 +124,7 @@ Module `dump_inspect`, 9 tools.
 
 ## Heap analysis
 
-Module `heap`, 6 tools. For the parser coverage, see [Supported allocators](../heap/index.md#supported-allocators).
+Module `heap`, 6 tools. For the parser coverage, see [Allocator internals](../heap/index.md#allocator-internals).
 
 Every tool takes `allocator` (`"auto"` detects it). The tools work on `.msl` files and on raw dumps.
 An encrypted `.msl` file needs key material.
@@ -219,7 +219,7 @@ Module `code_strings`, 6 tools.
 
 ## Memory images
 
-Module `image`, 7 tools.
+Module `image`, 8 tools.
 These tools give full-image views of a memory image (LiME, ELF core, ...) through Volatility 3.
 They need the `image` extra (`pip install "memdiver[image]"`).
 A view is a small `.mdview` descriptor file that opens like any dump.
@@ -235,8 +235,9 @@ Without pakunoda, the features that use it report that it is not installed.
 |---|---|
 | `image_probe` | Size, physical layer chain, versions and status of the cached profile. Never hashes the image or runs pakunoda. `banners=true` also scans for Linux banners. |
 | `image_profile` | Find the kernel profile (ISF): explicit, cache, pakunoda, vol3 symbol directories. |
-| `image_open_view` | Write a `.mdview` for a `physical`, `kernel` or `process` view (`process` needs `pid`). |
+| `image_open_view` | Write a `.mdview` for a `physical`, `kernel` or `process` view (`process` needs `pid`). A kernel or process view with no `isf` and no cached profile builds the profile with pakunoda. Set `build_profile=false` to refuse that build. |
 | `image_processes` | `pslist` of a kernel or process view (pid, ppid, comm, uid, has_mm, `kernel_va` Location). Zero tasks is an error. |
+| `image_translate` | Translate a virtual range of a view to physical addresses and image-file offsets. Give `va` (a `0x` address) or `offset` with `coordinate` (`va` or `vas`). `length` is 1 byte or more, up to 1 MiB. Each fragment reports the physical address, the page size, the image-file offset, and whether the page is present and captured. |
 | `image_extract_process` | Extract a process view into an `.msl` file. |
 | `image_siblings` | Sibling groups of one image (processes of one binary, grouped by ELF build-id): shape, roles, frame accounting per member. Optionally one `.mdview` per member. |
 | `image_sibling_diff` | Differential analysis over one sibling group (`comm`, `pids` or `group`). It uses the `module_relative` regime for every shape and reports the shape and the reason. `align_by=virtual_address` overrides the regime. It builds a consensus over the private frames with pointer propagation. It returns the top candidates (structural, pointer or key_candidate, entropy over all members) with the VA of each member, the share class and a taxonomy label. It also returns the `per_process_long_term` regions and writes one `.mdview` per member. |
@@ -279,11 +280,12 @@ These tools give the shipped format oracles as a source for a bring-your-own ora
 
 ## Volatility 3 launcher and referee
 
-Module `vol3_dev`, 2 tools.
+Module `vol3_dev`, 3 tools.
 
 | Tool | Purpose |
 |---|---|
 | `vol3_exec` | Run a plugin by name with the stock `vol` launcher (`-p memdiver/vol3plugins;plugin_dirs`, `-s symbol_dirs`, arguments after the name). The tool refuses a `-p` that holds `vol3/history`, a `;` in a path, and vol global options in `args` (`-p`, `--log`, any single-dash flag). `timeout_s` is 1 to 900. The tool does not check the path arguments of the plugin itself (for example `--oracle-sample <dir>`) against the read sandbox. A plugin that fails gives `ok: false` with `stderr_tail`. |
+| `vol3_exec_view` | Run a plugin by name with the stock `vol` launcher on the image behind a kernel or process `.mdview`. The tool sets `-f` to the image of the view and `-s` to the profile of the view. `symbol_dirs` overrides the profile. A process view adds `--pid` when the plugin takes a pid argument and `args` has none. `case_dir` adds the plugins of that case. The result lists `exports`, the files the run wrote, each with `name`, `size` and `download_url`. The tool refuses an ambiguous plugin name (`vol3.exec.ambiguous_plugin`), a path that is not a view and a view with no profile. An image view (`image_open_view` with `view="image"`) runs only through this tool. |
 | `vol3_referee` | Score a plugin by name against the ground-truth sidecars of a corpus (`<stem>.secrets.json`). For each capture and vol tree, it reports `recall`, `false_rows` (proven rows that no ground truth explains), `seconds` and `exit_status`. `spec` is a column spec: built in for each plugin, or an object with `claims` (`secret_path`, `match` hex_equal, contains or pid_va, `row_key_column`, `proven_column`/`proven_values`). One call takes at most 4 captures. Plugin files, plugin directories, launcher paths and spec files are CLI-only. |
 
 ## MSL structure

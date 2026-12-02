@@ -9,6 +9,7 @@ import { KernelProfileModal } from "@/components/image/KernelProfileModal";
 import { useManualPaging } from "@/components/image/useManualPaging";
 import { profileAttempts } from "@/components/image/failure-details";
 import { ProbeCard } from "@/components/image/ProbeCard";
+import { recordViewDescriptor } from "@/components/image/record-view-descriptor";
 import { openViewInWorkspace } from "@/components/image/open-view-in-workspace";
 import { useImageJob } from "@/components/image/useImageJob";
 import { useAppStore } from "@/stores/app-store";
@@ -16,7 +17,12 @@ import { useImageStore } from "@/stores/image-store";
 
 type ProbeOutcome = { probe: ImageProbe | null; error: string };
 const VIEW_CHOICES = ["kernel", "physical", "walk"] as const;
-type ViewChoice = typeof VIEW_CHOICES[number];
+/** A non-Linux profile (e.g. Windows): MemDiver does not page the image, vol plugins run on it. */
+const IMAGE_ONLY_CHOICES = ["image"] as const;
+type ViewChoice = typeof VIEW_CHOICES[number] | typeof IMAGE_ONLY_CHOICES[number];
+
+/** The OS of a found profile when it is not Linux (the image then opens as an image view), else "". */
+const nonLinuxOs = (os: string | null | undefined): string => (os && os !== "linux" ? os : "");
 
 /** The identity of one probe request: the image, the applied ISF and banner scanning. */
 const probeKey = (path: string, isf: string, banners: boolean) => JSON.stringify([path, isf, banners]);
@@ -42,15 +48,21 @@ export function WizardImageSetup({ path, step }: { path: string; step: string })
   const [dismissed, setDismissed] = useState(false);
   const [chosenView, setChosenView] = useState<ViewChoice | null>(null);
   const openingView = useRef<ViewChoice>("physical");
-  const profile = useImageJob<ProfileResult>();
+  // A found profile changes what the probe reports (profile, ISF hash, banner): probe again.
+  const [probeRefresh, setProbeRefresh] = useState(0);
+  const profile = useImageJob<ProfileResult>((result) => {
+    if (result.status === "found") setProbeRefresh((count) => count + 1);
+  });
+  /** The profile the view will use: the user's applied ISF wins, then the job's, then the probe's. */
+  const resolvedProfilePath = () => appliedIsf || profile.state.result?.isf || probe?.profile.isf || "";
   const viewJob = useImageJob<OpenViewResult>((result) => {
     const current = useAppStore.getState();
     if (current.appView !== "wizard" || current.inputPath.trim() !== path) return;
     const image = useImageStore.getState();
     image.setImagePath(path);
-    image.setIsfPath(appliedIsf);
+    image.setIsfPath(resolvedProfilePath());
     image.setCaseDir(caseDir);
-    image.setViewHasProfile(result.view_path, Boolean(result.descriptor?.profile));
+    recordViewDescriptor(result.view_path, result.descriptor);
     if (openingView.current !== "physical") image.setKernelViewPath(result.view_path);
     const app = useAppStore.getState();
     app.setInputMode("file");
@@ -62,20 +74,25 @@ export function WizardImageSetup({ path, step }: { path: string; step: string })
   useEffect(() => {
     let current = true;
     void probeImage(path, banners, appliedIsf || undefined).then((result) => {
-      if (current) setOutcome({ probe: result, error: "" });
+      if (!current) return;
+      setOutcome({ probe: result, error: "" });
+      useImageStore.getState().setProbe(path, result);
     }).catch((failure) => {
       if (current) setOutcome({ probe: null, error: readableFailure(failure) });
     });
     return () => { current = false; };
-  }, [path, appliedIsf, banners]);
+  }, [path, appliedIsf, banners, probeRefresh]);
 
   const attempts = profileAttempts(profile.state.error ?? "", profile.state.result?.attempts ?? probe?.profile.attempts);
   const profileReady = probe?.profile.status === "found" || profile.state.result?.status === "found";
   const missing = profile.state.error && /no kernel profile|profile_not_found/i.test(profile.state.error);
   const showProfileModal = missing && !dismissed && step === "Kernel profile";
-  const selectedView = chosenView === null || (chosenView === "kernel" && !profileReady)
-    ? profileReady ? "kernel" : "physical"
-    : chosenView;
+  const profileOs = nonLinuxOs(profile.state.result?.os_family ?? probe?.profile.os_family);
+  const viewChoices: readonly ViewChoice[] = profileOs ? IMAGE_ONLY_CHOICES : VIEW_CHOICES;
+  const selectedView: ViewChoice = profileOs ? "image"
+    : chosenView === null || chosenView === "image" || (chosenView === "kernel" && !profileReady)
+      ? profileReady ? "kernel" : "physical"
+      : chosenView;
   const opening = viewJob.state.status === "running";
   const { readPaging, pagingFields } = useManualPaging(opening, true);
   const [pagingError, setPagingError] = useState(false);
@@ -84,12 +101,12 @@ export function WizardImageSetup({ path, step }: { path: string; step: string })
     setPagingError(paging === null);
     if (paging === null) return;
     openingView.current = choice;
-    const profilePath = profile.state.result?.isf ?? probe?.profile.isf ?? appliedIsf;
+    const profilePath = resolvedProfilePath();
     void viewJob.start(() => startOpenViewJob({
-      image_path: path, view: choice === "physical" ? "physical" : "kernel",
+      image_path: path, view: choice === "physical" || choice === "image" ? choice : "kernel",
       no_profile: choice === "walk" || undefined,
       ...(paging ? { paging } : {}),
-      isf: choice === "kernel" ? profilePath || undefined : undefined,
+      isf: choice === "kernel" || choice === "image" ? profilePath || undefined : undefined,
       case_dir: caseDir.trim(),
     }));
   };
@@ -128,7 +145,7 @@ export function WizardImageSetup({ path, step }: { path: string; step: string })
           <h3 className="font-semibold">{t("wizard.viewTitle")}</h3>
           <fieldset disabled={opening} className="grid gap-2 sm:grid-cols-3">
             <legend className="mb-2 text-sm font-semibold">{t("wizard.viewChoice")}</legend>
-            {VIEW_CHOICES.map((choice) => (
+            {viewChoices.map((choice) => (
               <label key={choice} className="md-panel flex justify-between gap-2 rounded-lg p-3 has-checked:border-[var(--md-accent-blue)]! has-disabled:opacity-50">
                 <span>
                   <strong className="block">{t(`wizard.viewOptions.${choice}.label`)}</strong>
@@ -139,6 +156,8 @@ export function WizardImageSetup({ path, step }: { path: string; step: string })
               </label>
             ))}
           </fieldset>
+          {profileOs && <p className="text-sm md-text-secondary" data-testid="wizard-image-only-note">
+            {t("wizard.imageOnlyNote", { os: profileOs })}</p>}
           {selectedView === "walk" && <>
             {pagingFields}
             {pagingError && <p role="alert">{t("views.badPgd")}</p>}

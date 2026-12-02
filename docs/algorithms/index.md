@@ -17,17 +17,17 @@ MemDiver registers **15 detection algorithms** in `algorithms.registry`: 8 gener
 
 ## Key finders
 
-The key finders have no reference page in this section. See [Key finders](../user_guide/keyfinders.md) for how to use them.
+Each key finder has a reference page with the idea behind it, a figure, pseudo-code, a link to the real code and the research it builds on. See [Key finders](../user_guide/keyfinders.md) for how to use them.
 
 | Algorithm | Mode | Purpose |
 |---|---|---|
-| `aes_schedule` | `unknown_key` | AES-128/192/256 expanded key-schedule finder. |
-| `chacha_state` | `unknown_key` | ChaCha20 key finder. The cipher state proves the key. |
-| `entropy_window` | `unknown_key` | Key-sized high-entropy windows with window-aware thresholds. |
-| `openssh_shielded_key` | `unknown_key` | OpenSSH shielded private-key finder (host and agent keys, proven by re-derivation). |
-| `pem_scan` | `unknown_key` | PEM private-key block scanner with RSA and OpenSSH body verification. |
-| `rsa_der` | `unknown_key` | DER PKCS#1 / PKCS#8 RSA private-key finder (verifies `n == p*q`). |
-| `rsa_factor` | `unknown_key` | RSA prime-factor finder: windows that divide public moduli (OpenSSL BIGNUM). |
+| [`aes_schedule`](aes_schedule) | `unknown_key` | AES-128/192/256 expanded key-schedule finder. |
+| [`chacha_state`](chacha_state) | `unknown_key` | ChaCha20 key finder. The cipher state proves the key. |
+| [`entropy_window`](entropy_window) | `unknown_key` | Key-sized high-entropy windows with window-aware thresholds. |
+| [`openssh_shielded_key`](openssh_shielded_key) | `unknown_key` | OpenSSH shielded private-key finder (host and agent keys, proven by re-derivation). |
+| [`pem_scan`](pem_scan) | `unknown_key` | PEM private-key block scanner with RSA and OpenSSH body verification. |
+| [`rsa_der`](rsa_der) | `unknown_key` | DER PKCS#1 / PKCS#8 RSA private-key finder (verifies `n == p*q`). |
+| [`rsa_factor`](rsa_factor) | `unknown_key` | RSA prime-factor finder: windows that divide public moduli (OpenSSL BIGNUM). |
 
 ## Contracts
 
@@ -55,4 +55,11 @@ constraint_validator
 user_regex
 pattern_match
 structure_scan
+aes_schedule
+chacha_state
+entropy_window
+openssh_shielded_key
+pem_scan
+rsa_der
+rsa_factor
 ```

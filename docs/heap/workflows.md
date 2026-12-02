@@ -399,3 +399,5 @@ HTTP 404. An allocator name outside the schema gives HTTP 422.
 | MCP | `heap_detect`, `heap_summary`, `heap_chunks`, `heap_chunk_at`, `heap_free_lists`, `heap_roles` ([MCP reference](../user_guide/mcp_reference.md)) |
 | Library | `memdiver.analyze_heap`, `memdiver.detect_allocator`, `memdiver.heap_summary_result` and the other `heap_*_result` producers |
 | Web UI | Heap mode ([Web UI tour](../user_guide/web_ui_tour.md#heap-mode)) |
+
+See [Allocator internals](index.md#allocator-internals) for layout details and sources by allocator.

@@ -1,0 +1,63 @@
+% pem_scan_flow -- how the pem_scan finder handles one PEM block
+% (algorithms/keyfinders/pem_scan.py): _PEM armour regex (BEGIN/END with the same
+% "... PRIVATE KEY" label) -> _decode_body (drop "Name: value" header lines, strict
+% base64) -> _body_checks by label -> one pem_private_key hit. Only a missing armour
+% pair gives no hit: an undecodable or unverified body is still reported, at a lower
+% confidence (_confidence).
+\documentclass[tikz,border=6pt]{standalone}
+\usepackage{memdiver-figures}
+\newcommand{\dashes}{\texttt{-{}-{}-{}-{}-}}
+\begin{document}
+\begin{tikzpicture}[
+    fstep/.style={md box, minimum height=1.25cm, text width=2.7cm, font=\sffamily\footnotesize},
+    check/.style={fstep, text width=3.3cm},
+  ]
+  % ---------------- main line ----------------
+  \node[fstep, text width=3.0cm] (arm) at (1.6, 0)
+    {armour pair, same label\\\dashes\texttt{BEGIN} \textit{label}\dashes\\\dashes\texttt{END} \textit{label}\dashes};
+  \node[fstep] (dec) at (5.25, 0)
+    {\texttt{\_decode\_body}\\drop header lines,\\strict base64};
+  \node[md decision] (lab) at (8.35, 0) {which\\label?};
+  \node[check] (rsa) at (11.85, 1.65)
+    {\texttt{RSA PRIVATE KEY} or\\\texttt{PRIVATE KEY}: parse\\the DER, $n = p \cdot q$?};
+  \node[check] (ssh) at (11.85, 0)
+    {\texttt{OPENSSH PRIVATE KEY}:\\body starts with\\\texttt{openssh-key-v1\textbackslash 0}?};
+  \node[check] (oth) at (11.85, -1.65)
+    {any other label, e.g.\\\texttt{EC PRIVATE KEY}:\\no body check};
+  \node[fstep, md highlight, text width=2.75cm] (out) at (15.75, 0)
+    {hit \texttt{pem\_private\_key}\\\texttt{kind}, \texttt{decoded},\\\texttt{encrypted}, \texttt{checks}};
+  \node[fstep, md dropped, minimum height=0.8cm] (none) at (1.6, -2.45) {no hit};
+
+  % notes
+  \node[md tiny, anchor=south, text width=4.6cm] at ($(arm.north)+(0.5,0.1)$)
+    {\textit{label} is \texttt{(WORD )*PRIVATE KEY};\\body up to 20000 printable bytes};
+  % ---------------- arrows ----------------
+  \draw[md arrow] (arm) -- node[above=1pt, md edge label] {body} (dec);
+  \draw[md arrow] (dec) -- node[above=1pt, md edge label] {DER} (lab);
+  \draw[md arrow] (lab.north) |- (rsa.west);
+  \draw[md arrow] (lab) -- (ssh);
+  \draw[md arrow] (lab.south) |- (oth.west);
+  \draw[md arrow] (rsa.east) -| (out.north);
+  \draw[md arrow] (ssh) -- (out);
+  \draw[md arrow] (oth.east) -| ([xshift=-6mm]out.south);
+  \draw[md bad link] (arm.south) -- node[right, md tiny, text=mdVermillion, align=left]
+    {no pair\\found} (none.north);
+  \draw[md bad link] (dec.south) |- (15.75+0.6, -3.0) node[pos=0.75, below=1pt, md tiny, text=mdVermillion]
+    {invalid base64: hit with \texttt{decoded} = false} -- ([xshift=6mm]out.south);
+
+  % ---------------- confidence key ----------------
+  \node[md box, anchor=north west, align=left, text width=16.4cm, font=\sffamily\footnotesize]
+    at (0.05, -3.8)
+    {\textbf{Confidence of the hit}\\
+     1.0: body verified (RSA $n = p \cdot q$, or the OpenSSH magic)
+     \quad 0.9: any other label, or a \texttt{PRIVATE KEY} body that is not RSA\\
+     0.5: \texttt{RSA PRIVATE KEY} or \texttt{OPENSSH PRIVATE KEY} body not verified
+     \quad 0.4: body is not valid base64};
+
+  % ---------------- legend ----------------
+  \mdLegendItem{0.05}{-5.6}{md highlight}{output}
+  \mdLegendItem{2.6}{-5.6}{md dropped}{no hit}
+  \draw[md bad link] (5.0, -5.45) -- (5.8, -5.45);
+  \node[md label, anchor=west] at (5.85, -5.45) {failure route};
+\end{tikzpicture}
+\end{document}

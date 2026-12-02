@@ -3,7 +3,7 @@ import { invalidateImageViewFacts, useImageViewFacts } from "./useImageViewFacts
 
 /** What an `.mdview` descriptor exposes: its kind and (process views) pid. */
 export interface ImageViewBadge {
-  kind: "process" | "kernel" | "physical";
+  kind: "process" | "kernel" | "physical" | "image";
   pid: number | null;
 }
 

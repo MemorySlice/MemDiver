@@ -25,10 +25,19 @@ export interface Vol3Plugin {
   description: string;
   version: string;
   pid_argument?: string | null;
+  /** Only on a detailed listing: how the plugin runs (in-process runner or stock `vol`). */
+  runner?: Vol3Runner;
+  /** Only on a detailed listing: where the plugin comes from. */
+  source?: Vol3PluginSource;
 }
+
+export type Vol3Runner = "inprocess" | "subprocess";
+export type Vol3PluginSource = "volatility3" | "memdiver" | "case";
 
 export interface Vol3PluginList {
   os_family: string;
+  /** `msl` for an `.msl` target (detailed listing only). */
+  target?: "image" | "msl";
   plugins: Vol3Plugin[];
   count: number;
 }
@@ -99,7 +108,7 @@ export interface Vol3RunResult {
 
 /** `app/image_preview.py::view_block`: the view's kind, pid and capture. */
 export interface Vol3ViewBlock {
-  kind: "physical" | "kernel" | "process";
+  kind: "physical" | "kernel" | "process" | "image";
   /** The process view's pid; `null` for physical / kernel views. */
   pid: number | null;
   capture_id: string | null;
@@ -141,8 +150,21 @@ export interface Vol3AnnotateRequest {
 /** A run answers inline with its result, or as a job ticket. */
 export const isJobTicket = (r: unknown): r is Vol3JobTicket => hasKey(r, "task_id");
 
-export const listVol3Plugins = (osFamily = "linux") =>
-  request<Vol3PluginList>(`/api/vol3/plugins?os_family=${encodeURIComponent(osFamily)}`);
+/** Naming a view or a case asks for the detailed listing (stock + MemDiver + case plugins, with `runner`). */
+export interface Vol3PluginListScope {
+  viewPath?: string;
+  caseDir?: string;
+}
+
+export const listVol3Plugins = (osFamily = "linux", scope?: Vol3PluginListScope, signal?: AbortSignal) => {
+  const query = new URLSearchParams({ os_family: osFamily });
+  if (scope) {
+    query.set("detailed", "true");
+    if (scope.viewPath) query.set("view_path", scope.viewPath);
+    if (scope.caseDir) query.set("case_dir", scope.caseDir);
+  }
+  return request<Vol3PluginList>(`/api/vol3/plugins?${query.toString()}`, signal ? { signal } : undefined);
+};
 
 export const describeVol3Plugin = (plugin: string, caseDir?: string, sourceSha256?: string) =>
   post<Vol3PluginDescription>("/api/vol3/describe", caseDir ? { source_name: plugin, case_dir: caseDir, source_sha256: sourceSha256 } : { plugin });
@@ -495,7 +517,8 @@ export interface Vol3SynthesizeRequest {
   oracle_sample_path?: string | (string | null)[] | null;
   oracle_params?: Record<string, unknown> | null;
   /** Multi-key synthesis: ONE plugin for several labelled keys; replaces `secret_hex`. */
-  keys?: { label: string; key_hex: string }[];
+  /** `key_hex`: one key for every dump, or one per dump in dump order. */
+  keys?: { label: string; key_hex: string | string[] }[];
   /** Preset oracles per key role (label prefix `enc` / `mac`). */
   keys_kind?: string;
   context?: number;
@@ -508,6 +531,8 @@ export interface Vol3SynthesizeRequest {
   /** Ground truth for the full image; never echoed. */
   full_image_secret_hex?: string;
   symbol_dirs?: string[];
+  /** Held-out captures the plugin must also prove (it is learned without them). */
+  prove_paths?: string[];
   allow_high_entropy_context?: boolean;
   review_only?: boolean;
   hunt_signature?: { task_id: string; offset: number; length: number; threshold: number };
@@ -625,6 +650,53 @@ export interface Vol3ExecResult {
   out_dir: string | null;
   output_files: string[];
 }
+
+export interface Vol3ExecViewRequest {
+  plugin: string;
+  /** The kernel view, or a process view for a plugin that takes `--pid`. */
+  view_path: string;
+  args?: string[];
+  /** Overrides the server-owned symbol directory built from the view's ISF. */
+  symbol_dirs?: string[];
+  plugin_dirs?: string[];
+  /** The case whose registered plugins (the catalogue's `case` group) join `-p`. */
+  case_dir?: string;
+  timeout_s?: number;
+  max_rows?: number;
+  async?: boolean;
+}
+
+/** How a view run found its symbols and which process it was scoped to. */
+export interface Vol3ExecViewFacts {
+  view_path: string;
+  image_path: string;
+  isf: string;
+  os_family: string;
+  symbol_source: "view_profile" | "override";
+  pid: number | null;
+  pid_flag: string | null;
+}
+
+/** A file a `--export` run wrote in the server's per-run export directory. */
+export interface Vol3ExecExport {
+  name: string;
+  size: number;
+  /** Same-origin download route of the file (`GET /api/vol3/exports/<run>/<name>`). */
+  download_url: string;
+}
+
+export interface Vol3ExecViewResult extends Vol3ExecResult {
+  view: Vol3ExecViewFacts;
+  /** Files the run wrote into its own export directory (absent in results saved by older servers). */
+  exports?: Vol3ExecExport[];
+}
+
+/** The inline result (short run), or a job ticket (`async` or a long timeout). */
+export const execVol3OnView = (req: Vol3ExecViewRequest) =>
+  postLossless<Vol3ExecViewResult | Vol3JobTicket>("/api/vol3/exec-view", compact(req));
+
+/** The exact result of a finished exec-view JOB (its stored task payload), or `null`. */
+export const getVol3ExecViewJobPayload = (taskId: string) => getTaskPayload<Vol3ExecViewResult>(taskId);
 
 export const getVol3PluginDir = () => request<{ path: string }>("/api/vol3/plugin-dir");
 

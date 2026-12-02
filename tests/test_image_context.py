@@ -245,3 +245,35 @@ def test_archive_cache_closes_backing_file_before_releasing_lease(tmp_path, monk
 
     assert events == [("stage", first.name), ("close", first.name),
                       ("release", first.name), ("stage", second.name)]
+
+
+def test_a_slow_hash_does_not_block_an_indexed_lookup(tmp_path, monkeypatch):
+    indexed, slow = tmp_path / "indexed.bin", tmp_path / "slow.bin"
+    indexed.write_bytes(b"a")
+    slow.write_bytes(b"b")
+    expected = context.file_sha256(indexed, tmp_path)
+    context._sha_memo.clear()  # force the on-disk index path
+    release, started = threading.Event(), threading.Event()
+    real = context._hash_file
+
+    def slow_hash(path):
+        if Path(path).name == "slow.bin":
+            started.set()
+            assert release.wait(10)
+        return real(path)
+
+    monkeypatch.setattr(context, "_hash_file", slow_hash)
+    worker = threading.Thread(target=context.file_sha256, args=(slow, tmp_path))
+    worker.start()
+    try:
+        assert started.wait(5)
+        result = []
+        reader = threading.Thread(
+            target=lambda: result.append(context.file_sha256(indexed, tmp_path)))
+        reader.start()
+        reader.join(3)
+        assert result == [expected], "an indexed lookup waited for another file's hash"
+    finally:
+        release.set()
+        worker.join(10)
+    assert context.file_sha256(slow, tmp_path) == hashlib.sha256(b"b").hexdigest()

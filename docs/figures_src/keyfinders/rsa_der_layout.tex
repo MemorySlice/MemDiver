@@ -1,0 +1,117 @@
+% rsa_der_layout -- what the rsa_der finder parses (algorithms/keyfinders/rsa_der.py).
+% (a) PKCS#1 RSAPrivateKey: SEQUENCE { INTEGER 0, n, e, d, p, q, dP, dQ, qInv }
+%     (_PKCS1_PREFIX, _pkcs1_body: exactly nine INTEGERs, version 0);
+% (b) PKCS#8 PrivateKeyInfo wrapper as _pkcs8_inner checks it:
+%     SEQUENCE { INTEGER 0, SEQUENCE { rsaEncryption OID, NULL }, OCTET STRING };
+% (c) acceptance in find_rsa_private_der / parse_rsa_private_key:
+%     parse -> p, q > 1 and n == p*q -> rsa_min_bits <= bits(n) <= rsa_max_bits.
+\documentclass[tikz,border=6pt]{standalone}
+\usepackage{memdiver-figures}
+\begin{document}
+\begin{tikzpicture}[
+    bc/.style={draw=mdBlack!60, fill=white, minimum height=0.6cm, inner sep=2pt,
+      outer sep=0pt, anchor=west, font=\ttfamily\scriptsize},
+    fstep/.style={md box, minimum height=1.25cm, text width=2.5cm, font=\sffamily\footnotesize},
+    fdec/.style={md decision, text width=2.3cm},
+    lab/.style={md tiny, anchor=north},
+  ]
+  % \cell{name}{at}{width}{style}{text}
+  \newcommand{\cell}[5]{\node[bc, #4, minimum width=#3 cm] (#1) at (#2) {#5};}
+  % \field{first cell}{last cell}{label}: brace under a field
+  \newcommand{\field}[3]{%
+    \draw[md brace mirrored] ($(#1.south west)+(0.03,-0.06)$) -- ($(#2.south east)+(-0.03,-0.06)$)
+      node[midway, below=3pt, md tiny] {#3};}
+
+  % ======================= (a) PKCS#1 =======================
+  \node[md title, anchor=south west] at (0, 1.05)
+    {(a) PKCS\#1 \texttt{RSAPrivateKey}: one SEQUENCE of nine INTEGERs (shown in two rows)};
+  \cell{h}{0,0}{1.8}{md meta}{30 82 LL LL}
+  \cell{v}{h.east}{1.4}{md meta}{02 01 00}
+  \cell{nT}{v.east}{1.8}{md meta}{02 82 LL LL}
+  \cell{nV}{nT.east}{2.6}{md plain}{n \dots}
+  \cell{eT}{nV.east}{0.9}{md meta}{02 03}
+  \cell{eV}{eT.east}{1.4}{md plain}{01 00 01}
+  \cell{dT}{eV.east}{1.8}{md meta}{02 82 LL LL}
+  \cell{dV}{dT.east}{2.6}{md key}{d \dots}
+  \field{h}{h}{SEQUENCE}
+  \field{v}{v}{version 0}
+  \field{nT}{nV}{INTEGER $n$ (modulus)}
+  \field{eT}{eV}{INTEGER $e$}
+  \field{dT}{dV}{INTEGER $d$}
+  \draw[md brace] ($(h.north west)+(0.03,0.06)$) -- ($(nT.north east)+(-0.03,0.06)$)
+    node[midway, above=3pt, md tiny] {prefix that \texttt{\_PKCS1\_PREFIX} matches, at any offset};
+
+  \begin{scope}[yshift=-1.55cm]
+    \cell{pT}{0,0}{1.4}{md meta}{02 81 LL}
+    \cell{pV}{pT.east}{1.6}{md key}{p \dots}
+    \cell{qT}{pV.east}{1.4}{md meta}{02 81 LL}
+    \cell{qV}{qT.east}{1.6}{md key}{q \dots}
+    \cell{aT}{qV.east}{1.4}{md meta}{02 81 LL}
+    \cell{aV}{aT.east}{1.6}{md key}{dP \dots}
+    \cell{bT}{aV.east}{1.4}{md meta}{02 81 LL}
+    \cell{bV}{bT.east}{1.6}{md key}{dQ \dots}
+    \cell{cT}{bV.east}{1.4}{md meta}{02 81 LL}
+    \cell{cV}{cT.east}{1.6}{md key}{qInv \dots}
+    \field{pT}{pV}{INTEGER $p$}
+    \field{qT}{qV}{INTEGER $q$}
+    \field{aT}{aV}{INTEGER $dP$}
+    \field{bT}{bV}{INTEGER $dQ$}
+    \field{cT}{cV}{INTEGER $qInv$}
+  \end{scope}
+
+  % ======================= (b) PKCS#8 =======================
+  \begin{scope}[yshift=-4.7cm]
+    \node[md title, anchor=south west] at (0, 1.05)
+      {(b) PKCS\#8 \texttt{PrivateKeyInfo}: the same key inside an OCTET STRING};
+    \cell{wh}{0,0}{1.8}{md meta}{30 82 LL LL}
+    \cell{wv}{wh.east}{1.4}{md meta}{02 01 00}
+    \cell{wa}{wv.east}{0.9}{md meta}{30 0d}
+    \cell{wo}{wa.east}{4.2}{md meta}{06 09 2a 86 48 86 f7 0d 01 01 01}
+    \cell{wn}{wo.east}{0.9}{md meta}{05 00}
+    \cell{ws}{wn.east}{2.1}{md meta}{04 82 LL LL}
+    \cell{wk}{ws.east}{4.2}{md key}{\sffamily RSAPrivateKey as in (a)}
+    \field{wh}{wh}{SEQUENCE}
+    \field{wv}{wv}{version 0}
+    \field{wa}{wn}{AlgorithmIdentifier: SEQUENCE \{ rsaEncryption OID, NULL \}}
+    \field{ws}{ws}{OCTET STRING}
+    \field{wk}{wk}{inner key, ends with the outer SEQUENCE}
+    \draw[md brace] ($(wh.north west)+(0.03,0.06)$) -- ($(ws.north east)+(-0.03,0.06)$)
+      node[midway, above=3pt, md tiny] {prefix that \texttt{\_PKCS8\_PREFIX} matches, at any offset};
+  \end{scope}
+
+  % ======================= (c) acceptance =======================
+  \begin{scope}[yshift=-7.9cm]
+    \node[md title, anchor=south west] at (0, 1.0)
+      {(c) Acceptance: \texttt{parse\_rsa\_private\_key}, then the size limits};
+    \node[fstep] (c1) at (1.4, 0) {prefix hit at an offset\\(PKCS\#1 or PKCS\#8)};
+    \node[fstep] (c2) at (4.85, 0) {parse DER: nine\\INTEGERs, version 0};
+    \node[md decision] (d1) at (8.35, 0) {$n = p \cdot q$?\\($p, q > 1$)};
+    \node[md decision] (d2) at (11.75, 0) {size in\\range?};
+    \node[fstep, md kept, text width=2.9cm] (out) at (15.2, 0) {hit\\\texttt{rsa\_private\_key\_der}};
+    \node[fstep, md dropped, minimum height=0.8cm, text width=3.0cm] (drop) at (8.35, -2.1)
+      {no hit};
+    \draw[md arrow] (c1) -- (c2);
+    \draw[md arrow] (c2) -- (d1);
+    \draw[md arrow] (d1) -- node[above, md tiny] {yes} (d2);
+    \draw[md arrow] (d2) -- node[above, md tiny] {yes} (out);
+    \draw[md bad link] (c2.south) |- node[pos=0.25, left, md tiny, text=mdVermillion] {fails} (drop.west);
+    \draw[md bad link] (d1.south) -- node[right, md tiny, text=mdVermillion] {no} (drop.north);
+    \draw[md bad link] (d2.south) |- node[pos=0.25, right, md tiny, text=mdVermillion] {no} (drop.east);
+    \node[md tiny, anchor=south] at ($(d2.north)+(0,0.08)$)
+      {\texttt{rsa\_min\_bits} $\le$ bits($n$) $\le$ \texttt{rsa\_max\_bits}};
+    \node[md tiny, anchor=north, align=center] at ($(out.south)+(0,-0.12)$)
+      {confidence 1.0 if\\$e \cdot d \bmod \lambda(n) = 1$, else 0.9};
+  \end{scope}
+
+  % ======================= legend =======================
+  \begin{scope}[yshift=-11.3cm]
+    \mdLegendItem{0}{0}{md meta}{DER tag and length bytes}
+    \mdLegendItem{4.4}{0}{md plain}{public value}
+    \mdLegendItem{7.2}{0}{md key}{private key value}
+    \mdLegendItem{10.4}{0}{md kept}{accepted}
+    \mdLegendItem{12.8}{0}{md dropped}{dropped}
+    \node[md tiny, anchor=west] at (0, -0.55)
+      {\texttt{LL} = length byte. Lengths shown for a 2048-bit key. A value is abbreviated as ``\dots''.};
+  \end{scope}
+\end{tikzpicture}
+\end{document}

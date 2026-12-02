@@ -223,8 +223,11 @@ export function SessionLanding({ background = false }: { background?: boolean })
   weekStart.setHours(0, 0, 0, 0);
   weekStart.setDate(weekStart.getDate() - (weekStart.getDay() + 6) % 7);
 
+  // The testid marks the landing screen the user is ON: the wizard's inert backdrop copy
+  // (`background`) carries none, so a test can tell "back on landing" from "wizard open".
   return (
-    <div className="md-session-redesign min-h-screen bg-[var(--md-bg-primary)]">
+    <div className="md-session-redesign min-h-screen bg-[var(--md-bg-primary)]"
+      data-testid={background ? undefined : "session-landing"}>
       <header className="flex h-14 items-center justify-between border-b border-[var(--md-border)] bg-[var(--md-bg-secondary)] px-6">
         <div className="flex items-center gap-2"><img src="/memdiver-logo.svg" alt="" className="h-6 w-6" />
           <span className="font-bold md-text-accent">MemDiver</span></div>

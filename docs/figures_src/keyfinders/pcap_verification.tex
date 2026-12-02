@@ -1,0 +1,119 @@
+% pcap_verification -- how the built-in pcap oracle proves a candidate key
+% (docs/oracle/how_verification_works.md, docs/user_guide/keyfinders.md).
+% Facts (engine/resources/oracle.py, engine/resources/tls_pcap.py,
+% core/kdf_tls.py, engine/auto_floor.py):
+%   * ResourceOracle.verify: a 48-byte candidate goes to the TLS 1.2 path
+%     (matching_tls12_record -> derive_tls12_keys -> _check_tls12); a 32- or
+%     48-byte candidate goes to the TLS 1.3 path (derive_tls13_record_keys ->
+%     _check_tls13). Any valid record returns True.
+%   * TLS 1.3: HKDF-Expand-Label(secret, "key"/"iv", "", len), suite from the
+%     ServerHello; nonce = iv XOR seq (_xor_iv_seq); seq in
+%     _tls13_seq_window(index) = max(0, index-8) .. index (_TLS13_SEQ_WINDOW=8);
+%     AAD = 17 03 03 || len (_build_tls13).
+%   * TLS 1.2: TLS12PRF.derive_key_block(master, server_random, client_random)
+%     with label "key expansion"; client and server keys both tried; AEAD tag
+%     (GCM salt||explicit, ChaCha iv XOR seq) or CBC padding + HMAC
+%     (_verify_tls12_cbc). seq counts from 0 after ChangeCipherSpec.
+%   * sweep_oracle_self_test: refuses an oracle that accepts random input or
+%     is nondeterministic (no positive control).
+\documentclass[tikz,border=6pt]{standalone}
+\usepackage{memdiver-figures}
+\begin{document}
+\begin{tikzpicture}[
+    fstep/.style={md box, minimum height=1.3cm, text width=2.8cm, font=\sffamily\footnotesize},
+    cand/.style={fstep, md key},
+    ext/.style={md external, text width=2.8cm, minimum height=0.75cm, font=\sffamily\itshape\scriptsize},
+    sub/.style={md tiny, anchor=north, text width=2.9cm},
+  ]
+  % columns 0 | 3.35 | 6.7 | 10.05 ; lane rows 0 (TLS 1.3) and -4.0 (TLS 1.2)
+
+  % ------------------------------------------------------------ TLS 1.3 lane
+  \node[cand] (c13) at (0, 0)
+    {\textbf{candidate}\\32 or 48 bytes\\from the dump};
+  \node[fstep] (hkdf) at (3.35, 0)
+    {\texttt{derive\_tls13\_}\\\texttt{record\_keys}\\HKDF-Expand-Label};
+  \node[fstep] (nonce) at (6.7, 0)
+    {nonce = iv XOR seq\\seq from index$-$8\\to index (up to 9)};
+  \node[fstep] (open13) at (10.05, 0)
+    {\texttt{\_check\_tls13}\\AEAD open, AAD =\\\texttt{17 03 03} + length};
+
+  \node[ext] (sh13) at (3.35, 1.45) {ServerHello:\\cipher suite};
+  \node[ext] (rec13) at (10.05, 1.45) {type-23 record\\from the capture};
+
+  \draw[md arrow] (c13) -- (hkdf);
+  \draw[md arrow] (hkdf) -- (nonce);
+  \draw[md arrow] (nonce) -- (open13);
+  \draw[md link] (sh13) -- (hkdf);
+  \draw[md link] (rec13) -- (open13);
+
+  \node[sub] at ($(hkdf.south)+(0,-0.1)$)
+    {labels \texttt{"key"} and \texttt{"iv"}};
+  \node[sub, text width=3.2cm] at ($(nonce.south)+(0,-0.1)$)
+    {the handshake-to-application key change is encrypted};
+
+  % ------------------------------------------------------------ TLS 1.2 lane
+  \node[cand] (c12) at (0, -4.0)
+    {\textbf{candidate}\\48-byte master\\secret from the dump};
+  \node[fstep] (prf) at (3.35, -4.0)
+    {\texttt{derive\_tls12\_keys}\\PRF with the label\\\texttt{"key expansion"}};
+  \node[fstep] (keys) at (6.7, -4.0)
+    {client and server\\write keys and IVs\\(both are tried)};
+  \node[fstep] (open12) at (10.05, -4.0)
+    {\texttt{\_check\_tls12}\\AEAD tag, or CBC\\padding + HMAC};
+
+  \node[ext] (sh12) at (3.35, -2.55) {ClientHello, ServerHello:\\randoms, suite};
+  \node[ext] (rec12) at (10.05, -2.55) {type-23 record after\\ChangeCipherSpec};
+
+  \draw[md arrow] (c12) -- (prf);
+  \draw[md arrow] (prf) -- (keys);
+  \draw[md arrow] (keys) -- (open12);
+  \draw[md link] (sh12) -- (prf);
+  \draw[md link] (rec12) -- (open12);
+
+  \node[sub] at ($(prf.south)+(0,-0.1)$)
+    {seed: \texttt{server\_random} + \texttt{client\_random}};
+  \node[sub] at ($(open12.south)+(0,-0.1)$)
+    {\texttt{\_verify\_tls12\_cbc} for CBC};
+
+  % ------------------------------------------------------------ lanes (bands)
+  \begin{scope}[on background layer]
+    \node[md band, fit={(c13.west) (open13.east) ($(rec13.north)+(0,0.42)$)
+      ($(nonce.south)+(0,-0.72)$)}, inner xsep=0.25cm, inner ysep=0cm] (b13) {};
+    \node[md band, fit={(c12.west) (open12.east) ($(rec12.north)+(0,0.42)$)
+      ($(open12.south)+(0,-0.72)$)}, inner xsep=0.25cm, inner ysep=0cm] (b12) {};
+  \end{scope}
+  \node[md band label] at ($(b13.north west)+(0.1,-0.05)$) {TLS 1.3};
+  \node[md band label] at ($(b12.north west)+(0.1,-0.05)$) {TLS 1.2};
+
+  % ------------------------------------------------------------ decision
+  \node[md decision, minimum width=2.3cm] (tag) at (13.55, -2.0) {tag valid?};
+  \draw[md arrow] (open13.east) -- ++(0.45, 0) |- (tag.west);
+  \draw[md arrow] (open12.east) -- ++(0.45, 0) |- (tag.west);
+
+  \node[fstep, md kept, text width=2.0cm] (kept) at (13.55, 0)
+    {\textbf{kept}\\\texttt{verify}\\returns \texttt{True}};
+  \node[fstep, md dropped, text width=2.0cm] (drop) at (13.55, -4.0) {};
+  \node[md label, fill=white, rounded corners=1pt, inner sep=2pt, align=center] at (drop)
+    {\textbf{rejected}\\next seq,\\record or key};
+  \draw[md good link] (tag.north) -- (kept.south)
+    node[midway, right, md tiny] {yes};
+  \draw[md bad link] (tag.south) -- (drop.north)
+    node[midway, right, md tiny, text=mdVermillion] {no};
+
+  % ------------------------------------------------------------ side note
+  \node[md box, text width=15.9cm, align=left, font=\sffamily\scriptsize,
+    anchor=north west] (note) at (-1.55, -5.85)
+    {A wrong key passes one 16-byte tag with a probability of about $2^{-128}$.
+     Before the sweep, \texttt{sweep\_oracle\_self\_test} refuses an oracle that
+     accepts random bytes or gives different answers for the same input.};
+
+  % ------------------------------------------------------------ legend
+  \mdLegendItem{-1.45}{-7.2}{md key}{candidate bytes from the dump}
+  \node[md external, rounded corners=4pt, minimum width=0.7cm, minimum height=0.32cm, inner sep=0pt] (lx) at (4.0, -7.05) {};
+  \node[md label, anchor=west] at (lx.east) {\,read from the capture};
+  \node[md cell, minimum width=0.4cm, minimum height=0.3cm] (lw) at (7.6, -7.2) {};
+  \node[md label, anchor=west] at (lw.east) {\,MemDiver step};
+  \mdLegendItem{10.4}{-7.2}{md kept}{kept};
+  \mdLegendItem{12.6}{-7.2}{md dropped}{rejected};
+\end{tikzpicture}
+\end{document}

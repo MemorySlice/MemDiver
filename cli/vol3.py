@@ -310,13 +310,19 @@ def _add_synth_exec(actions) -> None:
         description="Options go BEFORE the plugin name; everything after it is "
                     "passed to the plugin, e.g. `vol3 exec --image x.msl msl.info` "
                     "or `vol3 exec --image img.lime -p <case>/vol3/plugins "
-                    "mymod.MyPlugin --pid 42`. vol GLOBAL options after the name "
+                    "mymod.MyPlugin --pid 42` or `vol3 exec --view-path kernel.mdview "
+                    "linux.dmcrypt`. vol GLOBAL options after the name "
                     "(-p -s -l -u -v --cache-path --clear-cache --offline --parallelism, "
                     "their abbreviations and short clusters, a bare --) are refused; "
                     "plugin flags such as --output/--filter/--save are fine; path arguments "
                     "the plugin itself takes are passed through unchecked.")
-    exe.add_argument("--image", required=True, dest="image_path",
-                     help="Memory image / .msl for vol -f")
+    target = exe.add_mutually_exclusive_group(required=True)
+    target.add_argument("--image", "-f", dest="image_path",
+                        help="Memory image / .msl for vol -f")
+    target.add_argument("--view-path", dest="view_path", metavar="X.mdview",
+                        help="Kernel, process or image view (image: e.g. a Windows image + "
+                             "its ISF): vol -f its image, -s its ISF profile (unless -s is "
+                             "given) and, for a process view, --pid when the plugin takes one")
     exe.add_argument("-p", "--plugin-dir", action="append", dest="plugin_dirs", default=[],
                      metavar="DIR", help="Extra vol -p directory (repeatable; no ';', "
                                          "never one holding vol3/history)")
@@ -568,15 +574,28 @@ def _cmd_vol3_discover(args: argparse.Namespace) -> int:
     return cmd_vol3_discover(args)
 
 
+def _exec_view_payload(args: argparse.Namespace) -> Dict[str, Any]:
+    """Run the plugin on the image behind ``--view`` (the shared view resolver)."""
+    from memdiver.app.vol3_view_exec import vol3_exec_view_result
+    return vol3_exec_view_result(
+        args.plugin, args.view_path, args=list(args.plugin_args or []),
+        symbol_dirs=args.symbol_dirs, plugin_dirs=args.plugin_dirs, timeout_s=args.timeout,
+        max_rows=args.max_rows, vol_bin=args.vol_bin, vol_python=args.vol_python,
+        out_dir=args.out_dir, include_memdiver_plugins=args.include_memdiver_plugins).payload
+
+
 def _cmd_vol3_exec(args: argparse.Namespace) -> int:
     """Run the external Volatility launcher and report its exit result."""
     from memdiver.app.tools_vol3_dev import vol3_exec_result
-    payload = vol3_exec_result(
-        args.plugin, args.image_path, plugin_dirs=args.plugin_dirs,
-        symbol_dirs=args.symbol_dirs, args=list(args.plugin_args or []),
-        include_memdiver_plugins=args.include_memdiver_plugins, timeout_s=args.timeout,
-        max_rows=args.max_rows, vol_bin=args.vol_bin, vol_python=args.vol_python,
-        out_dir=args.out_dir).payload
+    if getattr(args, "view_path", None):
+        payload = _exec_view_payload(args)
+    else:
+        payload = vol3_exec_result(
+            args.plugin, args.image_path, plugin_dirs=args.plugin_dirs,
+            symbol_dirs=args.symbol_dirs, args=list(args.plugin_args or []),
+            include_memdiver_plugins=args.include_memdiver_plugins, timeout_s=args.timeout,
+            max_rows=args.max_rows, vol_bin=args.vol_bin, vol_python=args.vol_python,
+            out_dir=args.out_dir).payload
     if not payload["ok"]:
         print(f"memdiver: vol exited {payload['returncode']}: "
               f"{payload['stderr_tail'].strip()[-2000:]}", file=sys.stderr)

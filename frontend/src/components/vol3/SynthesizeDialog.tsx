@@ -76,7 +76,7 @@ function initialDraft(p: SynthesizeDialogProps): SynthDraft {
     fullImage: "", pid: "", fullImageSample: "", fullImageSecretHex: "", symbolDirs: "",
     oracleChain: p.initialOracle?.chain ?? DERIVED_STATE_CHAINS[0],
     oracleProtocol: p.initialOracle?.protocol ?? PACKET_RESIDUE_PROTOCOLS[0],
-    keysKind: "", keys: [{ label: "enc_c2s", secretHex: "" }],
+    keysKind: "", keys: [{ label: "enc_c2s", secretHex: "" }], provePaths: "",
   };
 }
 
@@ -449,7 +449,7 @@ export function SynthesizeDialog(props: SynthesizeDialogProps) {
                 onChange={(e) => setKey(i, { label: e.target.value })} data-testid="synth-key-label" />
               <input type="password" autoComplete="off" spellCheck={false} className={`${inputClass} font-mono`}
                 value={k.secretHex} aria-label={t("synth.keysKind.secretAria", { n: i + 1 })}
-                placeholder={t("synth.dumps.secretPlaceholder")}
+                placeholder={t("synth.keysKind.secretPlaceholder")}
                 onChange={(e) => setKey(i, { secretHex: e.target.value })} data-testid="synth-key-secret" />
               <button type="button" className={buttonClass} data-testid="synth-key-remove"
                 aria-label={t("synth.keysKind.removeAria", { n: i + 1 })}
@@ -458,6 +458,7 @@ export function SynthesizeDialog(props: SynthesizeDialogProps) {
           ))}
           <button type="button" className={buttonClass} data-testid="synth-key-add"
             onClick={() => set("keys", [...draft.keys, { label: "", secretHex: "" }])}>{t("synth.keysKind.add")}</button>
+          <p className="md-text-muted">{t("synth.keysKind.perDumpHelp")}</p>
         </fieldset>
       )}
       <label className="block space-y-0.5"><span className="md-text-secondary">{t("synth.case")}</span>
@@ -527,6 +528,10 @@ export function SynthesizeDialog(props: SynthesizeDialogProps) {
           <label className="flex items-center gap-1">
             <input type="checkbox" checked={draft.verifyOnMsl} onChange={(e) => set("verifyOnMsl", e.target.checked)}
               data-testid="synth-verify-msl" />{t("synth.advanced.verifyMsl")}</label>
+          <label className="block space-y-0.5"><span className="md-text-secondary">{t("synth.advanced.provePaths")}</span>
+            <textarea className={`${inputClass} font-mono`} rows={2} value={draft.provePaths}
+              placeholder={t("synth.advanced.provePathsPlaceholder")}
+              onChange={(e) => set("provePaths", e.target.value)} data-testid="synth-prove-paths" /></label>
           <label className="flex items-center gap-1">
             <input type="checkbox" checked={draft.allowHighEntropy}
               onChange={(e) => set("allowHighEntropy", e.target.checked)} data-testid="synth-allow-high-entropy" />

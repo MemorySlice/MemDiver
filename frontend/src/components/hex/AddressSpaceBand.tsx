@@ -12,7 +12,7 @@ import { regionsForView } from "./highlight-utils";
 
 type Kind = RegionCategory | "data" | "uncaptured" | "unmapped" | "vmalloc" | "direct_map" | "vmemmap" | "vdso_vvar";
 
-function mappingKind(mapping: RegionInfo, viewKind: "kernel" | "process" | "physical" | undefined): Kind {
+function mappingKind(mapping: RegionInfo, viewKind: "kernel" | "process" | "physical" | "image" | undefined): Kind {
   const name = mapping.name?.toLowerCase();
   if (viewKind === "kernel") {
     if (name === "[vmalloc]") return "vmalloc";

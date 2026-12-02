@@ -114,6 +114,11 @@ class _LayerReader:
         with self._ctx.lock:
             return self._layer.read(address, length, pad=False)
 
+    @property
+    def translation_layer(self) -> Any:
+        """The vol3 layer the view reads through (callers hold ``ImageContext.lock``)."""
+        return self._layer
+
     def close(self) -> None:
         """Nothing to release: the ImageContext is shared through its cache."""
 

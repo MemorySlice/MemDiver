@@ -171,6 +171,7 @@ from memdiver.app.tools_image import (
     image_processes_result,
     image_profile_result,
     image_siblings_result,
+    image_translate_result,
 )
 from memdiver.app.tools_sibling_diff import sibling_diff_result
 
@@ -239,6 +240,7 @@ from memdiver.app.tools_vol3_fixtures import (
     vol3_fixture_run_result,
 )
 from memdiver.app.tools_vol3_referee import referee_result
+from memdiver.app.vol3_view_exec import vol3_exec_view_result
 from memdiver.app.tools_vol3_sources import (
     vol3_source_get_result,
     vol3_source_list_result,
@@ -383,6 +385,7 @@ __all__ = [
     "image_profile_result",
     "image_open_view_result",
     "image_processes_result",
+    "image_translate_result",
     "image_extract_process_result",
     "image_siblings_result",
     # the in-image sibling differential (R3): one image, N sibling processes.
@@ -427,6 +430,7 @@ __all__ = [
     "vol3_check_result",
     "vol3_import_parquet_result",
     "vol3_exec_result",
+    "vol3_exec_view_result",
     "referee_result",
     "vol3_write_config_result",
     "vol3_source_list_result",

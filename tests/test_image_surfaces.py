@@ -93,10 +93,14 @@ def test_probe_reports_layers_versions_and_never_hashes(image, fake_build):
 
 def test_probe_sees_cached_profile_after_hashing(image, isf, fake_build):
     sha = file_sha256(image)
-    write_cached_isf(sha, "pakunoda", {"x": 1}, "pakunoda", {"banner": "Linux version 5"})
+    write_cached_isf(sha, "pakunoda", {"x": 1}, "pakunoda",
+                     {"banner": "Linux version 5", "pakunoda_version": "1.1.0"})
     out = ti.image_probe_result(str(image)).payload
     assert out["image_sha256"] == sha
     assert out["profile"]["status"] == "found" and out["profile"]["origin"] == "cache"
+    # The cache hit still names the tool that built it (the UI shows "built with pakunoda").
+    assert out["profile"]["details"]["cached_origin"] == "pakunoda"
+    assert out["profile"]["details"]["pakunoda_version"] == "1.1.0"
     explicit = ti.image_probe_result(str(image), isf=str(isf)).payload["profile"]
     assert explicit["origin"] == "explicit"
 
@@ -767,7 +771,8 @@ def test_mcp_tools_match_producers(tools, image, isf, tmp_path, fake_build, fake
 def test_mcp_profile_and_errors_are_structured(tools, image, isf, monkeypatch):
     _chain_with(FakePakunoda(isf), monkeypatch)
     assert _mcp(tools, "image_profile", image_path=str(image))["origin"] == "pakunoda"
-    out = _mcp(tools, "image_open_view", image_path=str(image), view="kernel")
+    out = _mcp(tools, "image_open_view", image_path=str(image), view="kernel",
+               build_profile=False)
     assert "image profile" in out["error"]
     assert "error" in _mcp(tools, "image_probe", image_path=str(image) + ".nope")
 

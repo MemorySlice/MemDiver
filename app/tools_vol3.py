@@ -13,6 +13,7 @@ saved queries in :mod:`memdiver.analysis.queries` can join it with other runs.
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import logging
 from pathlib import Path
@@ -20,14 +21,13 @@ from typing import Any, Callable, Dict, List, Optional, Sequence
 
 from memdiver.app.tools_case import DEFAULT_QUERY_LIMIT, case_query_result
 from memdiver.app.tools_image import _context_for, _read_descriptor, _tool_versions
+from memdiver.engine.vol3_plugin_scan import PID_ARGUMENTS
 from memdiver.core.location import AddressSpace, Location
 from memdiver.core.service_errors import invalid_input, CapabilityError, ErrorCategory
 from memdiver.core.service_result import ServiceResult
 
 #: Plugins whose empty result means a wrong profile or paging, never "no processes".
 PROCESS_LISTING_PLUGINS = frozenset({"linux.pslist.PsList", "linux.pstree.PsTree"})
-#: Names of a plugin's process-filter list argument.
-_PID_ARGUMENTS = ("pid", "pids")
 DEFAULT_RUN_ROWS = 100_000
 DEFAULT_RUN_TIMEOUT_S = 300.0
 DEFAULT_MAX_ROWS = 1000
@@ -56,9 +56,20 @@ def _plugin_info(plugin: str, source: Optional[str]) -> Any:
     return runner.resolve_plugin(plugin)
 
 
+#: Bound of the per-OS-family listing caches (a free-form query value must not grow them).
+_OS_FAMILY_CACHE_MAX = 8
+
+
+@functools.lru_cache(maxsize=_OS_FAMILY_CACHE_MAX)
+def _stock_plugin_entries(os_family: str) -> "tuple[Dict[str, Any], ...]":
+    """The stock plugins of one OS family as listing entries (the plugin classes never change)."""
+    return tuple({**p.to_dict(), "pid_argument": _pid_argument(p)}
+                 for p in _runner().list_plugins(os_family))
+
+
 def vol3_plugins_result(os_family: str = "linux") -> "ServiceResult":
     """List the bundled plugins for one OS family, with descriptions and versions."""
-    plugins = [{**p.to_dict(), "pid_argument": _pid_argument(p)} for p in _runner().list_plugins(os_family)]
+    plugins = [dict(entry) for entry in _stock_plugin_entries(os_family)]
     return ServiceResult.ok({"os_family": os_family, "plugins": plugins,
                              "count": len(plugins)})
 
@@ -78,7 +89,7 @@ def vol3_describe_result(plugin: str, source: Optional[str] = None, *,
 def _pid_argument(info: Any) -> Optional[str]:
     """Return the plugin's PID-list argument name, or ``None`` if absent."""
     for req in _runner().user_requirements(info.cls):
-        if type(req).__name__ == "ListRequirement" and req.name in _PID_ARGUMENTS:
+        if type(req).__name__ == "ListRequirement" and req.name in PID_ARGUMENTS:
             return req.name
     return None
 
@@ -91,7 +102,7 @@ def _with_process_default(info: Any, args: Optional[Dict[str, Any]],
     argument = _pid_argument(info)
     if descriptor.pid is None or argument is None:
         return final, applied
-    if any(final.get(name) not in (None, []) for name in _PID_ARGUMENTS):
+    if any(final.get(name) not in (None, []) for name in PID_ARGUMENTS):
         return final, applied
     final[argument] = [descriptor.pid]
     applied[argument] = [descriptor.pid]

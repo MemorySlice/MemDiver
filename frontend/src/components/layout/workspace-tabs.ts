@@ -43,6 +43,10 @@ export interface TabVisibilityContext {
   msl: boolean;
   /** An image view of a kernel with a symbol profile: vol3 can run over it. */
   kernelWithProfile: boolean;
+  /** A process view opened inside the image session: it keeps the process tools too. */
+  imageSubView: boolean;
+  /** An image view (vol subprocess runs only): tools that read the view's bytes are hidden. */
+  imageOnly?: boolean;
 }
 
 export type TabMount = "active" | "whileVisible" | "afterFirstShow";
@@ -75,18 +79,24 @@ export interface BottomTabDef extends TabDef<BottomPaneProps> {
   readonly Badge?: ComponentType;
 }
 
-const withDump = (ctx: TabVisibilityContext) => ctx.activePath !== "";
+const withDump = (ctx: TabVisibilityContext) => ctx.activePath !== "" && !ctx.imageOnly;
 const kernelWithProfile = (ctx: TabVisibilityContext) => ctx.kernelWithProfile;
 const heapMode = (ctx: TabVisibilityContext) => ctx.mode === "heap";
+/** The bottom analysis tabs read the active dump's bytes: an image view has none in-process. */
+const readsBytes = (ctx: TabVisibilityContext) => !ctx.imageOnly;
 const exploring = (ctx: TabVisibilityContext) => ctx.mode !== "verification";
+/** Process tools: always in a process workspace, and in an image only on a process sub-view. */
+const processTools = (ctx: TabVisibilityContext) => ctx.kind === "process" || ctx.imageSubView;
 
 export const SIDE_TABS = [
   { id: "image", labelKey: "tabs.image", icon: "image", order: { image: 10 }, Pane: ImageSectionPane, paneKey: "image-panel" },
   { id: "processes", labelKey: "tabs.processes", icon: "processes", order: { image: 20 }, visible: kernelWithProfile,
     Pane: ImageSectionPane, paneKey: "image-panel" },
   { id: "bookmarks", labelKey: "tabs.bookmarks", icon: "bookmarks", order: { process: 10, image: 60 }, Pane: BookmarksPane },
-  { id: "dumps", labelKey: "tabs.dumps", icon: "dumps", order: { process: 20 }, Pane: DumpsPane },
-  { id: "format", labelKey: "tabs.format", icon: "format", order: { process: 30 }, Pane: FormatPane },
+  { id: "dumps", labelKey: "tabs.dumps", icon: "dumps", order: { process: 20, image: 75 }, visible: processTools,
+    Pane: DumpsPane },
+  { id: "format", labelKey: "tabs.format", icon: "format", order: { process: 30, image: 80 }, visible: processTools,
+    Pane: FormatPane },
   { id: "structures", labelKey: "tabs.structures", icon: "structs", order: { process: 40, image: 50 }, Pane: StructuresPane },
   { id: "sessions", labelKey: "tabs.sessions", icon: "sessions", order: { process: 50, image: 70 }, Pane: SessionsPane },
   { id: "import", labelKey: "tabs.import", icon: "import", order: { process: 60 }, Pane: ImportPane },
@@ -98,22 +108,24 @@ export const SIDE_TABS = [
   { id: "keyfinders", labelKey: "tabs.keyfinders", icon: "keys", order: { process: 90, image: 90 }, visible: withDump,
     Pane: KeyFindersPane },
   { id: "yara", labelKey: "tabs.yara", icon: "yara", order: { process: 100, image: 100 }, visible: withDump, Pane: YaraPane },
-  { id: "object", labelKey: "tabs.object", icon: "object", order: { process: 110 }, visible: withDump, Pane: ObjectModelPane },
+  { id: "object", labelKey: "tabs.object", icon: "object", order: { process: 110, image: 110 },
+    visible: (ctx) => withDump(ctx) && processTools(ctx), Pane: ObjectModelPane },
 ] as const satisfies readonly SideTabDef[];
 
 export const BOTTOM_TABS = [
-  { id: "analysis", labelKey: "bottomTabs.analysis", group: "analyse", order: { process: 10, image: 10 },
+  { id: "analysis", labelKey: "bottomTabs.analysis", group: "analyse", order: { process: 10, image: 10 }, visible: readsBytes,
     Pane: AnalysisPane, Badge: AnalysisRunningBadge },
-  { id: "results", labelKey: "bottomTabs.results", group: "analyse", order: { process: 20, image: 20 },
+  { id: "results", labelKey: "bottomTabs.results", group: "analyse", order: { process: 20, image: 20 }, visible: readsBytes,
     Pane: ResultsPane, Badge: ResultsCountBadge },
-  { id: "strings", labelKey: "bottomTabs.strings", group: "analyse", order: { process: 30, image: 30 }, Pane: StringsPane },
-  { id: "verify-key", labelKey: "bottomTabs.verify-key", group: "analyse", order: { process: 40, image: 40 },
+  { id: "strings", labelKey: "bottomTabs.strings", group: "analyse", order: { process: 30, image: 30 }, visible: readsBytes, Pane: StringsPane },
+  { id: "verify-key", labelKey: "bottomTabs.verify-key", group: "analyse", order: { process: 40, image: 40 }, visible: readsBytes,
     Pane: VerifyKeyPane },
-  { id: "pipeline", labelKey: "bottomTabs.pipeline", group: "analyse", order: { process: 50, image: 50 }, Pane: PipelinePane },
+  { id: "pipeline", labelKey: "bottomTabs.pipeline", group: "analyse", order: { process: 50, image: 50 }, visible: readsBytes, Pane: PipelinePane },
   { id: "vol3-runs", labelKey: "bottomTabs.vol3-runs", group: "vol3", order: { image: 60 }, visible: kernelWithProfile,
     Pane: Vol3RunsPane, mount: "whileVisible" },
   { id: "heap", labelKey: "bottomTabs.heap", group: "heap", order: { process: 60 }, visible: heapMode, Pane: HeapPane },
-  { id: "entropy", labelKey: "bottomTabs.entropy", group: "explore", order: { process: 70 }, visible: exploring,
+  { id: "entropy", labelKey: "bottomTabs.entropy", group: "explore", order: { process: 70, image: 70 },
+    visible: (ctx) => exploring(ctx) && processTools(ctx),
     Pane: EntropyTab, mount: "afterFirstShow" },
   { id: "consensus", labelKey: "bottomTabs.consensus", group: "explore", order: { process: 80 }, visible: exploring,
     Pane: ConsensusPane },
@@ -127,7 +139,8 @@ export const BOTTOM_TABS = [
     Pane: ConvergencePane },
   { id: "variance", labelKey: "bottomTabs.variance", group: "explore", order: { process: 130 }, visible: exploring,
     Pane: VariancePane },
-  { id: "vas", labelKey: "bottomTabs.vas", group: "explore", order: { process: 140 }, visible: exploring,
+  { id: "vas", labelKey: "bottomTabs.vas", group: "explore", order: { process: 140, image: 140 },
+    visible: (ctx) => exploring(ctx) && processTools(ctx),
     Pane: VasTab, mount: "afterFirstShow" },
 ] as const satisfies readonly BottomTabDef[];
 
@@ -159,14 +172,17 @@ export const BOTTOM_TAB_DEFS: readonly Registered<BottomTabDef, BottomTab>[] = B
 
 /** The visibility facts for a workspace memory context and mode. */
 export function tabVisibilityOf(
-  context: Pick<WorkspaceMemoryContext, "activePath" | "fullImage" | "msl" | "kind" | "hasProfile">,
+  context: Pick<WorkspaceMemoryContext, "activePath" | "imageSession" | "subView" | "msl" | "kernelWithProfile">
+    & Partial<Pick<WorkspaceMemoryContext, "imageOnly">>,
   mode: AppMode,
 ): TabVisibilityContext {
   return {
-    kind: workspaceKindOf(context.fullImage),
+    kind: workspaceKindOf(context.imageSession),
     mode,
     activePath: context.activePath,
     msl: context.msl,
-    kernelWithProfile: context.kind === "kernel" && context.hasProfile,
+    kernelWithProfile: context.kernelWithProfile,
+    imageSubView: context.subView !== null,
+    imageOnly: context.imageOnly ?? false,
   };
 }

@@ -1,0 +1,105 @@
+% aes_schedule_check -- how the aes_schedule finder proves an AES key by its own
+% expanded schedule. (a) One candidate offset: the first Nk words are the key,
+% every later word is recomputed (expand_key) and compared with the stored word;
+% confidence = matched / derived; a Match needs aes_min_confidence and is
+% "proven" only when every derived word matches. (b) The four layouts tried at
+% each offset: orientation forward / inverse x byte order natural / swapped32.
+% Names are the code's (algorithms/keyfinders/aes_schedule.py, aes_tables.py).
+\documentclass[tikz,border=6pt]{standalone}
+\usepackage{memdiver-figures}
+\renewcommand{\mdCellW}{1.0}
+\renewcommand{\mdCellH}{0.55}
+\begin{document}
+\begin{tikzpicture}[
+    fstep/.style={md box, minimum height=1.35cm, text width=2.4cm, font=\sffamily\footnotesize},
+    wcell/.style={font=\ttfamily\scriptsize},
+  ]
+  % ================= (a) one candidate offset =================
+  \node[md title, anchor=west] at (-2.4, 5.0)
+    {(a) One candidate offset: AES-128 ($N_k = 4$), layout \texttt{forward} / \texttt{natural}};
+
+  % stored words
+  \mdByteStrip{w}{0}{2.6}{w[0]/md key, w[1]/md key, w[2]/md key, w[3]/md key,
+    w[4]/md plain, w[5]/md plain, w[6]/md plain, w[7]/md plain, w[8]/md plain,
+    w[9]/md plain, w[10]/md plain, $\cdots$/md plain, w[43]/md plain}
+  \node[md label, anchor=east] at (-0.1, 2.875) {stored in\\memory};
+
+  % recurrence example for w[4]
+  \draw[md link] (w-1.north) to[out=35, in=145] (w-5.north);
+  \draw[md link] (w-4.north) to[out=60, in=120] (w-5.north);
+  \node[md tiny, anchor=south] at (2.3, 4.05)
+    {$w[4] = w[0] \oplus \mathrm{SubWord}(\mathrm{RotWord}(w[3])) \oplus \mathrm{Rcon}[1]$};
+
+  % verdict row: recomputed vs stored, derived words only
+  \mdByteStrip{v}{4}{2.05}{$=$/md kept, $=$/md kept, $=$/md kept, $=$/md kept, $=$/md kept,
+    \colorbox{white}{$\neq$}/md dropped, $=$/md kept, $\cdots$/md plain, $=$/md kept}
+  \node[md tiny, anchor=east] at (3.9, 2.325) {recomputed vs.\ stored};
+
+  % braces
+  \draw[md brace mirrored] (0, 2.0) -- (4, 2.0)
+    node[midway, below=4pt, md tiny] {key: $w[0 \ldots N_k{-}1]$ $\to$ \texttt{key\_hex}};
+  \draw[md brace mirrored] (4, 1.98) -- (13, 1.98)
+    node[midway, below=4pt, md tiny] {derived words $w[N_k \ldots 4(N_r{+}1){-}1]$: 40 for AES-128, here 39 match};
+
+  % recurrence in full
+  \node[md box, anchor=north west, text width=15.4cm, align=left, font=\sffamily\scriptsize]
+    (rec) at (-2.4, 1.05)
+    {\textbf{Recurrence (FIPS 197):} $w[i] = w[i{-}N_k] \oplus t$, with
+     $t = \mathrm{SubWord}(\mathrm{RotWord}(w[i{-}1])) \oplus \mathrm{Rcon}[i/N_k]$ when $i \bmod N_k = 0$;
+     $t = \mathrm{SubWord}(w[i{-}1])$ when $N_k = 8$ and $i \bmod 8 = 4$ (AES-256);
+     else $t = w[i{-}1]$.};
+
+  % ================= flow =================
+  \node[fstep] (pre) at (-1.1, -1.35)
+    {\texttt{\_candidates}\\checks $w[N_k]$ only:\\byte 0 at every offset,\\then bytes 1--3};
+  \node[fstep] (exp) at (1.95, -1.35)
+    {\texttt{expand\_key}\\recomputes the whole\\schedule from\\$w[0 \ldots N_k{-}1]$};
+  \node[fstep] (score) at (5.0, -1.35)
+    {\texttt{\_score}\\confidence =\\matched / derived\\$= 39 / 40 = 0.975$};
+  \node[md decision, font=\sffamily\scriptsize] (dec) at (8.65, -1.35)
+    {confidence $\ge$\\\texttt{aes\_min\_confidence}?\\(default 0.5)};
+  \node[fstep, md highlight, text width=2.3cm] (out) at (12.85, -1.35)
+    {\texttt{aes128\_schedule}\\\texttt{proof}: \texttt{unverified}};
+  \node[fstep, minimum height=0.8cm, text width=2.3cm] (nohit) at (8.65, -3.25) {no hit};
+
+  \draw[md arrow] (pre) -- (exp);
+  \draw[md arrow] (exp) -- (score);
+  \draw[md arrow] (score) -- (dec);
+  \draw[md arrow] (dec) -- (out) node[midway, above, md tiny] {yes};
+  \draw[md bad link] (dec) -- (nohit) node[midway, right, md tiny] {no};
+  \node[md tiny, anchor=north, text width=3.0cm] at ($(out.south)+(0,-0.12)$)
+    {\texttt{proven} only when all derived words match (confidence 1.0)};
+
+  % ================= (b) the four layouts =================
+  \node[md title, anchor=west] at (-2.4, -4.25)
+    {(b) Four layouts tried at each offset: \texttt{aes\_orientations} $\times$ \texttt{aes\_byte\_orders}};
+
+  % byte order
+  \node[md label, anchor=west, font=\sffamily\footnotesize\bfseries] at (-2.4, -4.95) {byte order of each 32-bit word};
+  \node[md label, anchor=east] at (-0.1, -5.6) {\texttt{natural}};
+  \mdByteStrip{bn}{0}{-5.875}{b0/md plain, b1/md plain, b2/md plain, b3/md plain}
+  \node[md label, anchor=east] at (-0.1, -6.4) {\texttt{swapped32}};
+  \mdByteStrip{bs}{0}{-6.675}{b3/md plain, b2/md plain, b1/md plain, b0/md plain}
+  \node[md tiny, anchor=north west, text width=5.6cm, align=left] at (-2.4, -6.95)
+    {\texttt{swapped32}: OpenSSL's C \texttt{AES\_KEY} (host-endian \texttt{u32} words) on a little-endian host};
+
+  % orientation
+  \begin{scope}[xshift=5.3cm]
+    \node[md label, anchor=west, font=\sffamily\footnotesize\bfseries] at (-1.2, -4.95) {order of the round keys};
+    \node[md label, anchor=east] at (0.8, -5.6) {\texttt{forward}};
+    \foreach \t [count=\i] in {RK$_0$, RK$_1$, $\cdots$, RK$_{N_r-1}$, RK$_{N_r}$}
+      \node[md cell, minimum width=1.6cm] at ({0.9 + (\i-1)*1.6}, -5.875) {\t};
+    \node[md label, anchor=east] at (0.8, -6.4) {\texttt{inverse}};
+    \foreach \t [count=\i] in {RK$_{N_r}$, IMC(RK$_{N_r-1}$), $\cdots$, IMC(RK$_1$), RK$_0$}
+      \node[md cell, minimum width=1.6cm] at ({0.9 + (\i-1)*1.6}, -6.675) {\t};
+    \node[md tiny, anchor=north west, text width=9.5cm, align=left] at (-1.2, -6.95)
+      {\texttt{inverse}: the OpenSSL / AES-NI decryption schedule. IMC = InvMixColumns on the middle rounds. The finder applies MixColumns to undo it.};
+  \end{scope}
+
+  % ================= legend =================
+  \mdLegendItem{-2.4}{-8.3}{md key}{candidate key words}
+  \mdLegendItem{1.6}{-8.3}{md kept}{derived word matches}
+  \mdLegendItem{5.6}{-8.3}{md dropped}{derived word differs}
+  \mdLegendItem{9.6}{-8.3}{md highlight}{finder output (\texttt{Match})}
+\end{tikzpicture}
+\end{document}

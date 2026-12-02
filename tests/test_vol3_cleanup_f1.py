@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import threading
@@ -34,8 +35,8 @@ def test_copy_fallback_when_symlinks_fail(tmp_path, monkeypatch):
     isf = tmp_path / "x.isf.json"
     isf.write_text("{}")
 
-    def refuse(self, *a, **k):
-        raise OSError("no symlinks here")
+    def refuse(self, *a, **k):  # the errno a filesystem without symlinks gives
+        raise OSError(errno.EPERM, "no symlinks here")
 
     monkeypatch.setattr(Path, "symlink_to", refuse)
     root = sub.isf_symbol_dir(isf, tmp_path / "sym")
@@ -46,7 +47,7 @@ def test_copy_fallback_when_symlinks_fail(tmp_path, monkeypatch):
 def test_symlink_failure_via_os_symlink_also_copies(tmp_path, monkeypatch):
     isf = tmp_path / "x.json"
     isf.write_text("{}")
-    monkeypatch.setattr(os, "symlink", lambda *a, **k: (_ for _ in ()).throw(OSError("no")))
+    monkeypatch.setattr(os, "symlink", lambda *a, **k: (_ for _ in ()).throw(OSError(errno.ENOTSUP, "no")))
     [entry] = (sub.isf_symbol_dir(isf, tmp_path / "s") / "linux").iterdir()
     assert not entry.is_symlink()
 
@@ -205,3 +206,26 @@ def test_cli_passes_allow_plugin_files_explicitly(monkeypatch):
     except Exception:
         pass
     assert seen.get("allow_plugin_files") is True
+
+
+class _WinSymlinkDenied(OSError):
+    """An OSError as Windows raises it without the symlink privilege (no usable errno)."""
+
+    def __init__(self):
+        super().__init__(0, "A required privilege is not held by the client")
+        self.winerror = 1314
+
+
+@pytest.mark.parametrize("error", [_WinSymlinkDenied(), OSError(errno.EACCES, "denied"),
+                                   OSError(errno.EINVAL, "invalid")])
+def test_isf_symbol_dir_copies_when_symlinks_are_unavailable(tmp_path, monkeypatch, error):
+    isf = tmp_path / "x.isf.json"
+    isf.write_text("{}")
+
+    def refuse(self, *_a, **_k):
+        raise error
+
+    monkeypatch.setattr(Path, "symlink_to", refuse)
+    work = sub.isf_symbol_dir(isf, tmp_path / "work")
+    copied = list((work / "linux").iterdir())
+    assert len(copied) == 1 and not copied[0].is_symlink() and copied[0].read_text() == "{}"

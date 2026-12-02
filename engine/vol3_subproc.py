@@ -11,6 +11,7 @@ direct child.
 
 from __future__ import annotations
 
+import errno
 import json
 import logging
 import os
@@ -641,6 +642,11 @@ NAMED_STDERR_TAIL = 64 * 1024
 _PLUGIN_NAME = re.compile(r"^[A-Za-z_]\w*(\.[A-Za-z_]\w*)*$")
 
 
+def is_plugin_name(name: str) -> bool:
+    """True when *name* is a well-formed vol plugin name (dotted identifiers)."""
+    return bool(_PLUGIN_NAME.match(str(name or "")))
+
+
 #: vol's GLOBAL long options (``volatility3/cli/__init__.py``), identical in
 #: 2.27.0 and 2.28.2 (``tests/test_vol3_exec.py`` re-reads them from every
 #: available launcher's ``-h`` and fails when one is missing here). Which of
@@ -773,6 +779,13 @@ def refuse_global_options(plugin_args: Sequence[str]) -> None:
         if effective:
             raise ValueError(f"plugin argument {text!r} is read by vol as the GLOBAL option "
                              f"{'/'.join(sorted(effective))} and is not accepted after the plugin")
+
+
+def has_flag(args: Sequence[Any], names: Sequence[str]) -> bool:
+    """True when *args* hold one of the long flags *names* (``--pid``), bare or as ``--pid=7``."""
+    flags = tuple(str(name) for name in names)
+    prefixes = tuple(f"{flag}=" for flag in flags)
+    return any(text in flags or text.startswith(prefixes) for text in map(str, args))
 
 
 def read_spooled(handle, cap: int, *, tail: bool) -> str:
@@ -965,8 +978,6 @@ def isf_symbol_dir(isf: PathText, work_dir: Path, os_subdir: PathText = "linux",
     instead. A Windows kernel ISF passes vol's PDB-lookup folder and name
     (:func:`memdiver.core.image.isf_os.windows_symbol_dir`).
     """
-    import shutil
-
     resolved = Path(isf).resolve()
     folder = Path(work_dir) / os_subdir
     folder.mkdir(parents=True, exist_ok=True)
@@ -976,9 +987,38 @@ def isf_symbol_dir(isf: PathText, work_dir: Path, os_subdir: PathText = "linux",
             link.symlink_to(resolved)
         except FileExistsError:  # a concurrent caller linked it first
             pass
-        except OSError:  # a filesystem without symlinks
-            shutil.copyfile(resolved, link)
+        except OSError as exc:
+            if not _symlink_unsupported(exc):
+                raise
+            _copy_atomically(resolved, link)
     return Path(work_dir)
+
+
+#: ``symlink_to`` errors that mean "this filesystem / account cannot make symlinks".
+_NO_SYMLINK_ERRNOS = frozenset({errno.EPERM, errno.ENOTSUP, errno.EOPNOTSUPP, errno.ENOSYS,
+                                errno.EACCES, errno.EINVAL})
+#: Windows ``ERROR_PRIVILEGE_NOT_HELD``: the account may not create symlinks.
+_WINERROR_PRIVILEGE_NOT_HELD = 1314
+
+
+def _symlink_unsupported(exc: OSError) -> bool:
+    """Whether *exc*, raised by the symlink call itself, means symlinks are unavailable."""
+    return (exc.errno in _NO_SYMLINK_ERRNOS
+            or getattr(exc, "winerror", None) == _WINERROR_PRIVILEGE_NOT_HELD)
+
+
+def _copy_atomically(source: Path, target: Path) -> None:
+    """Copy *source* to *target* through a temp file, so no reader sees a partial ISF."""
+    import tempfile
+
+    handle, temp = tempfile.mkstemp(prefix=f".{target.name}.", dir=target.parent)
+    os.close(handle)
+    try:
+        shutil.copyfile(source, temp)
+        os.replace(temp, target)
+    except BaseException:
+        Path(temp).unlink(missing_ok=True)
+        raise
 
 
 def named_plugin_spec(

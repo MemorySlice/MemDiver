@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from memdiver.core.image.adapters import UNRESOLVED_NAME
+from memdiver.core.image.isf_os import isf_os_family
 from memdiver.core.image.run_index import RunState
 from memdiver.app.key_material import open_dump_source
 from memdiver.core.image.view_descriptor import ViewDescriptor, ViewKind
@@ -78,19 +79,26 @@ def _paging_block(descriptor: ViewDescriptor) -> Optional[Dict[str, Any]]:
             "va_bits": spec.va_bits, "page_size": spec.page_size}
 
 
+def _os_family(descriptor: ViewDescriptor, path: "str | Path") -> Optional[str]:
+    """``linux`` / ``windows`` / ``mac`` from the view's ISF metadata, else None (no/unreadable ISF)."""
+    isf = descriptor.isf_path(Path(path))
+    return None if isf is None else isf_os_family(isf)
+
+
 def view_block(descriptor: ViewDescriptor, path: "str | Path") -> Dict[str, Any]:
     """Return the active view and the evidence needed to identify it.
 
     Include the view kind, PID, capture ID, and descriptor path. Report
     the resolved image path and digest. If a profile is present, include
     its origin, digest, and ISF file name. Include the paging configuration
-    when present.
+    when present, and the profile's OS family (``None`` without a readable ISF).
     """
     return {"kind": descriptor.view.value, "pid": descriptor.pid,
             "capture_id": descriptor.capture_id, "view_path": str(path),
             "has_profile": descriptor.profile is not None,
             "profile": _profile_block(descriptor),
             "paging": _paging_block(descriptor),
+            "os_family": _os_family(descriptor, path),
             "image_path": str(descriptor.image_path(Path(path))),
             "image_sha256": descriptor.image_sha256}
 

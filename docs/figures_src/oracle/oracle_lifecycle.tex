@@ -1,0 +1,122 @@
+% oracle_lifecycle -- the bring-your-own oracle lifecycle in the web UI
+% (docs/oracle/interface.md, "Running oracles from the web UI").
+% Facts (api/routers/oracles.py, api/services/oracle_registry.py,
+% api/routers/pipeline.py):
+%   * no directory -> OracleDisabled -> 503 for upload / example load.
+%   * POST /api/oracles/enable (default <memdiver home>/oracles, 0o700, saved in
+%     config.json); MEMDIVER_ORACLE_DIR pins it (enable answers 409).
+%   * upload / examples/{filename}/load: stored as <uuid>.py (0o600), then
+%     validate_oracle_sandboxed(path, {}) in a capped subprocess (lenient:
+%     OracleBuildError tolerated, OracleLoadError = hang/crash -> unlink).
+%     Entry armed=False; sidecar <uuid>.json.
+%   * dry-run (<= 64 caller samples) and smoke-test (1 positive + 15 negatives
+%     by default) work without arming.
+%   * arm: sha256 echo (OracleShaMismatch -> 409), config, ${VAR} rejected,
+%     strict sandboxed replay; armed=True.
+%   * POST /api/pipeline/run: registry.require_armed (OracleNotArmed -> 409).
+%   * restart: _rehydrate re-hashes, restores armed=False (previously_armed).
+%   * DELETE /api/oracles/{id}: removes the .py and its .json sidecar.
+\documentclass[tikz,border=6pt]{standalone}
+\usepackage{memdiver-figures}
+\begin{document}
+\begin{tikzpicture}[
+    state/.style={md box, md highlight, rounded corners=6pt, minimum height=1.35cm,
+      text width=2.9cm, font=\sffamily\footnotesize},
+    fstep/.style={md box, minimum height=1.35cm, text width=2.9cm, font=\sffamily\footnotesize},
+    ext/.style={md external, text width=2.9cm, minimum height=1.1cm},
+    elab/.style={md edge label, align=center},
+  ]
+  % columns 1.6 | 6.1 | 10.6 | 15.1 ; rows 0 | -3.3 | -6.6
+
+  % ------------------------------------------------------------ row 1
+  \node[state] (off) at (1.6, 0)
+    {\textbf{DISABLED}\\no oracle directory\\(the default)};
+  \node[state] (on) at (6.1, 0)
+    {\textbf{ENABLED}\\oracle directory,\\mode \texttt{0o700}};
+  \node[fstep] (probe) at (10.6, 0)
+    {\textbf{load probe}\\throwaway subprocess:\\\texttt{build\_oracle(\{\})},\\never \texttt{verify()}};
+  \node[fstep] (rej) at (15.1, 0)
+    {\textbf{refused}\\hang, crash or limit hit;\\the file is deleted};
+
+  \draw[md arrow] (off) -- (on)
+    node[midway, above=3pt, elab] {POST\\\texttt{/enable}};
+  \node[md tiny, anchor=north, text width=3.4cm] at ($(off.south)!0.5!(on.south)+(0,-0.15)$)
+    {or \texttt{MEMDIVER\_ORACLE\_DIR}\\(then \texttt{/enable} answers 409)};
+  \draw[md arrow] (on) -- (probe)
+    node[midway, above=3pt, elab] {POST\\\texttt{/upload}};
+  \node[md tiny, anchor=north, text width=3.0cm] at ($(on.south)!0.5!(probe.south)+(0,-0.15)$)
+    {or load a bundled example};
+  \draw[md bad link] (probe) -- (rej);
+
+  % upload while disabled
+  \node[md tiny, text=mdVermillion, anchor=north] (r503) at (1.6, -1.75)
+    {upload or example load\\answers 503};
+  \draw[md bad link] (off.south) -- (r503.north);
+
+  % ------------------------------------------------------------ row 2
+  \node[fstep] (test) at (5.6, -3.3)
+    {\textbf{optional tests}\\\texttt{dry-run} (your samples)\\\texttt{smoke-test} (16 samples)};
+  \node[state] (unarmed) at (10.6, -3.3)
+    {\textbf{UNARMED}\\\texttt{<uuid>.py}, mode \texttt{0o600}\\+ \texttt{<uuid>.json}};
+  \node[fstep] (del) at (15.1, -3.3)
+    {\textbf{deleted}\\\texttt{.py} and \texttt{.json}\\are removed};
+
+  \draw[md arrow] (probe) -- (unarmed)
+    node[midway, right, md tiny, xshift=2pt, align=left] {loads, or raises only\\for a missing config};
+  % tests: there and back, without arming
+  \draw[md link] ([yshift=0.3cm]unarmed.west) -- ([yshift=0.3cm]test.east)
+    node[midway, above, md tiny] {test};
+  \draw[md link] ([yshift=-0.3cm]test.east) -- ([yshift=-0.3cm]unarmed.west)
+    node[midway, below, md tiny] {\texttt{verdict}};
+  \node[md tiny, anchor=east, align=right] at ($(test.west)+(-0.2,0)$)
+    {\textbf{\textsf{verdicts}}\\\texttt{discriminates}\\\texttt{accepts\_noise}\\\texttt{never\_accepts}\\\texttt{inconclusive}\\\texttt{no\_positive\_control}};
+  \draw[md link] (unarmed) -- (del)
+    node[midway, above=3pt, elab] {DELETE\\\texttt{/\{id\}}};
+
+  % ------------------------------------------------------------ row 3
+  \node[state] (armed) at (10.6, -6.6)
+    {\textbf{ARMED}\\sha256 and config\\confirmed by you};
+  % arm (down, left) and server restart (up, right)
+  \draw[md arrow] ([xshift=-0.6cm]unarmed.south) -- ([xshift=-0.6cm]armed.north)
+    coordinate[pos=0.5] (armmid);
+  \node[elab, anchor=east] (armlab) at ($(armmid)+(-0.15,0.35)$) {POST \texttt{/\{id\}/arm}};
+  \node[md tiny, anchor=north east, align=right] at ($(armlab.south east)+(0,-0.05)$)
+    {echo the sha256 you saw, \texttt{config};\\strict load replay};
+  \draw[md arrow] ([xshift=0.6cm]armed.north) -- ([xshift=0.6cm]unarmed.south)
+    node[midway, right, md tiny, xshift=2pt, align=left]
+    {server restart:\\re-hash the file,\\come back unarmed};
+  % arm refused
+  \node[md tiny, text=mdVermillion, anchor=east, align=right] (armno) at (8.1, -5.75)
+    {refused, stays unarmed:\\409 sha256 mismatch,\\400 \texttt{\$\{VAR\}} left in \texttt{config}};
+  \draw[md bad link] (armmid |- armno.east) -- (armno.east);
+  % delete also works on an armed oracle
+  \draw[md link] (armed.east) -| (del.south);
+
+  % ------------------------------------------------------------ row 4
+  \node[fstep, text width=3.4cm] (run) at (10.6, -9.0)
+    {\textbf{pipeline run}\\POST \texttt{/api/pipeline/run}\\brute force calls \texttt{verify()}};
+  \draw[md arrow] (armed) -- (run)
+    node[midway, right, elab, xshift=2pt] {\texttt{oracle\_id}};
+  \node[md tiny, text=mdVermillion, anchor=west, align=left] at ($(run.east)+(0.2,0)$)
+    {an unarmed \texttt{oracle\_id}\\answers 409};
+
+  % the warning
+  \node[md note, md highlight, text width=6.3cm, anchor=west] (warn) at (-0.05, -9.0)
+    {\textbf{Once armed, \texttt{verify()} runs unsandboxed}\\
+     The load probe is the only containment. \texttt{verify()} runs inside the
+     MemDiver process with your privileges and full filesystem and network
+     access, like \mbox{\texttt{find -exec}}. Arm only oracles you trust.};
+
+  % ------------------------------------------------------------ legend
+  \def\ly{-10.65}
+  \node[md box, md highlight, rounded corners=3pt, minimum width=0.6cm, minimum height=0.34cm, inner sep=0pt] (l1) at (0.2, \ly) {};
+  \node[md label, anchor=west] at (l1.east) {\,state of an oracle};
+  \node[md cell, minimum width=0.4cm, minimum height=0.3cm, anchor=center] (l2) at (4.0, \ly) {};
+  \node[md label, anchor=west] at (l2.east) {\,MemDiver step};
+  \draw[md arrow] (6.6, \ly) -- (7.4, \ly);
+  \node[md label, anchor=west] at (7.4, \ly) {\,transition};
+  \draw[md bad link] (9.4, \ly) -- (10.2, \ly);
+  \node[md label, anchor=west] at (10.2, \ly) {\,refused route};
+  \node[md tiny, anchor=west] at (12.5, \ly) {short paths are under \texttt{/api/oracles}};
+\end{tikzpicture}
+\end{document}

@@ -151,6 +151,39 @@ def test_rest_contains_a_case_path(client, manager, producer, tmp_path):
     assert r.status_code == 403 and not manager.submitted
 
 
+
+def test_rest_resolves_a_synth_case_name_to_its_directory(client, manager, producer, monkeypatch, tmp_path):
+    """The web UI sends the case NAME; the synthesizer needs the directory (as --synth-case resolves it)."""
+    from memdiver.analysis.case import Case
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "xdg"))
+    case = Case.init("corpus-siblings")
+    r = client.post("/api/vol3/discover", json={
+        "image_path": "/img.lime", "pids": [1, 2], "case_dir": "corpus-siblings", "synthesize": True,
+        "synth_name": "memdiver_all", "synth_options": {"case_dir": "corpus-siblings"}})
+    assert r.status_code == 200, r.text
+    (job,) = manager.submitted
+    assert job["params"]["kwargs"]["synth_options"] == {"case_dir": str(case.dir)}
+
+
+def test_rest_refuses_an_unknown_synth_case_before_any_job(client, manager, producer, monkeypatch, tmp_path):
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "xdg"))
+    r = client.post("/api/vol3/discover", json={
+        "image_path": "/i", "synthesize": True, "synth_options": {"case_dir": "no-such-case"}})
+    assert r.status_code == 400 and "case.not_a_case" in r.text, r.text
+    assert not manager.submitted
+
+
+def test_rest_contains_a_synth_case_path(client, manager, producer, tmp_path):
+    r = client.post("/api/vol3/discover", json={
+        "image_path": "/i", "synthesize": True, "synth_options": {"case_dir": str(tmp_path / "out")}})
+    assert r.status_code == 403 and not manager.submitted
+
+
+def test_blank_synth_case_is_dropped():
+    from memdiver.app.discover_surface import checked_synth_options
+    assert checked_synth_options({"case_dir": " ", "symbol_dirs": ["/s"]}) == {"symbol_dirs": ["/s"]}
+
+
 class _Ctx:
     def __init__(self, cancel_after=None):
         self.events, self._cancel_after = [], cancel_after

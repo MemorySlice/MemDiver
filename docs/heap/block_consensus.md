@@ -555,3 +555,5 @@ block_consensus(dumps, reference):            # dumps: N >= 2 native .msl
 `ambiguous`, `missing`, `empty`, `per_dump_chunks`, `content` and
 `dump_paths`. Its three subclasses are `ScudoChunkConsensus`,
 `WinHeapBlockConsensus` and `GoHeapConsensus`.
+
+See [Allocator internals](index.md#allocator-internals) for layout details and sources by allocator.

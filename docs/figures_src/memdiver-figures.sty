@@ -49,6 +49,17 @@
 %   Box tints in flow / structure diagrams follow the same table (light yellow
 %   = allocator- or runtime-specific, sky = live data, vermillion = a key);
 %   any other box stays white.
+%
+% Structure styles for architecture / pipeline figures (shape, not colour):
+%   md band        pale grey background band: one layer or one phase (label it
+%                  with md band label); bands never mean a byte class
+%   md band label  bold band title, anchored west inside the band
+%   md artifact    white box with a folded corner: a file written to disk
+%   md external    stadium-shaped italic box: outside MemDiver (another tool,
+%                  a user-supplied input, Volatility 3)
+%   md decision    diamond: a branch the code takes
+%   md step        black badge with a white number: matches numbered prose
+%   md edge label  small monospace label on a white patch: what flows on an edge
 % ---------------------------------------------------------------------------
 \NeedsTeXFormat{LaTeX2e}
 \ProvidesPackage{memdiver-figures}[2026/11/29 MemDiver documentation figures]
@@ -62,7 +73,8 @@
 \hyphenpenalty=10000
 \RequirePackage{tikz}
 \usetikzlibrary{arrows.meta,positioning,calc,fit,patterns,
-  decorations.pathreplacing,backgrounds,shapes.misc}
+  decorations.pathreplacing,backgrounds,shapes.misc,
+  shapes.geometric}
 
 % --- Palette (Okabe-Ito) ----------------------------------------------------
 \definecolor{mdBlack}{HTML}{000000}
@@ -145,6 +157,24 @@
   % neutral emphasis: border only, so it keeps the fill it is combined with
   md highlight/.style={draw=mdBlack, very thick},
   md plain/.style={},
+  % structure: layers, phases, files, outside systems (shape carries meaning)
+  md band/.style={fill=mdGrey!9, draw=none, rounded corners=3pt},
+  md band label/.style={font=\sffamily\bfseries\footnotesize,
+    text=mdBlack!80, anchor=north west, align=left, inner sep=2pt},
+  md artifact/.style={draw=mdBlack!60, fill=white, inner sep=3pt,
+    font=\sffamily\scriptsize, align=center,
+    path picture={\fill[mdBlack!22]
+      ([xshift=-5pt]path picture bounding box.north east)
+      -- (path picture bounding box.north east)
+      -- ([yshift=-5pt]path picture bounding box.north east) -- cycle;}},
+  md external/.style={md box, rounded corners=7pt,
+    font=\sffamily\itshape\footnotesize},
+  md decision/.style={draw=mdBlack!70, fill=white, shape=diamond, aspect=2.2,
+    inner sep=1pt, font=\sffamily\footnotesize, align=center},
+  md step/.style={circle, fill=mdBlack, text=white, inner sep=0pt,
+    minimum size=4.2mm, font=\sffamily\bfseries\scriptsize},
+  md edge label/.style={font=\ttfamily\scriptsize, fill=white,
+    inner sep=1pt, text=mdBlack!85},
 }
 
 % --- Helpers ----------------------------------------------------------------

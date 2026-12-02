@@ -4,6 +4,8 @@
 
 ## Introduction
 
+The plugins were also checked through the web UI. A Playwright suite runs every entry from 1 to 9 on the published captures and compares each result with the ground truth. To run it, see the corpus suite section of the [contributor guide](../docs/contributing/index.md#corpus-suite-maintainers).
+
 This guide shows how the plugins were checked on full memory images and process dumps. Each example identifies the capture, explains how the reference was obtained, and shows the command and result. Where the guest logged keys, the guide compares those keys with the plugin output. Other checks use authenticated packet decryption, encrypted containers, or cryptographic state in the capture.
 
 Examples 1–4 use three LiME images of an Ubuntu 24.04 guest (kernel 6.8.0-136-generic, x86_64). The SSH and kernel WireGuard examples use v2f, wireguard-go uses v2g, and the encrypted volumes use v2b. Examples 5–8 test plugin synthesis on Linux and Windows. Each generated plugin is then tested on a process or dump reserved for validation. Example 9 repeats the plugin synthesis of the bundled gocryptfs samples in the web UI, with no download.

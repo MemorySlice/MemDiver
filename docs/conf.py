@@ -52,6 +52,11 @@ exclude_patterns = [
     "figures_src",
 ]
 
+# sphinxcontrib-mermaid 1.0.0 defaults to mermaid 11.2.0, which measures
+# wrapped labels (lines wider than 200px) as 0x0 in Firefox and draws them as
+# empty boxes. Fixed upstream in 11.3; stay on 11.x (12.x re-flows labels).
+mermaid_version = "11.12.2"
+
 myst_enable_extensions = [
     "colon_fence",
     "deflist",

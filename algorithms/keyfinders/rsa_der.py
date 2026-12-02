@@ -22,12 +22,19 @@ from memdiver.core.constants import UNKNOWN_KEY
 SEQUENCE, INTEGER, OCTET_STRING, BIT_STRING, OID = 0x30, 0x02, 0x04, 0x03, 0x06
 #: ``06 09 2a864886f70d010101`` -- the rsaEncryption OID (TLV form).
 RSA_ENCRYPTION_OID = bytes.fromhex("06092a864886f70d010101")
+#: Modulus size range shared by every RSA finder (``rsa_der``, ``rsa_factor``): the
+#: ``rsa_min_bits`` / ``rsa_max_bits`` parameters mean the same in both, so they share
+#: one default. 16384 bits is OpenSSL's ``OPENSSL_RSA_MAX_MODULUS_BITS``.
 DEFAULT_MIN_BITS = 512
 DEFAULT_MAX_BITS = 16384
 _PKCS1_FIELDS = 9
 _LEN = rb"(?:\x82[\x00-\xff]{2}|\x81[\x00-\xff])"
+#: Length byte(s) of the modulus INTEGER. A modulus of up to 1016 bits (at most 127
+#: content bytes, e.g. 65 bytes for a 512-bit key) uses the short form ``02 <len>``,
+#: larger ones the long form ``02 81 <len>`` / ``02 82 <len> <len>``.
+_N_LEN = rb"(?:[\x81\x82]|[\x01-\x7f])"
 #: ``30 <len> 02 01 00 02 <len>`` (PKCS#1) / ``30 <len> 02 01 00 30 0d <oid> 05 00 04 <len>`` (PKCS#8).
-_PKCS1_PREFIX = re.compile(rb"(?=(\x30" + _LEN + rb"\x02\x01\x00\x02[\x81\x82]))", re.DOTALL)
+_PKCS1_PREFIX = re.compile(rb"(?=(\x30" + _LEN + rb"\x02\x01\x00\x02" + _N_LEN + rb"))", re.DOTALL)
 _PKCS8_PREFIX = re.compile(
     rb"(?=(\x30" + _LEN + rb"\x02\x01\x00\x30\x0d" + re.escape(RSA_ENCRYPTION_OID)
     + rb"\x05\x00\x04[\x81\x82]))", re.DOTALL)

@@ -127,6 +127,8 @@ EXPECTED_TOOLS = {
     # T1.7: memory-image views (probe/profile/open/processes/extract).
     "image_probe", "image_profile", "image_open_view", "image_processes",
     "image_extract_process",
+    # Wave C: VA -> PA -> image-offset translation of a view.
+    "image_translate",
     # S2: sibling groups of one image (in-image differential).
     "image_siblings",
     # R3: the differential over one sibling group (analysis.sibling_diff).
@@ -150,6 +152,8 @@ EXPECTED_TOOLS = {
     "vol3_fixture_put", "vol3_fixture_list", "vol3_fixture_run",
     # T3 (vol3 contest): the vol -p directory, plugin synthesis, run-by-name.
     "vol3_plugin_dir", "synthesize_vol3_plugin", "vol3_exec", "vol3_referee",
+    # Wave D: a plugin by name on the image behind a kernel / process .mdview.
+    "vol3_exec_view",
     # T3.3: key finders (structure-based key recognition) over captured bytes.
     "keyfinders_list", "keyfinders_scan",
     # YARA editor: compile-check + captured-bytes scan of one dump.
@@ -171,7 +175,7 @@ EXPECTED_TOOLS = {
 
 #: The exact registered-tool count, pinned on its own so the docs' "N tools"
 #: claims have one number to agree with.
-EXPECTED_TOOL_COUNT = 139
+EXPECTED_TOOL_COUNT = 141  # 139 + image_translate (Wave C) + vol3_exec_view (Wave D)
 
 
 def _registered_tool_names(server) -> set:

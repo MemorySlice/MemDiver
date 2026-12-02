@@ -1,0 +1,117 @@
+% synthesis_static_mask -- how plugin synthesis turns located keys into an anchor.
+% Mirrors algorithms/differential_matrix.tex. Top: one window per key
+% occurrence (engine.key_location), DEFAULT_CONTEXT = 64 bytes either side of
+% the key, aligned at the key's first byte (architect/vol3_recipe.py
+% _read_windows). Middle: StaticChecker.check_regions -- is the byte the same
+% in every window? Bottom: the anchor token of every column (_static_mask:
+% the key span is never an anchor; PatternGenerator.generate writes ??), then
+% the anchor_regex locator and the emitted files.
+% Example window = 64 + 32 + 64 = 160 bytes. Static bytes: 52 (hidden struct
+% bytes, declared static) + 4 (length) + 3 (pointer top bytes) + 2 (flags)
+% = 61, so static_ratio = 61 / 160 = 0.38 (min_static_ratio is 0.3).
+\documentclass[tikz,border=6pt]{standalone}
+\usepackage{memdiver-figures}
+\usepackage{pifont}
+\begin{document}
+\begin{tikzpicture}[
+    % local styles: this figure's own meanings (not ByteClass colours)
+    anchor static/.style={fill=white, font=\sffamily\scriptsize\bfseries},
+    anchor wild/.style={fill=mdGrey!8, text=mdBlack!75},
+  ]
+  \newcommand{\colx}[1]{(#1 - 0.5) * \mdCellW}
+  \newcommand{\yes}{\textcolor{mdBlack!80}{\ding{51}}}
+  \newcommand{\no}{\textcolor{mdBlack!80}{\ding{55}}}
+
+  % ---------------- occurrence note ----------------
+  \node[md note, anchor=south west, text width=13.6cm] at (0, 2.2)
+    {The same key type located in three captures (\texttt{engine.key\_location}), one key per
+     capture. Each row is one occurrence: a window of 64 B before and after the key
+     (\texttt{DEFAULT\_CONTEXT}), aligned at the key's first byte.};
+
+  % ---------------- field braces ----------------
+  \draw[md brace] (0, 1.3) -- ({1 * \mdCellW}, 1.3)
+    node[midway, above=3pt, md tiny] {struct, 52 B};
+  \draw[md brace] ({1 * \mdCellW + 0.04}, 1.3) -- ({5 * \mdCellW}, 1.3)
+    node[midway, above=3pt, md tiny] {length (32)};
+  \draw[md brace] ({5 * \mdCellW + 0.04}, 1.3) -- ({13 * \mdCellW}, 1.3)
+    node[midway, above=3pt, md tiny] {8-byte pointer, new address per run};
+  \draw[md brace] ({13 * \mdCellW + 0.04}, 1.3) -- ({17 * \mdCellW}, 1.3)
+    node[midway, above=3pt, md tiny] {32-byte key};
+  \draw[md brace] ({17 * \mdCellW + 0.04}, 1.3) -- ({19 * \mdCellW}, 1.3)
+    node[midway, above=3pt, md tiny] {flags};
+  \draw[md brace] ({19 * \mdCellW + 0.04}, 1.3) -- ({20 * \mdCellW}, 1.3)
+    node[midway, above=3pt, md tiny, anchor=south west, xshift=-0.3cm] {next block, 62 B};
+
+  % ---------------- offsets (relative to the key) ----------------
+  \foreach \off [count=\c] in {\dots,$-$12,$-$11,$-$10,$-$9,$-$8,$-$7,$-$6,$-$5,$-$4,$-$3,$-$2,$-$1,
+                               +0,+1,\dots,+31,+32,+33,\dots}
+    \node[md tiny] at ({\colx{\c}}, 0.8) {\off};
+  \node[md label, anchor=east] at (-0.15, 0.8) {offset};
+
+  % ---------------- byte matrix (one row per occurrence) ----------------
+  \mdMatrix{m}{0}{0}{
+    {\dots/md plain, 20/md plain, 00/md plain, 00/md plain, 00/md plain,
+     30/md plain, c2/md plain, 41/md plain, 5a/md plain, 55/md plain, 7f/md plain, 00/md plain, 00/md plain,
+     12/md plain, e7/md plain, \dots/md plain, d0/md plain, 01/md plain, 00/md plain, \dots/md plain},
+    {\dots/md plain, 20/md plain, 00/md plain, 00/md plain, 00/md plain,
+     60/md plain, a7/md plain, 29/md plain, 80/md plain, 6a/md plain, 7f/md plain, 00/md plain, 00/md plain,
+     9c/md plain, 05/md plain, \dots/md plain, 2f/md plain, 01/md plain, 00/md plain, \dots/md plain},
+    {\dots/md plain, 20/md plain, 00/md plain, 00/md plain, 00/md plain,
+     90/md plain, e0/md plain, 60/md plain, 6e/md plain, 7f/md plain, 7f/md plain, 00/md plain, 00/md plain,
+     f1/md plain, 8a/md plain, \dots/md plain, 95/md plain, 01/md plain, 00/md plain, \dots/md plain}}
+  \node[md label, anchor=east] at (-0.15, 0.25) {capture 0};
+  \node[md label, anchor=east] at (-0.15, -0.25) {capture 1};
+  \node[md label, anchor=east] at (-0.15, -0.75) {capture 2};
+
+  % ---------------- same byte in every window? ----------------
+  \node[md label, anchor=east, align=right] at (-0.15, -1.75) {same in\\every window?};
+  \foreach \c/\m in {1/\yes, 2/\yes, 3/\yes, 4/\yes, 5/\yes,
+                     6/\no, 7/\no, 8/\no, 9/\no, 10/\no, 11/\yes, 12/\yes, 13/\yes,
+                     14/\no, 15/\no, 16/\no, 17/\no, 18/\yes, 19/\yes, 20/\no}
+    \node[font=\small] at ({\colx{\c}}, -1.75) {\m};
+
+  % ---------------- anchor token of every column ----------------
+  \mdByteStrip{v}{0}{-2.95}{\dots/anchor static, 20/anchor static, 00/anchor static,
+    00/anchor static, 00/anchor static,
+    ??/anchor wild, ??/anchor wild, ??/anchor wild, ??/anchor wild, ??/anchor wild,
+    7f/anchor static, 00/anchor static, 00/anchor static,
+    ??/md key, ??/md key, \dots/md key, ??/md key,
+    01/anchor static, 00/anchor static, ??/anchor wild}
+  \node[md label, anchor=east, align=right] at (-0.15, -2.7) {anchor\\token};
+  \draw[md brace mirrored] ($(v-14.south west)+(0,-0.06)$) -- ($(v-17.south east)+(0,-0.06)$)
+    node[midway, below=4pt, md tiny, align=center] {key span: always \texttt{??}};
+  \node[md tiny, anchor=north east, align=right] at ($(v-13.south east)+(-0.05,-0.12)$)
+    {the top pointer bytes (\texttt{7f 00 00})\\never change, so they stay static};
+
+  % ---------------- the resulting anchor_regex locator ----------------
+  \node[md box, anchor=north west, align=left, text width=8.3cm,
+        font=\sffamily\scriptsize] (pat) at (0, -4.05)
+    {\textbf{\texttt{anchor\_regex}} locator, 160 tokens\\[2pt]
+     {\ttfamily <52 static B> 20 00 00 00 ?? ?? ?? ?? ?? 7f 00 00 ??\,$\times$32 01 00 ??\,$\times$62}\\[2pt]
+     \texttt{static\_ratio} = 61 / 160 = 0.38 (at least 0.3 needed), \texttt{alignment} 1\\
+     decoder: \texttt{key\_offset} 64, \texttt{key\_length} 32};
+  \node[md artifact, anchor=west, text width=2.6cm] (files) at ($(pat.east)+(0.95,0)$)
+    {\texttt{<name>.py}\\\texttt{<name>.recipe.json}\\(+ \texttt{<name>.yar})};
+  \draw[md arrow] (pat.east) -- node[above=2pt, md edge label] {recipe} (files.west);
+
+  % ---------------- takeaway ----------------
+  \node[md label, anchor=north west, font=\sffamily\footnotesize\bfseries] at (0, -5.75)
+    {The anchor only proposes candidates; the oracle alone decides \texttt{Proven}.};
+
+  % ---------------- legend and guards (right) ----------------
+  \begin{scope}[xshift=12.95cm, yshift=-0.35cm]
+    \node[md title, anchor=west] at (0, 0.75) {anchor token};
+    \mdLegendItem{0}{0.1}{anchor static}{static: kept verbatim}
+    \mdLegendItem{0}{-0.4}{anchor wild}{\texttt{??}: differs between captures}
+    \mdLegendItem{0}{-0.9}{md key}{\texttt{??}: key bytes, always}
+    \node[md title, anchor=west] at (0, -1.55) {guards};
+    \node[md tiny, anchor=north west, align=left, text width=4.0cm] at (0, -1.8)
+      {$\bullet$ fewer than 3 distinct static byte values: degenerate, refused\\[2pt]
+       $\bullet$ static run of $\ge$16 B at $\ge$3.5 bits/B next to the key: refused unless
+       \texttt{-{}-allow-high-entropy-context} or 2 different keys agree on it\\[2pt]
+       $\bullet$ static run of $\ge$8 B derived from the key (AES schedule,
+       \texttt{sha256(key)}): always \texttt{??}\\[2pt]
+       $\bullet$ train on $\ge$2 images, so per-boot pointers become \texttt{??}};
+  \end{scope}
+\end{tikzpicture}
+\end{document}

@@ -106,6 +106,47 @@ CI asserts that exactly one copy of `react` exists.
   `scripts/test-e2e.sh` or `npm run e2e`. The specifications are in
   `tests/e2e/specs/`. CI runs the `a11y-*` subset for frontend changes.
 
+### Corpus suite (maintainers)
+
+The corpus suite runs Volatility 3 plugins through the web UI on the published captures. It compares each result with the ground truth of the capture. The check uses `tools/check_corpus_rows.py`.
+The specifications are in `tests/e2e/specs/corpus/`. The suite is not part of CI.
+
+1. Download and decompress the published Linux corpus.
+2. Run the suite from `tests/e2e`.
+
+```bash
+cd tests/e2e
+MEMDIVER_SECRETS_CORPUS=/path/to/corpus npx playwright test -c playwright.corpus.config.ts
+```
+
+| Spec | What it covers |
+|---|---|
+| `01-ssh.spec.ts` | `memdiver.ssh` on the Linux images. |
+| `02-wireguard-go.spec.ts` | `memdiver.wireguard_go` on the full image and on the archive runs. |
+| `03-dmcrypt.spec.ts` | `linux.dmcrypt` on each capture. |
+| `04-kernel-wireguard.spec.ts` | `linux.wireguard` on each capture. |
+| `05-windows-image.spec.ts` | The Windows full image as an image view: processes, siblings, discovery, synthesis. |
+| `06-windows-dmp.spec.ts` | The Windows minidumps as `.msl`: `memdiver.ssh`, discovery, synthesis, held-out proof. |
+| `07-linux-siblings.spec.ts` | Sibling processes and a second capture of a Linux image. |
+| `08-msl-discover.spec.ts` | Plugin synthesis from several `.msl` process dumps. |
+| `09-webui-reproduce.spec.ts` | The gocryptfs synthesis of the bundled samples, with no download. |
+| `10-readme-plugins.spec.ts` | The plugins of `vol3plugins/README.md` that have no own validation section. |
+
+Add a specification path to run only one spec. A spec skips when its input is missing: the corpus folder, or `vol` for spec 09.
+
+| Variable | Meaning |
+|---|---|
+| `MEMDIVER_SECRETS_CORPUS` | The decompressed corpus folder. It holds the captures, the `.isf.json` files and the `.secrets.json` files. |
+| `MEMDIVER_CORPUS_WORKERS` | The number of workers. The default is 1. One `vol` run on a 4 GB image uses much CPU and disk. |
+| `MEMDIVER_E2E_HOME` | The scratch folder for output and the MemDiver home. The default is `/tmp/memdiver-corpus-home`. |
+| `MEMDIVER_CORPUS_API_PORT` | The backend port. The default is 8097. |
+| `MEMDIVER_CORPUS_UI_PORT` | The frontend port. The default is 5197. |
+| `MEMDIVER_VOL3_BIN` | The `vol` launcher for spec 09. The default is `vol` on PATH. |
+| `MEMDIVER_WIN_CORPUS` | The `win10_x64` folder of the redacted Windows set. Specs 05 and 06 skip when it is not set. The image steps also need `win10_x64.raw` and `symbols/` in it. |
+| `MEMDIVER_PYTHON` | The Python interpreter for the checker. The default is `python`. |
+
+The suite uses its own ports and home folder. It can run beside the normal suite.
+
 ## Docs build
 
 Use short sentences and the same term for the same concept. Start each

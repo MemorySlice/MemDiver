@@ -133,20 +133,32 @@ export interface RequestOptions {
   requireBody?: boolean;
 }
 
+/** The one place an API call leaves the browser: a non-2xx answer becomes an `ApiError`. */
+async function fetchChecked(url: string, init?: RequestInit): Promise<Response> {
+  const res = await fetch(`${BASE}${url}`, init);
+  if (!res.ok) throw new ApiError(res.status, await res.text());
+  return res;
+}
+
+/**
+ * GET a binary body (an export file) through the same call path as {@link request},
+ * so any credentials that path attaches also reach a download. A plain
+ * `<a href>` would bypass it.
+ */
+export async function requestBlob(url: string, init?: RequestInit): Promise<Blob> {
+  return (await fetchChecked(url, init)).blob();
+}
+
 export async function request<T>(
   url: string,
   init?: RequestInit,
   { parse = JSON.parse, requireBody = false }: RequestOptions = {},
 ): Promise<T> {
   const { headers: callerHeaders, ...restInit } = init ?? {};
-  const res = await fetch(`${BASE}${url}`, {
+  const res = await fetchChecked(url, {
     ...restInit,
     headers: { "Content-Type": "application/json", ...callerHeaders },
   });
-  if (!res.ok) {
-    const body = await res.text();
-    throw new ApiError(res.status, body);
-  }
   // Read as text first so an empty (e.g. 204 No Content) or malformed body
   // surfaces as an ApiError instead of a bare SyntaxError from res.json(),
   // keeping `instanceof ApiError` handling consistent for all callers.

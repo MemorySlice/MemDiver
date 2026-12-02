@@ -39,8 +39,17 @@ def register(mcp, ctx: ToolContext) -> None:
                         isf: Optional[str] = None, case_dir: Optional[str] = None,
                         out_path: Optional[str] = None, no_profile: bool = False,
                         paging: Optional[Dict[str, Any]] = None, draft: Optional[str] = None,
-                        draft_version: Optional[str] = None) -> str:
-        """Write a physical, kernel, or process view descriptor and return its path.
+                        draft_version: Optional[str] = None,
+                        build_profile: bool = True) -> str:
+        """Write a physical, kernel, process, or image view descriptor and return its path.
+
+          An ``image`` view (the image plus its ISF, any OS, e.g. Windows) has no
+          in-process address space: run Volatility 3 plugins on it with
+          ``vol3_exec_view``.
+
+          With no ISF and nothing cached, the profile is built with Pakunoda
+          (can read the whole image) and used in this call. Set
+          ``build_profile`` to false to require ``isf`` or a cached profile.
 
           Supply a PID for a process view. Kernel and process views usually
           use an ISF. To use a case ISF draft, supply ``draft`` and
@@ -54,7 +63,8 @@ def register(mcp, ctx: ToolContext) -> None:
         """
         return tools_image.image_open_view_result(
             image_path, view, pid, isf, case_dir, out_path, no_profile=no_profile,
-            paging=paging, draft=draft, draft_version=draft_version)
+            paging=paging, draft=draft, draft_version=draft_version,
+            build_profile=build_profile)
 
     @mcp.tool()
     def image_processes(view_path: str) -> str:
@@ -64,6 +74,23 @@ def register(mcp, ctx: ToolContext) -> None:
           paging depth can cause an empty task list.
         """
         return tools_image.image_processes_result(view_path)
+
+    @mcp.tool()
+    def image_translate(view_path: str, va: Optional[str] = None, length: int = 1,
+                        offset: Optional[int] = None, coordinate: Optional[str] = None) -> str:
+        """Translate a view's virtual range to physical addresses and image-file offsets.
+
+          ``va`` is a ``0x`` hex address, or give a hex-view ``offset`` with its
+          ``coordinate`` (``va`` / ``vas``) instead; ``length`` is at most 1 MiB.
+          Each fragment reports its physical address, page size, image-file
+          offset, and whether the page is present and captured.
+        """
+        from memdiver.core.path_sandbox import admit
+        from memdiver.core.sandbox_roots import sandbox_roots
+        roots = sandbox_roots(ctx.session.dataset_root)
+        return tools_image.image_translate_result(view_path, va, length,
+                                                  admit_read=lambda path: admit(path, roots),
+                                                  offset=offset, coordinate=coordinate)
 
     @mcp.tool()
     def image_extract_process(view_path: str, out_path: str) -> str:

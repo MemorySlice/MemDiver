@@ -27,6 +27,11 @@ interface HexTarget {
   length: number;
 }
 
+/**
+ * Open the image bytes at `address` in the hex workspace: a process view (with `pid`,
+ * registered as an image sub-view reached from the RAM Map) or the physical view.
+ * Resolves to the opened view's path.
+ */
 export async function openRamMapHex(viewPath: string, address: string, length: number, pid?: number) {
   const target = await postJson<HexTarget>("/api/image/ram-map/hex-target", {
     view_path: viewPath,
@@ -34,8 +39,13 @@ export async function openRamMapHex(viewPath: string, address: string, length: n
     length,
     pid,
   });
-  if (pid !== undefined) useImageStore.getState().setRamMapProcessViewPath(target.view_path);
-  await openViewInWorkspace(target.view_path);
+  const rollback = registerRamMapTarget(viewPath, target.view_path, pid);
+  try {
+    await openViewInWorkspace(target.view_path);
+  } catch (err) {
+    rollback();
+    throw err;
+  }
   useDumpStore.getState().setMainView("single");
   useDumpStore.getState().setViewMode("single");
   useAppStore.getState().setHexFocus({
@@ -45,6 +55,25 @@ export async function openRamMapHex(viewPath: string, address: string, length: n
     length: target.length,
     restoreSelection: true,
   });
+  return target.view_path;
+}
+
+/**
+ * Record what the hex target is BEFORE it opens, so the workspace never shows it out of
+ * context. Returns the undo for a target that then fails to open.
+ */
+function registerRamMapTarget(sourceView: string, targetView: string, pid?: number): () => void {
+  const image = useImageStore.getState();
+  const { physicalViewPath, ramMapProcessViewPath, imageSubViews } = image;
+  const rollback = () => useImageStore.setState({ physicalViewPath, ramMapProcessViewPath, imageSubViews });
+  if (pid === undefined) {
+    image.setPhysicalViewPath(targetView);
+    return rollback;
+  }
+  image.setRamMapProcessViewPath(targetView);
+  const comm = imageSubViews[targetView]?.comm ?? "";
+  image.addImageSubView(targetView, { pid, comm, sourceView, origin: "ram-map", imagePath: image.imagePath });
+  return rollback;
 }
 
 export interface RamMapBookmark {

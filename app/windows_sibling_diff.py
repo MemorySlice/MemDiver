@@ -78,9 +78,9 @@ def slice_dir(image: Path, case_dir: Optional[str]) -> Path:
 
 
 def _symbol_dirs(isf: Path, work: Path, symbol_dirs: Sequence[str]) -> List[Path]:
-    from memdiver.core.image.isf_os import windows_symbol_dir
+    from memdiver.core.image.isf_os import OS_WINDOWS, isf_symbol_dir_for
     try:
-        laid_out = windows_symbol_dir(isf, work)
+        laid_out = isf_symbol_dir_for(isf, work, OS_WINDOWS)
     except ValueError as exc:
         raise _error(str(exc), "profile_os_mismatch", isf=str(isf)) from exc
     return [laid_out, *[Path(d).expanduser().resolve() for d in symbol_dirs]]

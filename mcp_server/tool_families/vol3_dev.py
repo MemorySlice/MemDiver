@@ -8,6 +8,20 @@ from memdiver.app.tools_vol3_dev import DEFAULT_EXEC_MAX_ROWS, DEFAULT_EXEC_TIME
 from ._context import ToolContext
 
 
+def _admitted_case(case_dir: Optional[str], roots: List[Any]) -> Optional[str]:
+    """The case directory *case_dir* names (bare name or path), admitted under the read
+    sandbox like the REST route's read-path check: its plugins are IMPORTED by ``vol -p``."""
+    from memdiver.analysis.case import existing_case_dir
+    from memdiver.core.path_sandbox import admit, is_bare_case_name
+
+    if not case_dir or not case_dir.strip():
+        return None
+    # A path is admitted BEFORE it is opened, so a refusal never tells whether it is a case.
+    given = case_dir if is_bare_case_name(case_dir) else str(admit(case_dir, roots))
+    found = existing_case_dir(given)
+    return str(admit(found, roots)) if found else None
+
+
 def register(mcp, ctx: ToolContext) -> None:
     """Register the plugin execution and referee tools."""
     @mcp.tool()
@@ -41,6 +55,41 @@ def register(mcp, ctx: ToolContext) -> None:
             args=args, include_memdiver_plugins=include_memdiver_plugins,
             timeout_s=timeout_s, max_rows=max_rows, vol_bin=vol_bin, vol_python=vol_python,
             out_dir=out_dir)
+
+    @mcp.tool()
+    def vol3_exec_view(
+        plugin: str, view_path: str, args: Optional[List[str]] = None,
+        symbol_dirs: Optional[List[str]] = None, plugin_dirs: Optional[List[str]] = None,
+        timeout_s: int = DEFAULT_EXEC_TIMEOUT_S, max_rows: int = DEFAULT_EXEC_MAX_ROWS,
+        vol_bin: Optional[str] = None, vol_python: Optional[str] = None,
+        out_dir: Optional[str] = None, case_dir: Optional[str] = None,
+    ) -> str:
+        """Run a Volatility 3 plugin by NAME on the image behind a kernel, process or image ``.mdview``.
+
+        Like ``vol3_exec`` with ``-f`` = the view's image and ``-s`` = a server-owned
+        directory holding the view's ISF profile (``symbol_dirs`` overrides it). An image
+        view (``image_open_view(view="image")``, e.g. a Windows image with its kernel ISF)
+        is read ONLY this way: any plugin of its OS runs on it. ``case_dir`` (a case name or
+        directory inside the read sandbox) adds that case's registered plugins
+        (``<case>/vol3/plugins``, e.g. one ``vol3_discover`` synthesized) to ``-p``. For a
+        process view ``--pid <pid>`` is added when the plugin declares a pid argument and
+        ``args`` hold none (e.g. ``memdiver.ssh`` gets it, ``linux.dmcrypt`` does not).
+        The image and ISF the view names are checked against the read sandbox. Refusals:
+        ``vol3.exec_view.not_a_view``, ``vol3.exec_view.no_profile``, ``image_not_found``,
+        ``isf_not_found``, ``path.outside_sandbox``. The result is ``vol3_exec``'s plus
+        ``view: {view_path, image_path, isf, os_family, symbol_source, pid, pid_flag}``.
+        """
+        from memdiver.app.vol3_surface_limits import check_exec_timeout
+        from memdiver.app.vol3_view_exec import vol3_exec_view_result
+        from memdiver.core.sandbox_roots import sandbox_roots
+
+        check_exec_timeout(timeout_s)
+        roots = sandbox_roots(ctx.session.dataset_root)
+        return vol3_exec_view_result(
+            plugin, view_path, args=args, symbol_dirs=symbol_dirs or [],
+            plugin_dirs=plugin_dirs or [], timeout_s=timeout_s, max_rows=max_rows,
+            vol_bin=vol_bin, vol_python=vol_python, out_dir=out_dir,
+            read_roots=roots, case_dir=_admitted_case(case_dir, roots))
 
     @mcp.tool()
     def vol3_referee(

@@ -5,9 +5,11 @@ import { useTranslation } from "react-i18next";
 import { readableFailure } from "@/api/client";
 import {
   describeVol3Plugin, listVol3Plugins, listVol3Sources, type RegisteredVol3Target, type Vol3SourceMeta, type Vol3Plugin, type Vol3PluginDescription, type Vol3QueryResult,
-  type Vol3Requirement, type Vol3RunRequest, type Vol3RunResult,
+  type Vol3PluginSource, type Vol3Requirement, type Vol3RunRequest, type Vol3RunResult,
 } from "@/api/vol3";
-import { isMdview, isMslImage } from "@/components/image/open-view-in-workspace";
+import { caseDirOfView, pidArgsOf } from "@/components/image/image-only";
+import { isMslImage } from "@/components/image/open-view-in-workspace";
+import { useWorkspaceMemoryContext } from "@/components/layout/workspace-context";
 import { useActiveDump } from "@/hooks/useActiveDump";
 import { useHexStore } from "@/stores/hex-store";
 import { useImageStore } from "@/stores/image-store";
@@ -27,11 +29,13 @@ import type { ColumnOverrides } from "./vol3-columns";
 import { RunSummary } from "./RunSummary";
 import { useVol3Run } from "./useVol3Run";
 import { Vol3ExecForm } from "./Vol3ExecForm";
+import { Vol3ExecViewForm } from "./Vol3ExecViewForm";
 import { useViewContext } from "./useViewContext";
 import { buildArgs, initialDraft, type ArgDraft, type ArgErrors } from "./vol3-args";
 import {
   QUERY_HIGHLIGHT_PLUGIN, addressRef, paintPluginHighlights, planColumnHighlights, planQueryHighlights, rowPid,
 } from "./vol3-highlights";
+import { asSubprocessPlugins, execViewTarget, isSubprocessPlugin } from "./vol3-exec-view";
 import { resolveOffset, type NavResolution } from "./vol3-navigation";
 
 const inputClass =
@@ -43,6 +47,10 @@ const MODES = ["run", "editor", "processes", "query"] as const;
 type Mode = (typeof MODES)[number];
 const PROCESS_PLUGIN = "linux.pstree.PsTree";
 const PROCESS_SOURCES = /^(linux\.(?:pslist|pstree|psscan|pidhashtable))(?:\.|$)/i;
+
+/** A plugin by name, and by group when the picker named one (names may repeat across groups). */
+const matchesPlugin = (p: Vol3Plugin, name: string, from?: Vol3PluginSource) =>
+  p.name === name && (!from || (p.source ?? "volatility3") === from);
 
 function processSource(plugin: string) {
   return plugin.match(PROCESS_SOURCES)?.[1]?.toLowerCase() ?? "";
@@ -62,20 +70,25 @@ export function Vol3Panel({ resultsTarget, onRunStarted, requestedPlugin = "", r
   const { t } = useTranslation("vol3");
   const activeDump = useActiveDump();
   const activePath = activeDump?.path ?? "";
-  const viewPath = isMdview(activePath) ? activePath : "";
+  // The kernel view when a process sub-view is active (a process view is no in-process target).
+  const { vol3ViewPath: viewPath, subView, imageOnly } = useWorkspaceMemoryContext();
+  /** The open process view: a subprocess plugin with a pid argument runs on it so the backend adds `--pid`. */
+  const processViewPath = subView ? activePath : "";
   /** A `.msl` runs under stock vol (`-f x.msl`), not through the in-process `.mdview` runner. */
   const mslPath = activeDump?.format === "msl" || isMslImage(activePath) ? activePath : "";
   const caseDir = useImageStore((s) => s.caseDir);
   const [plugins, setPlugins] = useState<Vol3Plugin[]>([]);
   const [caseSources, setCaseSources] = useState<{ caseDir: string; sources: Vol3SourceMeta[] }>();
   const [selectedSource, setSelectedSource] = useState<{ name: string; caseDir: string; sha256: string; version: number | null }>();
-  const activeCaseDir = caseDir.trim();
+  // An image view's synthesized plugins live in the case the view was written to.
+  const activeCaseDir = caseDir.trim() || (imageOnly ? caseDirOfView(viewPath) : "");
   const sources = caseSources?.caseDir === activeCaseDir ? caseSources.sources : [];
   const sourceSelectionValid = !selectedSource || (
     selectedSource.caseDir === activeCaseDir &&
     sources.some((source) => source.name === selectedSource.name && source.sha256 === selectedSource.sha256 && source.version === selectedSource.version)
   );
   const [selected, setSelected] = useState("");
+  const [selectedFrom, setSelectedFrom] = useState<Vol3PluginSource>();
   const [description, setDescription] = useState<Vol3PluginDescription | null>(null);
   const [draft, setDraft] = useState<ArgDraft>({});
   const [errors, setErrors] = useState<ArgErrors>({});
@@ -147,12 +160,17 @@ export function Vol3Panel({ resultsTarget, onRunStarted, requestedPlugin = "", r
     });
   }, [pidArg, selectedPid, pluginPids, ctx.kind, description]);
 
+  // Detailed listing: stock + MemDiver + case plugins, each with its runner (the view picks the OS family).
   useEffect(() => {
     if (mslPath) return;
-    let current = true;
-    listVol3Plugins().then((l) => { if (current) setPlugins(l.plugins); }).catch((e) => { if (current) setLoadError(readableFailure(e)); });
-    return () => { current = false; };
-  }, [mslPath]);
+    // A newer view / case aborts the superseded catalogue request (the cleanup), not just ignores it.
+    const controller = new AbortController();
+    listVol3Plugins("linux", { viewPath, caseDir: activeCaseDir }, controller.signal)
+      // An image view has no in-process context: every plugin, stock ones too, runs under `vol`.
+      .then((l) => { if (!controller.signal.aborted) { setPlugins(imageOnly ? asSubprocessPlugins(l.plugins) : l.plugins); setLoadError(null); } })
+      .catch((e) => { if (!controller.signal.aborted) setLoadError(readableFailure(e)); });
+    return () => controller.abort();
+  }, [mslPath, viewPath, activeCaseDir, imageOnly]);
 
   useEffect(() => {
     if (!activeCaseDir || mslPath || mode !== "run") return;
@@ -169,8 +187,9 @@ export function Vol3Panel({ resultsTarget, onRunStarted, requestedPlugin = "", r
   }, [activeCaseDir, mode, mslPath, requestId]);
 
   /** Clear the previous plugin's form for *name* (state only; safe while rendering). */
-  const resetSelection = useCallback((name: string) => {
+  const resetSelection = useCallback((name: string, from?: Vol3PluginSource) => {
     setSelected(name);
+    setSelectedFrom(from);
     setSelectedSource(undefined);
     setLoadError(null);
     setDescription(null);
@@ -190,11 +209,20 @@ export function Vol3Panel({ resultsTarget, onRunStarted, requestedPlugin = "", r
       })
       .catch((e) => { if (request === describeRequest.current) setLoadError(readableFailure(e)); });
   }, []);
-  const choose = useCallback((name: string) => {
-    resetSelection(name);
-    describe(name);
-  }, [describe, resetSelection]);
+  const choose = useCallback((name: string, from?: Vol3PluginSource) => {
+    resetSelection(name, from);
+    // A subprocess plugin has no in-process requirements to describe: it runs by name under `vol`.
+    if (!isSubprocessPlugin(plugins.find((p) => matchesPlugin(p, name, from)))) describe(name);
+  }, [describe, resetSelection, plugins]);
 
+  // A different view may be another OS family: drop the old list and selection before the refetch answers.
+  const [listedFor, setListedFor] = useState(viewPath);
+  if (listedFor !== viewPath) {
+    setListedFor(viewPath);
+    setPlugins([]);
+    resetSelection("");
+    setLoadError(null);
+  }
   const chooseSource = (name: string) => {
     const source = sources.find((entry) => entry.name === name);
     if (!source) return;
@@ -220,10 +248,11 @@ export function Vol3Panel({ resultsTarget, onRunStarted, requestedPlugin = "", r
   }
   useEffect(() => {
     if (requestKey === null) return;
-    if (!requestedSource) describe(requestedPlugin);
+    // An image view runs every plugin under `vol`: there is nothing to describe in-process.
+    if (!requestedSource) { if (!imageOnly) describe(requestedPlugin); }
     else if (requestedSource.destination === "run")
       describe(requestedSource.name, requestedSource.caseDir, requestedSource.sha256);
-  }, [describe, requestKey, requestedPlugin, requestedSource]);
+  }, [describe, requestKey, requestedPlugin, requestedSource, imageOnly]);
 
   const submit = (request: Vol3RunRequest) => {
     setSubmitted(request);
@@ -281,6 +310,10 @@ export function Vol3Panel({ resultsTarget, onRunStarted, requestedPlugin = "", r
   };
 
   const running = state.status === "running";
+  const selectedPlugin = selectedSource ? undefined : plugins.find((p) => matchesPlugin(p, selected, selectedFrom));
+  const subprocessPlugin = isSubprocessPlugin(selectedPlugin) ? selectedPlugin : undefined;
+  const execTarget = execViewTarget(subprocessPlugin, { kernelViewPath: viewPath, processViewPath });
+  const imageExecArgs = imageOnly && subprocessPlugin ? pidArgsOf(subprocessPlugin.pid_argument ?? undefined, selectedPid) : "";
   const processOptions = [...new Set([PROCESS_PLUGIN, ...plugins.map(({ name }) => name).filter(processSource)])];
   const listRun = processRuns["linux.pslist"];
   const scanRun = processRuns["linux.psscan"];
@@ -363,7 +396,7 @@ export function Vol3Panel({ resultsTarget, onRunStarted, requestedPlugin = "", r
       <label className="block space-y-0.5"><span className="md-text-secondary">{t("run.caseDir")}</span>
         <input type="text" value={caseDir} onChange={(e) => useImageStore.getState().setCaseDir(e.target.value)}
             placeholder={t("run.casePlaceholder")} className={inputClass} data-testid="vol3-case-dir" /></label>
-      {!mslPath && <div role="tablist" aria-label={t("mode.label")} className="flex flex-wrap gap-1" data-testid="vol3-mode">
+      {!mslPath && !imageOnly && <div role="tablist" aria-label={t("mode.label")} className="flex flex-wrap gap-1" data-testid="vol3-mode">
         {MODES.map((m) => (
           <button key={m} type="button" role="tab" aria-selected={mode === m} data-testid={`vol3-mode-${m}`}
             onClick={() => setMode(m)}
@@ -411,19 +444,25 @@ export function Vol3Panel({ resultsTarget, onRunStarted, requestedPlugin = "", r
             <p>{t("run.context", { kind: view.kind, profile: view.profile?.origin ?? t("run.noProfile") })}</p>
             {selectedPid !== null && <span className="mt-1 inline-block rounded bg-[var(--md-bg-selected)] px-2 py-1">PID {selectedPid}</span>}
           </div>}
-          <PluginPicker plugins={plugins} selected={selectedSource ? "" : selected} onSelect={choose}
+          <PluginPicker plugins={plugins} selected={selectedSource ? "" : selected} selectedFrom={selectedFrom} onSelect={choose}
             sources={sources} selectedSource={selectedSource?.name} onSelectSource={chooseSource} />
-          {description && (
+          {subprocessPlugin && viewPath && (
+            // An image view pre-fills `--pid <selected>`: another selected pid is a new form, never a stale --pid.
+            <Vol3ExecViewForm key={`${subprocessPlugin.name}\u0000${execTarget}\u0000${imageExecArgs}`} plugin={subprocessPlugin}
+              viewPath={execTarget} pidScoped={execTarget === processViewPath && processViewPath !== ""} caseDir={activeCaseDir}
+              defaultArgs={imageExecArgs} />
+          )}
+          {!subprocessPlugin && description && (
             <ArgsForm requirements={requirements} draft={draft} errors={errors}
               pidAutoFill={ctx.kind === "process" ? pidArg : null}
               selectedPid={ctx.kind === "process" || pidArg === null ? null : selectedPid}
               selectedPidArg={pidArg}
               onChange={(name, value) => setDraft((d) => ({ ...d, [name]: value }))} />
           )}
-          {description && <pre className="rounded border border-[var(--md-border)] p-2 font-mono whitespace-pre-wrap break-all">
+          {!subprocessPlugin && description && <pre className="rounded border border-[var(--md-border)] p-2 font-mono whitespace-pre-wrap break-all">
             {selected} {JSON.stringify(buildArgs(requirements, draft).args)}
           </pre>}
-          <div className="grid grid-cols-2 gap-2">
+          {!subprocessPlugin && <><div className="grid grid-cols-2 gap-2">
             <label className="space-y-0.5"><span className="md-text-secondary">{t("run.limit")}</span>
               <input type="text" value={limit} onChange={(e) => setLimit(e.target.value)} className={inputClass} data-testid="run-limit" /></label>
             <label className="space-y-0.5"><span className="md-text-secondary">{t("run.timeout")}</span>
@@ -436,7 +475,7 @@ export function Vol3Panel({ resultsTarget, onRunStarted, requestedPlugin = "", r
               disabled={!viewPath || !selected || !description || !sourceSelectionValid || running || state.status === "cancelling"} onClick={start}>{t("run.button")}</button>
             {running && state.taskId && <button type="button" className={buttonClass} data-testid="vol3-cancel"
               onClick={() => void cancel()}>{t("run.cancel")}</button>}
-          </div>
+          </div></>}
         </>
       )}
       {mode === "run" && !viewPath && !mslPath && <p className="md-text-muted" data-testid="needs-view">{t("run.needView")}</p>}

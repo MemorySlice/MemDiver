@@ -371,3 +371,16 @@ Other limits:
 | `heap/builtin.py` | registration, priority 50, OS family |
 | `app/_pipeline_heap.py` | `USER_DATA_ALLOCATORS` for the `user_data` policy |
 | `engine/winheap_block_consensus.py` | blocks and opaque areas for the `windows_heap` method |
+
+## Sources and further reading
+
+- **Debugger and symbols.** WinDbg can identify Segment Heaps. The symbol
+  server provides symbols for matching Windows builds. Use the profile
+  table above for the provenance of MemDiver's build-specific offsets.
+  [WinDbg heap command](https://learn.microsoft.com/en-us/windows-hardware/drivers/debuggercmds/-heap),
+  [Microsoft public symbol server](https://learn.microsoft.com/en-us/windows-hardware/drivers/debugger/microsoft-public-symbols).
+- **Independent analysis.** Mark Vincent Yason's 2016 description of
+  Windows 10 covers the back end, variable-size allocator,
+  low-fragmentation heap, and large allocations. Read section 2 for the
+  architecture of that generation.
+  [Windows 10 Segment Heap Internals, section 2](https://www.blackhat.com/docs/us-16/materials/us-16-Yason-Windows-10-Segment-Heap-Internals-wp.pdf#page=6).

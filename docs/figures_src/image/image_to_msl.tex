@@ -1,0 +1,137 @@
+% image_to_msl -- from a full RAM image to Volatility 3 rows and a process .msl
+% (docs/quickstart/image.md, "The path"; step badges = the numbered steps there).
+% Band 1: `image probe`; `image profile` runs core.image.profiles.default_chain:
+%   ExplicitProvider (--isf, or a selected --draft) -> CacheProvider ->
+%   PakunodaLinuxProvider (--no-pakunoda skips) -> Vol3SymbolDirProvider;
+%   first hit wins. Nothing found -> ISF workbench (`isf probe`, `isf draft`,
+%   `isf try`, `isf draft export`; back in via --draft / --isf) or
+%   `image open --view kernel --no-profile` (page-table walk, kernel view only).
+% Band 2: `image open --view physical|kernel|process` writes a .mdview
+%   (ViewKind; the vol3-only `image` view is not drawn). `case init` holds them.
+% Band 3: `vol3 run` -> case table vol3__<os>_<plugin> (engine/vol3_runner.py);
+%   `image extract` -> .msl; `image siblings` / `image sibling-diff` read the
+%   image with --isf or the cached profile.
+\documentclass[tikz,border=6pt]{standalone}
+\usepackage{memdiver-figures}
+% a CLI option: two hyphens, no en-dash ligature
+\newcommand{\opt}[1]{\texttt{-{}-#1}}
+\begin{document}
+\begin{tikzpicture}[
+    fstep/.style={md box, minimum height=1.05cm, text width=2.8cm, font=\sffamily\footnotesize},
+    ext/.style={md external, text width=2.8cm, minimum height=1.05cm},
+    view/.style={md artifact, md highlight, text width=2.5cm, minimum height=1.05cm,
+      font=\sffamily\footnotesize},
+    art/.style={md artifact, md highlight, text width=2.5cm, minimum height=1.05cm,
+      font=\sffamily\footnotesize},
+    elab/.style={md edge label, align=center},
+    badge/.style={md step, anchor=center},
+  ]
+  % columns: chain 1.75 | probe/profile 5.1 | views 8.7 | run/extract 12.0 | outputs 15.2
+  \begin{scope}[on background layer]
+    \foreach \i/\xl/\w/\name in {0/-0.3/6.95/{Find a kernel profile (ISF)},
+        1/6.85/3.45/{Open a view (\texttt{.mdview})}, 2/10.55/6.25/{Use the view}} {
+      \node[md band, minimum width=\w cm, minimum height=12.0cm, anchor=north west]
+        (band\i) at (\xl, 3.05) {};
+      \node[md band label] at ($(band\i.north west)+(0.1,-0.05)$) {\name};
+    }
+  \end{scope}
+
+  % ------------------------------------------------------------ band 1
+  % the case comes first: everything derived below is written into it
+  \node[art] (case) at (1.75, 1.95) {\textbf{case directory}\\\texttt{case init demo}};
+  \node[md tiny, anchor=west, align=left, text width=3.2cm] at ($(case.east)+(0.25,0)$)
+    {views, \texttt{.msl} files and plugin tables are written here};
+  \node[ext] (img) at (1.75, 0) {full RAM image\\LiME, AVML, raw};
+  \node[fstep, text width=2.5cm] (probe) at (5.1, 0)
+    {\texttt{image probe}\\size, layers, profile\\status; \opt{banners}};
+  \draw[md arrow] (img) -- (probe);
+
+  % the profile chain (default_chain): first hit wins
+  \node[fstep] (expl) at (1.75, -1.6) {\textbf{explicit}\\\opt{isf FILE}, or a\\selected \opt{draft}};
+  \node[fstep] (cache) at (1.75, -3.1) {\textbf{cache}\\earlier result for\\this image (sha256)};
+  \node[ext] (paku) at (1.75, -4.6) {\textbf{pakunoda} builds an\\ISF from the image\\(\opt{no-pakunoda} skips)};
+  \node[ext] (v3sym) at (1.75, -6.1) {\textbf{Volatility 3}\\symbol directories,\\Linux banner match};
+  \draw[md arrow] (img) -- (expl) node[midway, elab] {\texttt{image profile}};
+  \foreach \a/\b in {expl/cache, cache/paku, paku/v3sym}
+    \draw[md link] (\a) -- (\b) node[midway, right, md tiny, xshift=2pt] {miss};
+
+  \node[art] (isf) at (5.1, -2.6) {\textbf{kernel profile}\\\texttt{.isf.json}; result\\names its \texttt{origin}};
+  \def\busH{3.55}
+  \draw[thick, draw=mdBlack!80] (\busH, -1.6) -- (\busH, -6.1);
+  \foreach \p in {expl, cache, paku, v3sym}
+    \draw[thick, draw=mdBlack!80] (\p.east) -- (\p.east -| {(\busH,0)});
+  \draw[md arrow] (\busH, -2.6) -- (isf.west);
+  \node[md tiny, rotate=90, fill=mdGrey!9] at (\busH+0.22, -4.6) {first hit wins};
+
+  % nothing found: two fallback routes
+  \node[fstep, text width=3.0cm] (wb) at (1.75, -8.0)
+    {\textbf{ISF workbench}\\\texttt{isf draft create} $\to$\\\texttt{isf try} $\to$\\\texttt{isf draft export}};
+  \node[fstep, text width=2.5cm] (nop) at (5.1, -8.0)
+    {\opt{no-profile}\\page-table walk,\\x86\_64 or aarch64};
+  \coordinate (split) at (1.75, -7.1);
+  \draw[md bad link, -] (v3sym.south) -- (split);
+  \draw[md bad link] (split) -- (wb.north);
+  \draw[md bad link] (split) -| (nop.north);
+  \node[md tiny, anchor=south, fill=mdGrey!9] at (3.45, -7.1) {nothing found};
+  % the workbench re-enters the chain as an explicit draft or ISF
+  \draw[md link] (wb.west) -- ++(-0.25, 0) |- (expl.west)
+    node[pos=0.25, elab, rotate=90] {\opt{draft} / \opt{isf}};
+
+  % ------------------------------------------------------------ band 2
+  \node[view] (phys) at (8.7, 0) {\texttt{physical}\\physical offsets,\\no profile needed};
+  \node[view] (kern) at (8.7, -2.85) {\texttt{kernel}\\kernel addresses;\\\texttt{image processes}};
+  \node[view] (proc) at (8.7, -5.1) {\texttt{process} \opt{pid N}\\one process's\\virtual addresses};
+
+  \draw[md arrow] (isf.east) -- (isf.east -| kern.west);
+  \draw[md arrow] (nop.east) -- (6.75, -8.0) |- ($(kern.west)+(0,-0.3)$);
+  \draw[md link] (kern) -- (proc) node[midway, elab] {pick a \texttt{pid}};
+  \node[md tiny, anchor=north, text width=3.3cm] at ($(proc.south)+(0,-0.12)$)
+    {\texttt{image translate}:\\virtual $\to$ physical address};
+
+  % the image itself: physical view and the sibling tools
+  \draw[md arrow] (img.north) -- (1.75, 1.15) -| (phys.north);
+  \draw[md arrow] (8.7, 1.15) -| (13.8, 0.53);
+  \node[md edge label] at (11.4, 1.15) {image};
+
+  % ------------------------------------------------------------ band 3
+  \node[fstep, text width=4.4cm] (sib) at (13.8, 0)
+    {\texttt{image siblings}, \texttt{image sibling-diff}\\processes of one program,\\with \opt{isf} or the cached profile};
+  \node[fstep, text width=2.3cm] (run) at (12.0, -2.85)
+    {\texttt{vol3 run}\\kernel or process\\view, a plugin};
+  \node[art, text width=2.8cm] (tbl) at (15.2, -2.85) {\textbf{case table}\\\texttt{vol3\_\_<os>\_<plugin>}\\\texttt{case query}};
+  \node[fstep, text width=2.3cm] (ext) at (12.0, -5.1)
+    {\texttt{image extract}\\a process view\\\opt{out x.msl}};
+  \node[art, text width=2.8cm] (msl) at (15.2, -5.1) {\textbf{\texttt{.msl}} capture\\uncaptured pages\\stay marked};
+  \node[fstep, text width=2.8cm] (methods) at (15.2, -8.0)
+    {any MemDiver method\\heap, keyfinders,\\\texttt{locate-key}};
+
+  \draw[md arrow] (kern.east) -- (run.west);
+  \draw[md arrow] (run) -- (tbl);
+  \draw[md arrow] (proc.east) -- (ext.west);
+  \draw[md arrow] (ext) -- (msl);
+  \draw[md arrow] (msl) -- (methods);
+
+  % ------------------------------------------------------------ step badges
+  \node[badge] at (case.north west) {1};
+  \node[badge] at (probe.north west) {2};
+  \node[badge] at (expl.north west) {3};
+  \node[badge] at (kern.north west) {4};
+  \node[badge] at (run.north west) {5};
+  \node[badge] at (tbl.north west) {6};
+  \node[badge] at (ext.north west) {7};
+  \node[badge] at (sib.north west) {8};
+
+  % ------------------------------------------------------------ legend
+  \def\ly{-9.55}
+  \node[md external, rounded corners=1.6mm, minimum width=0.8cm, minimum height=0.34cm, inner sep=0pt] (l1) at (0.1, \ly) {};
+  \node[md label, anchor=west] at (l1.east) {\,outside MemDiver};
+  \node[md cell, minimum width=0.4cm, minimum height=0.3cm, anchor=center] (l2) at (3.35, \ly) {};
+  \node[md label, anchor=west] at (l2.east) {\,MemDiver step};
+  \node[md artifact, md highlight, minimum width=0.45cm, minimum height=0.35cm, inner sep=0pt] (l3) at (6.0, \ly) {};
+  \node[md label, anchor=west] at (l3.east) {\,file on disk};
+  \draw[md bad link] (8.25, \ly) -- (9.05, \ly);
+  \node[md label, anchor=west] at (9.05, \ly) {\,fallback route};
+  \node[md step] (l5) at (11.75, \ly) {1};
+  \node[md label, anchor=west] at (l5.east) {\,numbered step in the text below};
+\end{tikzpicture}
+\end{document}

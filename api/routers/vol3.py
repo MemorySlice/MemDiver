@@ -13,9 +13,11 @@ each target's result before interpreting a proof verdict.
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
 
 from fastapi import APIRouter
+from fastapi.responses import FileResponse
 from pydantic import Field
 
 from memdiver.api.dependencies import task_manager_or_503
@@ -38,6 +40,8 @@ from memdiver.app.vol3_surface_limits import (
     synth_verification_targets,
 )
 from memdiver.app import (
+    vol3_exports,
+    vol3_view_exec,
     tools_case,
     tools_pipeline,
     tools_vol3,
@@ -54,6 +58,9 @@ _SYNTH_RUNNER = "memdiver.app.pipeline.vol3_synth_task_runner.run_synth_job"
 #: Job kind of a background synthesis; its artifact is ``vol3_synth_result``.
 SYNTH_JOB_KIND = "vol3_synth"
 _DISCOVER_RUNNER = "memdiver.app.pipeline.vol3_discover_task_runner.run_discover_job"
+_EXEC_VIEW_RUNNER = "memdiver.app.pipeline.vol3_exec_view_task_runner.run_exec_view_job"
+#: Job kind of a background plugin run on a view; its artifact is ``vol3_exec_view_result``.
+EXEC_VIEW_JOB_KIND = "vol3_exec_view"
 #: Job kind of a background blind run; its artifact is ``vol3_discover_result``.
 DISCOVER_JOB_KIND = "vol3_discover"
 #: A run within both bounds is answered inline; beyond either it becomes a job.
@@ -173,9 +180,22 @@ def _is_long_run(req: RunRequest) -> bool:
 
 
 @router.get("/plugins")
-def list_plugins(os_family: str = "linux"):
-    """The bundled plugins of one OS family."""
-    return tools_vol3.vol3_plugins_result(os_family).payload
+def list_plugins(os_family: str = "linux", detailed: bool = False,
+                 view_path: Optional[str] = None, case_dir: Optional[str] = None):
+    """The bundled plugins of one OS family.
+
+    ``detailed=true`` adds the MemDiver and case plugins (run by ``vol`` in a
+    subprocess) and gives every entry ``runner`` and ``source``; ``view_path``
+    then picks the OS family from the view's profile (``msl.*`` only for an
+    ``.msl``).
+    """
+    if not detailed:
+        return tools_vol3.vol3_plugins_result(os_family).payload
+    from memdiver.api.path_policy import allowed_roots
+
+    return vol3_view_exec.vol3_plugin_catalog_result(
+        os_family, view_path=view_path, case_dir=_case_target(case_dir) if case_dir else None,
+        read_roots=allowed_roots()).payload
 
 
 @router.post("/describe")
@@ -454,6 +474,26 @@ class ExecRequest(StrictModel):
     task_id: Optional[str] = None
 
 
+class ExecViewRequest(StrictModel):
+    """Run a plugin by name on the image of a kernel, process or image ``.mdview``."""
+
+    plugin: str
+    view_path: str
+    args: List[str] = Field(default_factory=list)
+    #: Overrides the server-owned ``-s`` directory built from the view's ISF.
+    symbol_dirs: List[str] = Field(default_factory=list)
+    plugin_dirs: List[str] = Field(default_factory=list)
+    #: The case whose registered plugins (the catalogue's ``case`` group) join ``-p``.
+    case_dir: Optional[str] = None
+    timeout_s: int = Field(default=tools_vol3_dev.DEFAULT_EXEC_TIMEOUT_S, ge=1,
+                           le=MAX_EXEC_TIMEOUT_S)
+    max_rows: int = tools_vol3_dev.DEFAULT_EXEC_MAX_ROWS
+    vol_bin: Optional[str] = None
+    vol_python: Optional[str] = None
+    out_dir: Optional[str] = None
+    async_: bool = Field(default=False, alias="async")
+
+
 class RefereeRequest(StrictModel):
     plugin: str
     corpus: str
@@ -571,8 +611,15 @@ def _discover_kwargs(req: DiscoverRequest) -> Dict[str, Any]:
     check_discover_dumps(req.dump_paths)
     kwargs = req.model_dump(exclude={"synth_options"})
     kwargs["case_dir"] = _case_target(req.case_dir)
-    kwargs["synth_options"] = checked_synth_options(req.synth_options) or None
+    kwargs["synth_options"] = checked_synth_options(_contained_synth_case(req.synth_options)) or None
     return kwargs
+
+
+def _contained_synth_case(options: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """``synth_options`` with its ``case_dir`` held to the write roots like the top-level one."""
+    if not options or not options.get("case_dir"):
+        return options
+    return {**options, "case_dir": _case_target(options["case_dir"])}
 
 
 @router.post("/discover")
@@ -608,6 +655,53 @@ def exec_plugin(req: ExecRequest):
         include_memdiver_plugins=req.include_memdiver_plugins, timeout_s=req.timeout_s,
         max_rows=req.max_rows, vol_bin=req.vol_bin, vol_python=req.vol_python,
         out_dir=_contained(req.out_dir)).payload
+
+
+def _exec_view_kwargs(req: ExecViewRequest) -> Dict[str, Any]:
+    from memdiver.api.path_policy import allowed_roots
+
+    return {"plugin": req.plugin, "view_path": req.view_path, "args": list(req.args),
+            "symbol_dirs": list(req.symbol_dirs), "plugin_dirs": list(req.plugin_dirs),
+            "timeout_s": req.timeout_s, "max_rows": req.max_rows, "vol_bin": req.vol_bin,
+            "vol_python": req.vol_python, "out_dir": _contained(req.out_dir),
+            "case_dir": _case_target(req.case_dir), "read_roots": allowed_roots()}
+
+
+def _is_long_exec(req: ExecViewRequest) -> bool:
+    return req.async_ or req.timeout_s > SYNC_MAX_TIMEOUT_S
+
+
+@router.post("/exec-view")
+def exec_plugin_on_view(req: ExecViewRequest):
+    """Run a named plugin under stock ``vol`` on the image behind a view.
+
+    The view's ISF is the symbol directory unless ``symbol_dirs`` overrides
+    it; a process view adds ``--pid`` when the plugin takes one. An image view
+    (e.g. a Windows image with its kernel ISF) is read only this way. A run with
+    ``async`` or a timeout above the synchronous limit becomes a job after the
+    view, its image and its profile are checked.
+    """
+    kwargs = _exec_view_kwargs(req)
+    if not _is_long_exec(req):
+        return vol3_view_exec.vol3_exec_view_result(**kwargs).payload
+    vol3_view_exec.preflight_exec_view(
+        req.plugin, req.view_path, args=req.args, symbol_dirs=req.symbol_dirs,
+        plugin_dirs=req.plugin_dirs, vol_bin=req.vol_bin, vol_python=req.vol_python,
+        read_roots=kwargs["read_roots"], case_dir=kwargs["case_dir"])
+    job_kwargs = {**kwargs, "read_roots": [str(root) for root in kwargs["read_roots"]]}
+    return submit_job(task_manager_or_503(), EXEC_VIEW_JOB_KIND, _EXEC_VIEW_RUNNER,
+                      {"kwargs": job_kwargs})
+
+
+@router.get("/exports/{run_id}/{name}")
+def download_exec_export(run_id: str, name: str):
+    """Serve one file an ``exec-view`` run wrote into its server-owned export directory.
+
+    Only a plain file name inside that run's own directory is served; a
+    traversal, a symlink or an unknown run is refused.
+    """
+    path = vol3_exports.resolve_export(run_id, name)
+    return FileResponse(path, media_type="application/octet-stream", filename=path.name)
 
 
 @router.post("/referee")

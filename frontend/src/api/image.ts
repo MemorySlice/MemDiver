@@ -8,15 +8,20 @@
 
 import { compact, postJson, request } from "./client";
 
-export type ImageViewKind = "physical" | "kernel" | "process";
+/** `image`: the image plus its ISF for `vol` subprocess runs only (e.g. Windows; no in-process paging). */
+export type ImageViewKind = "physical" | "kernel" | "process" | "image";
 
 export interface ProfileStatus {
   /** `found` | `missing` | `unknown` (image not hashed yet). */
   status: "found" | "missing" | "unknown";
   isf?: string;
   origin?: string;
+  /** The ISF's OS (`linux`, `windows`, `mac`), or null when its metadata does not say. */
+  os_family?: string | null;
   banner?: string;
   reason?: string;
+  /** Provider details; a cached profile carries `cached_origin` (the tool that built it). */
+  details?: { cached_origin?: string; pakunoda_version?: string };
   attempts?: string[][];
 }
 
@@ -189,3 +194,64 @@ export const listImageProcesses = (viewPath: string, limit?: number, source: Pro
 
 export const startExtractProcessJob = (viewPath: string, outPath: string) =>
   postJson<ImageJobTicket>("/api/image/extract-process", { view_path: viewPath, out_path: outPath });
+
+/** Why a translated piece has no physical page (`null` when it has one). */
+export type TranslateReason = "empty_entry" | "non_present_entry" | "no_translation" | "table_not_captured";
+
+/** One page-bounded piece of a translated virtual range. Addresses are `0x…` hex strings. */
+export interface TranslateFragment {
+  va: string;
+  pa: string | null;
+  image_offset: string | null;
+  size: number;
+  page_size: number | null;
+  present: boolean;
+  captured: boolean;
+  reason: TranslateReason | null;
+}
+
+/** `GET /api/image/translate`: a view's virtual range resolved to physical addresses and image offsets. */
+export interface TranslateResult {
+  view_path: string;
+  view: ImageViewKind;
+  pid: number | null;
+  capture_id: string;
+  image_path: string;
+  /** Whether `image_offset` counts bytes of the image file or of its decompressed stream. */
+  image_offset_basis: "file" | "decompressed";
+  va: string;
+  /** Bytes translated: a "vas" range is cut where its captured run ends. */
+  length: number;
+  /** Echoed when the range started from a hex-view offset. */
+  coordinate?: TranslateCoordinate;
+  offset?: number;
+  pa: string | null;
+  image_offset: string | null;
+  page_size: number | null;
+  present: boolean;
+  captured: boolean;
+  fragments: TranslateFragment[];
+  unmapped: { va: string; size: number; reason: TranslateReason }[];
+}
+
+/** The backend refuses a translate length above this (1 MiB). */
+export const TRANSLATE_MAX_LENGTH = 1024 * 1024;
+
+/** The hex views a translation can start from: the server maps their offsets to an address. */
+export type TranslateCoordinate = "va" | "vas";
+
+/**
+ * Where a translated range starts: a virtual address, or an offset in a hex view's
+ * coordinate (W1: the client sends the coordinate it has; the server applies it).
+ */
+export type TranslateStart = { va: string } | { offset: number; coordinate: TranslateCoordinate };
+
+export const translateImageRange = (viewPath: string, start: TranslateStart, length: number, signal?: AbortSignal) => {
+  const qs = new URLSearchParams({ view_path: viewPath, length: String(length) });
+  if ("va" in start) qs.set("va", start.va);
+  else {
+    qs.set("offset", String(start.offset));
+    qs.set("coordinate", start.coordinate);
+  }
+  return request<TranslateResult>(`/api/image/translate?${qs}`, { signal });
+};

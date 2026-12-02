@@ -16,6 +16,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
+from memdiver.core.address import parse_address
 from memdiver.core.image.context import file_sha256, require_pakunoda
 from memdiver.core.location import AddressSpace, Location
 from memdiver.core.service_errors import invalid_input, CapabilityError, ErrorCategory, require_file
@@ -878,12 +879,7 @@ def isf_draft_get_result(case_dir: str, capture_id: str, name: str, *,
 
 
 def _address(value: Any) -> int:
-    if isinstance(value, str):
-        try:
-            return int(value, 0)
-        except ValueError as exc:
-            raise invalid_input(f"address is not a number: {value!r}", "isf_address_invalid") from exc
-    return value
+    return parse_address(value, "isf_address_invalid", "address")
 
 
 def _require_args(op: str, args: Mapping[str, Any]) -> None:

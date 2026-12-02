@@ -67,6 +67,17 @@ decrypt — a handshake-only session cannot confirm a key.
 
 #### Reading the accounting fields
 
+The figure shows where a capture loses coverage on its way to the oracle, and
+which report field records each loss.
+
+:::{figure} ../_static/figures/oracle/pcap_oracle_accounting.svg
+:alt: A funnel diagram of the pcap oracle's accounting. At the top, the user's capture file (.pcap or .pcapng) feeds flow_count directional TCP flows into a funnel of five gates. Each gate has a hatched side note that says what it drops and where the report records it. Gate one, both hellos found, drops sessions as skipped_sessions entries no_client_hello and no_server_hello. Gate two, cipher suite supported, drops sessions as unsupported_cipher_suite; no_cipher_suite and short_random are defensive guards only. Gate three, session pin, records client_random_mismatch: the session is listed but gets no challenges. Gate four, ChangeCipherSpec, records no_change_cipher_spec for TLS 1.2, per direction: the session is kept but that direction is not covered. Gate five, record cap, drops records past max_records_per_direction (default 16) in one direction, reported as records_truncated. The funnel ends in a green box, covered records, records_returned. That box feeds a step that turns records into challenges, one per sequence number tried: up to 9 per TLS 1.3 record, one per TLS 1.2 record, about 3.9 per TLS 1.3 record on average over the corpus. The challenges form one flat stream of twelve chips from sessions S1, S2 and S3 in parse order, four each, labelled challenges_available = 12. A vermillion cut line after the seventh chip marks max_challenges = 7. The first seven chips are labelled challenges_returned = 7; the five chips after the cut are hatched. S2 keeps 3 of its 4 challenges and S3 reports challenges_returned 0. Only the first seven challenges reach ResourceOracle verify(candidate). A green link leads to a hit with confirmed_by pcap when a kept challenge decrypts; a dashed vermillion link leads to no hit when none decrypts. A legend explains the green kept fill, the vermillion hatch for dropped, uncovered or cut, and the stadium shape for the user's capture outside MemDiver.
+:width: 100%
+:align: center
+
+What the pcap oracle keeps and drops on the way from a capture to a verdict, and the field that reports each loss.
+:::
+
 `session_count` and `sessions` describe what the parser **kept**. The remaining
 top-level keys describe what it **dropped**, and they are the reason a
 `verified_count: 0` run is interpretable at all:
@@ -210,6 +221,17 @@ where the true TLS traffic secret sits at offset `585148` (and `585148 % 8 == 4`
 | `8` | 110,326 | 15.7 % | **no** — 585148 is not 8-aligned |
 | `4` | 194,720 | 27.8 % | yes |
 | `1` (default) | 701,084 | 100 % | yes |
+
+The figure shows the same example at byte level. At `--stride 8` the nearest
+windows start 4 bytes before and 4 bytes after the key, so none starts on it.
+
+:::{figure} ../_static/figures/oracle/pcap_oracle_stride.svg
+:alt: A byte strip of memory from offset 585136 to 585167, divided into 8-byte blocks with boundaries at 585136, 585144, 585152, 585160 and 585168. The key bytes, shaded vermillion, start at offset 585148 and continue to 585179 (32 bytes, --key-sizes 32). A callout reads: key starts at 585148, 585148 % 8 = 4, 585148 % 4 = 0. Below the strip are three rows of tick marks, one per tested window start. The --stride 8 row has ticks only at the block boundaries; dashed vermillion arrows mark the nearest windows at 585144 (4 bytes early) and 585152 (4 bytes late), and a cross marks the untested key start. Its note reads 110,326 candidates, 15.7 % coverage, no window at 585148, key missed. The --stride 4 row has a tick every 4 bytes, and a green arrow marks a window starting exactly at 585148; its note reads 194,720 candidates, 27.8 % coverage, key reachable. The --stride 1 row has a tick at every byte and a green arrow at 585148; its note reads 701,084 candidates, 100 % coverage (default), key reachable. A legend explains key bytes, a tested window start, a window on the key start, and the nearest window with the wrong start.
+:width: 100%
+:align: center
+
+The stride grid is absolute: at `--stride 8` no candidate window starts at the key's offset 585148.
+:::
 
 Note that `--stride` and `--alignment` are **two different grids**, and only one
 of them can cost you the key.
@@ -500,3 +522,11 @@ verification table. Each hook receives a `CaptureRequest` (path,
 protocol, key type, candidate, frames, metadata, Decode As selector and
 whether TShark was requested) or the adapter itself, and returns a
 `CaptureResult`, a filter string or key-log lines.
+
+## Sources and further reading
+
+- The TLS 1.3 specification defines the key schedule and record protection.
+  RFC 9846 supersedes the original RFC 8446.
+  [RFC 9846](https://www.rfc-editor.org/rfc/rfc9846.html) · [RFC 8446](https://www.rfc-editor.org/rfc/rfc8446.html)
+- NIST defines the authenticated encryption mode used in AES-GCM records.
+  [SP 800-38D: Galois/Counter Mode (GCM) and GMAC](https://csrc.nist.gov/pubs/sp/800/38/d/final)

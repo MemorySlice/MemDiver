@@ -22,6 +22,7 @@ import { FormatNavigator } from "@/components/format/FormatNavigator";
 import { HeapOverview } from "@/components/heap/HeapOverview";
 import { HeapPanel } from "@/components/heap/HeapPanel";
 import { ImagePanel } from "@/components/image/ImagePanel";
+import { ImageOnlyPanel } from "@/components/image/ImageOnlyPanel";
 import { BookmarkList } from "@/components/investigation/BookmarkList";
 import { InvestigationPanel } from "@/components/investigation/InvestigationPanel";
 import { IsfBuilder } from "@/components/isf/IsfBuilder";
@@ -178,10 +179,14 @@ export function HeapOverviewPane({ dumpPath }: SidePaneProps) {
 
 /** One pane for both the "image" and "processes" tabs: switching between them keeps the panel. */
 export function ImageSectionPane({ tabId, context, onProcessPlugin, onCrossCheck }: SidePaneProps) {
+  if (context.imageOnly) {
+    return <ImageOnlyPanel section={tabId === "processes" ? "processes" : "image"} imagePath={context.imagePath}
+      viewPath={context.vol3ViewPath} onProcessPlugin={onProcessPlugin} />;
+  }
   return (
     <ImagePanel
       section={tabId === "processes" ? "processes" : "image"}
-      sourcePath={context.imagePath}
+      sourcePath={context.imagePath} subView={context.subView} toolsView={context.vol3ViewPath}
       onProcessPlugin={onProcessPlugin} onCrossCheck={onCrossCheck}
     />
   );
@@ -189,11 +194,13 @@ export function ImageSectionPane({ tabId, context, onProcessPlugin, onCrossCheck
 
 /** Kept mounted (hidden) once opened for the active dump, so a running plugin survives tab switches. */
 export function Vol3Pane({ active, context, vol3 }: SidePaneProps) {
-  const { activePath, fullImage } = context;
+  // Keyed on the vol3 target: in an image sub-view that is the kernel view, so switching
+  // between process views keeps the panel (and a running plugin).
+  const { activePath, imageSession, vol3ViewPath } = context;
   return (
     <div hidden={!active}>
-      <Vol3Panel key={activePath} resultsTarget={fullImage ? vol3.resultsTarget : null}
-        onRunStarted={fullImage ? vol3.openRuns : undefined}
+      <Vol3Panel key={vol3ViewPath || activePath} resultsTarget={imageSession ? vol3.resultsTarget : null}
+        onRunStarted={imageSession ? vol3.openRuns : undefined}
         requestedPlugin={vol3.requestedPlugin} requestedSource={vol3.requestedSource} requestId={vol3.requestId} />
     </div>
   );

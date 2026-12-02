@@ -1,7 +1,7 @@
 import type { PageStateInterval } from "@/api/types";
 import type { HexViewMode } from "@/stores/hex-store";
 
-export type ImageViewKind = "physical" | "kernel" | "process";
+export type ImageViewKind = "physical" | "kernel" | "process" | "image";
 
 /** What the hex viewer is showing, as far as address translation is concerned. */
 export interface ViewContext {

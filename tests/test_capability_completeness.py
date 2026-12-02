@@ -38,6 +38,7 @@ PRODUCER_MODULE_PATTERNS: Tuple[str, ...] = (
     "app/experiment_orchestration.py",
     "app/goheap_reduce.py",
     "app/vol3_synth.py",
+    "app/vol3_view_exec.py",
 )
 
 _HTTP_METHODS: FrozenSet[str] = frozenset(
@@ -72,6 +73,17 @@ EXEMPT_PRODUCERS: FrozenSet[Tuple[str, str]] = frozenset({
         "memdiver.app.tools_ram_map.compare_captures",
         "Web-only RAM-map cross-capture compare (POST /ram-map/compare, itself in "
         "EXEMPT_ROUTES); moved down from api/routers/image.py, no CLI/MCP surface yet.",
+    ),
+    (
+        "memdiver.app.vol3_view_exec.vol3_plugin_catalog_result",
+        "Web plugin-picker listing (GET /api/vol3/plugins?detailed=true): the stock "
+        "catalogue plus the syntax-scanned MemDiver and case plugins; the stock part "
+        "is vol3.plugins on every surface.",
+    ),
+    (
+        "memdiver.app.vol3_view_exec.preflight_exec_view",
+        "NOT A PRODUCER: the synchronous refusal check POST /api/vol3/exec-view runs "
+        "before it submits vol3.exec_view as a job.",
     ),
     (
         "memdiver.app.tools_ram_map.ram_map_inputs",
@@ -369,6 +381,11 @@ EXEMPT_ROUTES: FrozenSet[Tuple[str, str]] = frozenset({
         "Lists recorded analysis annotations within an address range for the web RAM-map view.",
     ),
     (
+        "vol3:GET /exports/{run_id}/{name}",
+        "Serves one file a web exec-view run wrote into its server-owned export directory; "
+        "CLI and MCP report the file paths in the run result.",
+    ),
+    (
         "vol3:POST /sources/register",
         "Registers a reviewed plugin from a completed web synthesis job.",
     ),
@@ -584,6 +601,12 @@ EXEMPT_ROUTES: FrozenSet[Tuple[str, str]] = frozenset({
         "pipeline:GET /runs/{task_id}",
         "Task-record read-through for a pipeline run — async transport, not "
         "compute.",
+    ),
+    (
+        "pipeline:GET /runs/{task_id}/emitted-plugin",
+        "Reads a finished web run's task record to show its emitted plugin folder, "
+        "vol name and per-dump entries in the web UI; the run itself goes through "
+        "vol3.exec (POST /api/vol3/exec with task_id).",
     ),
     (
         "pipeline:DELETE /runs/{task_id}",

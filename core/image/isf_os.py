@@ -17,6 +17,7 @@ import copy
 import gzip
 import json
 import lzma
+import os
 import re
 from functools import lru_cache
 from pathlib import Path
@@ -98,13 +99,33 @@ def is_windows_isf(isf_path: Optional[Path]) -> bool:
     return isf_path is not None and isf_os_family(Path(isf_path)) == OS_WINDOWS
 
 
+#: A PDB database name is one plain file name (``ntkrnlmp.pdb``): it becomes a directory.
+_PDB_DATABASE = re.compile(r"^[A-Za-z0-9_.-]+$")
+_PDB_GUID = re.compile(r"^[0-9A-Fa-f]{32}$")
+
+
+def _pdb_fields_valid(database: Any, guid: Any, age: Any) -> bool:
+    """The ISF's PDB fields are safe to use as path parts (they come from file content)."""
+    return (isinstance(database, str) and bool(_PDB_DATABASE.match(database))
+            and database not in (".", "..") and isinstance(guid, str)
+            and bool(_PDB_GUID.match(guid)) and isinstance(age, int)
+            and not isinstance(age, bool) and age >= 0)
+
+
 def windows_pdb_identity(isf_path: Path) -> Optional[Dict[str, Any]]:
-    """``{"database", "GUID", "age"}`` of a Windows kernel ISF, else None."""
+    """``{"database", "GUID", "age"}`` of a Windows kernel ISF, else None.
+
+    The fields come from the ISF's own content and become ``vol -s`` path parts,
+    so a database that is not one plain file name, a GUID that is not 32 hex
+    digits or an age that is not a non-negative integer gives None.
+    """
     pdb = ((isf_metadata(isf_path) or {}).get(OS_WINDOWS) or {}).get("pdb") or {}
-    if not (pdb.get("database") and pdb.get("GUID") and pdb.get("age") is not None):
+    if not isinstance(pdb, dict):
         return None
-    return {"database": str(pdb["database"]), "GUID": str(pdb["GUID"]).upper(),
-            "age": int(pdb["age"])}
+    database, guid, age = pdb.get("database"), pdb.get("GUID"), pdb.get("age")
+    if not _pdb_fields_valid(database, guid, age):
+        return None
+    return {"database": database, "GUID": str(guid).upper(), "age": age}
 
 
 def windows_symbol_dir(isf_path: Path, work_dir: Path) -> Path:
@@ -117,9 +138,27 @@ def windows_symbol_dir(isf_path: Path, work_dir: Path) -> Path:
     pdb = windows_pdb_identity(resolved)
     if pdb is None:
         raise ValueError(f"{resolved.name} is not a Windows kernel ISF (no metadata.windows.pdb)")
-    return isf_symbol_dir(resolved, work_dir, Path(OS_WINDOWS) / pdb["database"],
-                          f"{pdb['GUID']}-{pdb['age']}{isf_suffix(resolved.name)}")
+    name = f"{pdb['GUID']}-{pdb['age']}{isf_suffix(resolved.name)}"
+    root = os.path.normpath(os.path.abspath(work_dir))
+    entry = os.path.normpath(os.path.join(root, OS_WINDOWS, pdb["database"], name))
+    if os.path.commonpath([root, entry]) != root:  # lexical: the entry itself is a symlink
+        raise ValueError(f"{resolved.name}: the PDB entry leaves the symbol directory")
+    return isf_symbol_dir(resolved, work_dir, Path(OS_WINDOWS) / pdb["database"], name)
+
+
+def isf_symbol_dir_for(isf_path: Path, work_dir: Path, os_family: Optional[str] = None) -> Path:
+    """*work_dir* as a ``vol -s`` directory holding *isf_path*, laid out for its OS family.
+
+    A Windows kernel ISF uses vol's PDB lookup layout (:func:`windows_symbol_dir`,
+    which raises ValueError for a non-Windows ISF); any other family is linked under
+    ``<work_dir>/<os_family>/`` (``linux`` when unknown). Idempotent.
+    """
+    from memdiver.engine.vol3_subproc import isf_symbol_dir
+
+    if os_family == OS_WINDOWS:
+        return windows_symbol_dir(isf_path, work_dir)
+    return isf_symbol_dir(isf_path, work_dir, os_family or OS_LINUX)
 
 
 __all__ = ["OS_LINUX", "OS_MAC", "OS_WINDOWS", "is_windows_isf", "isf_metadata",
-           "isf_os_family", "windows_pdb_identity", "windows_symbol_dir"]
+           "isf_os_family", "isf_symbol_dir_for", "windows_pdb_identity", "windows_symbol_dir"]

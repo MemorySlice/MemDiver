@@ -17,7 +17,7 @@ import duckdb
 from memdiver.core.image.adapters import PhysicalAdapter, _iter_vmas
 from memdiver.core.image.context import file_sha256, get_image_context
 from memdiver.core.image.context import image_context_for as _context_for
-from memdiver.core.image.view_descriptor import read_view_descriptor as _read_descriptor
+from memdiver.core.image.view_descriptor import read_view_descriptor, require_address_space
 from memdiver.core.service_errors import invalid_input
 
 PAGE = 4096
@@ -49,6 +49,13 @@ def _digest(path):
         while len(_DIGESTS) > _DIGESTS_MAX:
             _DIGESTS.popitem(last=False)
     return digest
+
+
+def _read_descriptor(view_path):
+    """``(path, descriptor)`` of a view the RAM map can read (an image view has no address space)."""
+    path, descriptor = read_view_descriptor(view_path)
+    require_address_space(descriptor)
+    return path, descriptor
 
 
 def index_path(view_path, case_dir):

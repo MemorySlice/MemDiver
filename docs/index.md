@@ -28,6 +28,18 @@ runs. Search for known bytes, measure entropy, or compare regions for
 changes. Use structure definitions and heap analysis to put a match in
 context.
 
+The figure shows the workflow in four steps: capture, normalise to `.msl`,
+find candidates, then verify and export them. For the layers of the code
+behind each step, see [](architecture/index.md).
+
+:::{figure} _static/figures/overview/how_it_works.svg
+:alt: Four grey columns, read left to right. Column 1, Capture, holds two inputs from outside MemDiver: N captures of one process (from memslicer, lldb or fridump, or an ELF core, minidump or raw dump) and a full RAM image (LiME, AVML or raw). Column 2, Normalise, holds one .msl file, the common format. The process captures reach it through the capture, experiment or import commands; the RAM image reaches it through image extract, once per process. Under the .msl file a note says that open_dump gives raw, va and vas views. Column 3, Find, holds five methods. The .msl file feeds four of them: differential consensus (variance over N dumps), the heap block methods scudo, go_heap and windows_heap (tinted as allocator-specific), keyfinders on one dump (keys), and locate-key (known key to where it lives). The RAM image feeds the fifth, image sibling-diff, which compares processes of one program in one image. All five send candidates to column 4, Verify and export, where an oracle (your own .py file, the pcap oracle or the format verifiers) checks them. A verified key goes to four output files: an NSS keylog for Wireshark, a YARA or JSON key pattern, a Volatility 3 plugin, and case tables in Parquet. A band across the bottom says that the same producers stand behind every surface: the web UI, the CLI, the MCP server and the Python library all call app/. A legend explains the stadium shape (outside MemDiver), the white box (MemDiver step), the yellow tint (allocator-specific) and the heavy box with a folded corner (file on disk).
+:width: 100%
+:align: center
+
+How MemDiver turns memory captures into a verified key and files you can use in other tools.
+:::
+
 The browser workspace displays the bytes and the evidence from each analysis.
 Use the optional Marimo sandbox for notebook workflows. The MCP server gives
 tool clients access to the same analysis engine.
@@ -74,7 +86,7 @@ Reference pages for the detection algorithms and the nine visualization views.
 | Detection algorithms | **15** (8 generic + 7 key finders) | `algorithms/` |
 | CLI subcommands | **57** | `cli/` |
 | FastAPI routers | **31** + 2 WebSockets | `api/routers/` |
-| MCP server | **139** tools · **8** prompts · **4** resource templates | `mcp_server/` |
+| MCP server | **141** tools · **8** prompts · **4** resource templates | `mcp_server/` |
 | Exporters | YARA · JSON · Volatility3 | `architect/` |
 | Dump backends | `memslicer` · `lldb` · `fridump` | `core/dump_driver.py` |
 | Visualization views | **9**: 5 in the web UI, 4 in the Marimo app | `frontend/` + `ui/` |

@@ -1,13 +1,18 @@
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 
-import type { Vol3Plugin, Vol3SourceMeta } from "@/api/vol3";
+import type { Vol3Plugin, Vol3PluginSource, Vol3SourceMeta } from "@/api/vol3";
+import { groupPlugins } from "./vol3-exec-view";
+
+const badgeClass = "ml-1 rounded border border-[var(--md-border)] px-1 text-[10px]";
 
 /** Searchable list of the bundled plugins (name + one-line description). */
-export function PluginPicker({ plugins, selected, onSelect, sources = [], selectedSource, onSelectSource }: {
+export function PluginPicker({ plugins, selected, selectedFrom, onSelect, sources = [], selectedSource, onSelectSource }: {
   plugins: readonly Vol3Plugin[];
   selected: string;
-  onSelect: (name: string) => void;
+  /** The group of the selected plugin: a case or MemDiver plugin may share a stock plugin's name. */
+  selectedFrom?: Vol3PluginSource;
+  onSelect: (name: string, from?: Vol3PluginSource) => void;
   sources?: readonly Vol3SourceMeta[];
   selectedSource?: string;
   onSelectSource?: (name: string) => void;
@@ -24,6 +29,23 @@ export function PluginPicker({ plugins, selected, onSelect, sources = [], select
   const needle = query.trim().toLowerCase();
   const shownSources = sources.filter((source) =>
     !pidOnly && [source.name, source.description ?? ""].some((value) => value.toLowerCase().includes(needle)));
+
+  const groups = groupPlugins(shown);
+  const isSelected = (p: Vol3Plugin) =>
+    p.name === selected && (!selectedFrom || (p.source ?? "volatility3") === selectedFrom);
+  const renderOption = (p: Vol3Plugin) => (
+    <li key={p.name}>
+      <button type="button" onClick={() => onSelect(p.name, p.source)} data-testid="plugin-option"
+        aria-pressed={isSelected(p)} title={p.description}
+        className={`w-full text-left px-2 py-1 text-xs hover:bg-[var(--md-bg-hover)] ${
+          isSelected(p) ? "bg-[var(--md-bg-hover)] md-text-accent" : ""}`}>
+        <span className="break-all font-mono">{p.name}</span>
+        {p.pid_argument && <span className={badgeClass}>PID</span>}
+        {p.runner && <span className={badgeClass} data-testid="plugin-runner-badge" data-runner={p.runner}>{t(`plugin.runner.${p.runner}`)}</span>}
+        {p.description && <span className="block md-text-muted">{p.description}</span>}
+      </button>
+    </li>
+  );
 
   return (
     <div className="space-y-1" data-testid="plugin-picker">
@@ -50,21 +72,15 @@ export function PluginPicker({ plugins, selected, onSelect, sources = [], select
           </li>)}
         </ul>
       </section>}
-      <ul className="max-h-64 overflow-auto rounded border border-[var(--md-border)]">
-        {shown.map((p) => (
-          <li key={p.name}>
-            <button type="button" onClick={() => onSelect(p.name)} data-testid="plugin-option"
-              aria-pressed={p.name === selected} title={p.description}
-              className={`w-full text-left px-2 py-1 text-xs hover:bg-[var(--md-bg-hover)] ${
-                p.name === selected ? "bg-[var(--md-bg-hover)] md-text-accent" : ""}`}>
-              <span className="break-all font-mono">{p.name}</span>
-              {p.pid_argument && <span className="ml-1 rounded border border-[var(--md-border)] px-1 text-[10px]">PID</span>}
-              {p.description && <span className="block md-text-muted">{p.description}</span>}
-            </button>
-          </li>
-        ))}
-        {shown.length === 0 && shownSources.length === 0 && <li className="px-2 py-1 text-xs md-text-muted">{t("plugin.none")}</li>}
-      </ul>
+      <div className="max-h-64 overflow-auto rounded border border-[var(--md-border)]">
+        {groups ? groups.map((group) => (
+          <section key={group.source} aria-label={t(`plugin.group.${group.source}`)} data-testid={`plugin-group-${group.source}`}>
+            <h4 className="px-2 py-1 text-[10px] font-semibold uppercase md-text-secondary">{t(`plugin.group.${group.source}`)}</h4>
+            <ul>{group.plugins.map(renderOption)}</ul>
+          </section>
+        )) : <ul>{shown.map(renderOption)}</ul>}
+        {shown.length === 0 && shownSources.length === 0 && <p className="px-2 py-1 text-xs md-text-muted">{t("plugin.none")}</p>}
+      </div>
     </div>
   );
 }

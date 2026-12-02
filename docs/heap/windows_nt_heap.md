@@ -738,3 +738,16 @@ different capture. See [Plugin synthesis](../vol3/SYNTHESIS.md#recipe-v2).
 | `cli/pipeline_run.py`, `cli/consensus.py`, `cli/pipeline.py`, `cli/heap.py` | CLI commands |
 | `mcp_server/tool_families/pipeline_stages.py`, `mcp_server/tool_families/heap.py` | MCP tools |
 | `api/routers/pipeline.py` | REST parameters (`WindowsHeapParams`) |
+
+## Sources and further reading
+
+- **Debugger and symbols.** The WinDbg heap command identifies heap types
+  and inspects allocations. Use symbols for the target Windows build when
+  comparing structure layouts.
+  [WinDbg heap command](https://learn.microsoft.com/en-us/windows-hardware/drivers/debuggercmds/-heap),
+  [Microsoft public symbol server](https://learn.microsoft.com/en-us/windows-hardware/drivers/debugger/microsoft-public-symbols).
+- **Research.** Daniel Uroz, Abraham Díaz-Campo Pinilla, and Ricardo J.
+  Rodríguez (2026) describe forensic NT heap traversal, including the
+  back end and low-fragmentation heap, and evaluate their Volatility 3
+  HeapList plugin.
+  [Structural analysis of the Windows NT heap for memory forensics](https://doi.org/10.1016/j.fsidi.2026.302060).

@@ -22,7 +22,16 @@
     "pidOnly": "Only plugins that take a PID",
     "search": "Search plugins",
     "count": "{{shown}} of {{total}} plugins",
-    "none": "No plugin matches."
+    "none": "No plugin matches.",
+    "group": {
+      "volatility3": "Stock (in-process)",
+      "memdiver": "MemDiver",
+      "case": "Case"
+    },
+    "runner": {
+      "inprocess": "in-process",
+      "subprocess": "vol"
+    }
   },
   "args": {
     "none": "This plugin takes no arguments.",
@@ -336,7 +345,9 @@
       "legend": "Advanced",
       "context": "Context bytes either side of the key",
       "verifyMsl": "Verify on every dump (msl)",
-      "allowHighEntropy": "Allow high-entropy context (single dump)"
+      "allowHighEntropy": "Allow high-entropy context (single dump)",
+      "provePaths": "Prove on held-out captures (not learned from), one path per line",
+      "provePathsPlaceholder": "/path/to/held_out.msl"
     },
     "error": {
       "noDumps": "Add at least one dump.",
@@ -347,7 +358,8 @@
       "context": "Context must be a whole number of bytes.",
       "pid": "The process id must be a whole number.",
       "imageSecretHex": "The image key must be an even number of hex digits.",
-      "keysIncomplete": "Give every key a label and a hex value."
+      "keysIncomplete": "Give every key a label and a hex value.",
+      "keysPerDump": "Give each label one key (used for every dump), or one key per dump separated by commas."
     },
     "status": {
       "proven": "proven",
@@ -415,6 +427,8 @@
       "labelAria": "Key {{n}} label",
       "labelPlaceholder": "e.g. enc_c2s",
       "secretAria": "Key {{n}} (hex)",
+      "secretPlaceholder": "hex: one key, or one per dump separated by commas",
+      "perDumpHelp": "When each dump holds its own key, give one key per dump, separated by commas, in the order of the dumps above.",
       "removeAria": "Remove key {{n}}",
       "add": "Add key"
     }
@@ -458,6 +472,30 @@
       "found": "found",
       "absent": "absent",
       "unknown": "unknown"
+    }
+  },
+  "execView": {
+    "title": "Run {{plugin}} under stock vol",
+    "hint": "This plugin runs in a vol subprocess on the image behind the open view, with the view's own symbols.",
+    "pidScoped": "The process view is open, so vol runs with --pid for this process.",
+    "argsPlaceholder": "e.g. --pid 9945",
+    "symbolOverride": "Symbol directory override",
+    "symbolOverrideHint": "Optional, one directory per line. Leave empty to use the view's own profile.",
+    "timeout": "Timeout (s, up to 900)",
+    "run": "Run under vol",
+    "running": "Running {{plugin}} under vol…",
+    "facts": "{{seconds}} s, symbols from {{source}}.",
+    "factsPid": "Scoped to pid {{pid}}.",
+    "symbolSource": {
+      "view_profile": "the view's profile",
+      "override": "the override"
+    },
+    "timeoutInvalid": "Enter a whole number of seconds, 1 or more.",
+    "timeoutClamped": "Runs are limited to {{max}} s: {{max}} s will be used.",
+    "exports": {
+      "title": "Exported files",
+      "download": "Download",
+      "downloadFile": "Download {{name}}"
     }
   }
 }

@@ -19,7 +19,9 @@ Cache layout: ``<cache_dir()>/<image sha256>/<name>.isf.json`` plus a
 from __future__ import annotations
 
 import json
+import os
 import re
+import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Protocol, Sequence, Tuple
@@ -105,10 +107,31 @@ def write_cached_isf(image_sha256: str, name: str, isf_json: Dict[str, Any],
     directory = _image_cache_dir(image_sha256)
     directory.mkdir(parents=True, exist_ok=True)
     isf_path = directory / f"{name}{ISF_SUFFIX}"
-    isf_path.write_text(json.dumps(isf_json), encoding="utf-8")
+    _write_atomically_json(isf_path, isf_json)
     provenance = {"isf": isf_path.name, "origin": origin, **details}
-    (directory / PROVENANCE_NAME).write_text(json.dumps(provenance, indent=1), encoding="utf-8")
+    _write_atomically_json(directory / PROVENANCE_NAME, provenance, indent=1)
     return isf_path
+
+
+def _write_atomically(path: Path, text: str) -> None:
+    """Write via a unique temp file + rename so concurrent builds never interleave."""
+    _write_atomically_with(path, lambda handle: handle.write(text))
+
+
+def _write_atomically_json(path: Path, payload: Any, **dump_options: Any) -> None:
+    """:func:`_write_atomically` for a JSON value, streamed into the temp file (no big string)."""
+    _write_atomically_with(path, lambda handle: json.dump(payload, handle, **dump_options))
+
+
+def _write_atomically_with(path: Path, write: Callable[[Any], Any]) -> None:
+    fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            write(handle)
+        os.replace(tmp_name, path)
+    except BaseException:
+        Path(tmp_name).unlink(missing_ok=True)
+        raise
 
 
 class CacheProvider(_ReasonMixin):

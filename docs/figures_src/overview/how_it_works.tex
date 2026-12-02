@@ -1,0 +1,108 @@
+% how_it_works -- landing-page overview of the MemDiver workflow, left to right:
+% 1 Capture (process captures with `memdiver capture` / `experiment` /
+% `import`, or a full RAM image) -> 2 Normalise (.msl, opened by
+% core.dump_source.open_dump with raw / va / vas views) -> 3 Find (consensus,
+% heap-block methods, keyfinders `keys`, `locate-key`, `image sibling-diff`
+% which reads the image directly) -> 4 Verify & export (BYO oracle, pcap
+% oracle, oracles/formats verifiers; export-keylog, export-key-pattern,
+% emit-plugin, case tables). Every surface calls the same app/ producers.
+\documentclass[tikz,border=6pt]{standalone}
+\usepackage{memdiver-figures}
+\begin{document}
+\begin{tikzpicture}[
+    fstep/.style={md box, minimum height=1.05cm, text width=3.4cm, font=\sffamily\footnotesize},
+    own/.style={fstep, fill=mdYellow!18},
+    ext/.style={md external, text width=3.1cm, minimum height=1.05cm},
+    art/.style={md artifact, md highlight, text width=2.5cm, minimum height=0.85cm},
+    elab/.style={md edge label, align=center},
+  ]
+  % bands (x, width): 0/3.9, 4.2/3.5, 8.0/4.4, 12.7/3.9; centres 1.95, 5.95, 10.2, 14.65
+  % ------------------------------------------------------------ bands
+  \begin{scope}[on background layer]
+    \foreach \i/\xl/\w/\name in {0/0/3.9/{1\enspace Capture}, 1/4.2/3.5/{2\enspace Normalise},
+                          2/8.0/4.4/{3\enspace Find}, 3/12.7/3.9/{4\enspace Verify \& export}} {
+      \node[md band, minimum width=\w cm, minimum height=7.6cm, anchor=north west]
+        (band\i) at (\xl, 1.25) {};
+      \node[md band label] at ($(band\i.north west)+(0.1,-0.05)$) {\name};
+    }
+  \end{scope}
+
+  % ------------------------------------------------------------ 1 capture
+  \node[ext] (proc) at (1.95, -0.2)
+    {N captures of one process\\memslicer, lldb, fridump;\\ELF core, minidump, raw};
+  \node[ext] (ram) at (1.95, -5.4)
+    {full RAM image\\LiME, AVML, raw};
+
+  % ------------------------------------------------------------ 2 normalise
+  \node[md artifact, md highlight, text width=2.7cm, minimum height=1.05cm,
+    font=\sffamily\footnotesize] (msl) at (5.95, -2.6)
+    {\textbf{\texttt{.msl}} file\\one common format};
+  \node[md tiny, anchor=north, text width=3.4cm] at ($(msl.south)+(0,-0.15)$)
+    {\texttt{open\_dump} gives\\\texttt{raw}, \texttt{va} and \texttt{vas} views};
+
+  \draw[md arrow] (proc.east) -| (msl.north)
+    node[pos=0.5, elab] {\texttt{capture}\\\texttt{experiment}\\\texttt{import}};
+  \draw[md arrow] (ram.north) |- (msl.west)
+    node[pos=0.3, elab] {\texttt{image extract}\\per process};
+
+  % ------------------------------------------------------------ 3 find
+  \node[fstep] (cons) at (10.2, 0)
+    {\textbf{differential consensus}\\variance over N dumps};
+  \node[own] (heap) at (10.2, -1.35)
+    {\textbf{heap block methods}\\\texttt{scudo}, \texttt{go\_heap},\\\texttt{windows\_heap}};
+  \node[fstep] (kf) at (10.2, -2.7)
+    {\textbf{keyfinders}\\one dump (\texttt{keys})};
+  \node[fstep] (loc) at (10.2, -4.05)
+    {\texttt{locate-key}\\known key $\to$\\where it lives};
+  \node[fstep] (sib) at (10.2, -5.4)
+    {\texttt{image sibling-diff}\\processes of one\\program in one image};
+
+  % .msl -> methods (vertical bus)
+  \def\busL{8.17}\coordinate (busL) at (\busL, 0);
+  \draw[thick, draw=mdBlack!80] (\busL, 0) -- (\busL, -4.05);
+  \draw[thick, draw=mdBlack!80] (msl.east) -- (\busL, -2.6);
+  \foreach \m in {cons, heap, kf, loc}
+    \draw[md arrow] (\m.west -| busL) -- (\m.west);
+  % the image goes straight to the sibling differential
+  \draw[md arrow] (ram.east) -- (sib.west)
+    node[pos=0.5, elab] {image};
+
+  % ------------------------------------------------------------ 4 verify & export
+  \node[fstep, text width=2.9cm] (orc) at (14.65, 0)
+    {\textbf{oracle}\\your own \texttt{.py}, pcap,\\format verifiers};
+  \def\busR{12.27}\coordinate (busR) at (\busR, 0);
+  \draw[thick, draw=mdBlack!80] (\busR, 0) -- (\busR, -5.4);
+  \foreach \m in {cons, heap, kf, loc, sib}
+    \draw[thick, draw=mdBlack!80] (\m.east) -- (\m.east -| busR);
+  \draw[md arrow] (\busR, 0) -- (orc.west);
+  \node[md edge label, rotate=90] at (\busR, -3.4) {candidates};
+
+  \node[art] (keylog) at (14.95, -1.55) {NSS keylog\\for Wireshark};
+  \node[art] (pat) at (14.95, -2.75) {YARA / JSON\\key pattern};
+  \node[art] (vol) at (14.95, -3.95) {Volatility 3\\plugin};
+  \node[art] (case) at (14.95, -5.15) {case tables\\(Parquet)};
+  \def\busO{13.25}\coordinate (busO) at (\busO, 0);
+  \draw[thick, draw=mdBlack!80] (orc.south -| busO) -- (\busO, -5.15);
+  \foreach \o in {keylog, pat, vol, case}
+    \draw[md arrow] (\o.west -| busO) -- (\o.west);
+  \node[md tiny, anchor=west] at (\busO+0.1, -0.85) {verified key};
+
+  % ------------------------------------------------------------ surfaces
+  \begin{scope}[on background layer]
+    \node[md band, minimum width=16.6cm, minimum height=0.7cm, anchor=north west]
+      (surf) at (0, -6.6) {};
+  \end{scope}
+  \node[md label] at (surf.center)
+    {\textbf{Same producers behind every surface:}\enspace Web UI\enspace$\cdot$\enspace CLI\enspace$\cdot$\enspace MCP\enspace$\cdot$\enspace Python library\enspace (all call \texttt{app/})};
+
+  % ------------------------------------------------------------ legend
+  \node[md external, rounded corners=1.6mm, minimum width=0.8cm, minimum height=0.34cm, inner sep=0pt] (l1) at (0.6, -7.85) {};
+  \node[md label, anchor=west] at (l1.east) {\,outside MemDiver};
+  \node[md cell, minimum width=0.4cm, minimum height=0.3cm, anchor=center] (l2) at (4.1, -7.85) {};
+  \node[md label, anchor=west] at (l2.east) {\,MemDiver step};
+  \node[md cell, minimum width=0.4cm, minimum height=0.3cm, anchor=center, fill=mdYellow!18] (l3) at (7.0, -7.85) {};
+  \node[md label, anchor=west] at (l3.east) {\,allocator-specific};
+  \node[md artifact, md highlight, minimum width=0.45cm, minimum height=0.35cm, inner sep=0pt] (l4) at (10.3, -7.85) {};
+  \node[md label, anchor=west] at (l4.east) {\,file on disk};
+\end{tikzpicture}
+\end{document}

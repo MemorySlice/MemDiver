@@ -1,0 +1,102 @@
+% openssh_unshield -- how the openssh_shielded_key finder works.
+% Top: the scanned window (one page-aligned, VA-contiguous run) with the four
+% trailing members of struct sshkey (shielded_private, shielded_len,
+% shield_prekey, shield_prekey_len = 16384), which point at the 16 KiB
+% pre-key and the shielded blob in the same window.
+% Row 1: locate the window base, SHA-512 of the pre-key (key_and_iv), AES-256
+% key = digest[0:32] and IV = digest[32:48], AES-256-CTR decrypt (unshield).
+% Row 2 (right to left): prove parses one private serialisation with its
+% 01 02 03 ... padding, re-derives the public key, and sets the verdict.
+% Names are the code's (vol3plugins/linux/secrets/openssh_shield.py).
+\documentclass[tikz,border=6pt]{standalone}
+\usepackage{memdiver-figures}
+\begin{document}
+\begin{tikzpicture}[
+    fstep/.style={md box, minimum height=1.45cm, text width=3.1cm, font=\sffamily\footnotesize},
+    seg/.style={draw=mdBlack!60, minimum height=0.85cm, inner sep=1pt,
+      font=\sffamily\scriptsize, align=center, anchor=south west},
+    mem/.style={seg, fill=mdYellow!18},
+    live/.style={seg, md user},
+    outc/.style={md box, text width=3.4cm, minimum height=0.8cm, font=\sffamily\footnotesize},
+  ]
+  % ---------------- the scanned window ----------------
+  \node[seg, minimum width=2.2cm] (other) at (0.3, 0) {\texttt{struct sshkey}\\other members};
+  \node[mem, minimum width=2.45cm] (m1) at (2.5, 0) {\texttt{shielded\_private}\\pointer};
+  \node[mem, minimum width=2.0cm] (m2) at (4.95, 0) {\texttt{shielded\_len}\\multiple of 16};
+  \node[mem, minimum width=2.1cm] (m3) at (6.95, 0) {\texttt{shield\_prekey}\\pointer};
+  \node[mem, minimum width=2.55cm] (m4) at (9.05, 0) {\texttt{shield\_prekey\_len}\\= 16384};
+  \node[seg, md freed, minimum width=0.5cm] (gap1) at (11.6, 0) {};
+  \node[live, minimum width=2.4cm] (pre) at (12.1, 0) {pre-key\\16 KiB, random};
+  \node[seg, md freed, minimum width=0.4cm] (gap2) at (14.5, 0) {};
+  \node[live, minimum width=2.1cm] (blob) at (14.9, 0) {shielded blob\\\texttt{shielded\_len} B};
+  % pointers (nested arcs, so they never cross)
+  \draw[md link, thick] (m3.north) .. controls +(0,0.9) and +(0,0.9) .. node[pos=0.5, fill=white, md tiny] {points to} (pre.north);
+  \draw[md link, thick] (m1.north) .. controls +(0,2.3) and +(0,2.3) .. node[pos=0.5, fill=white, md tiny] {points to} (blob.north);
+  % the 32 bytes
+  \draw[md brace mirrored] ($(m1.south west)+(0,-0.06)$) -- ($(m4.south east)+(0,-0.06)$)
+    node[midway, below=3pt, md tiny] {the four trailing members: 32 bytes, 8-byte aligned, 64-bit little endian};
+  \node[md title, anchor=south west] at (0.3, 2.6)
+    {Scanned window: one page-aligned, VA-contiguous run (sizes not to scale)};
+  \begin{scope}[on background layer]
+    \node[md band, fit=(other)(blob), inner xsep=0.25cm, inner ysep=0.2cm] (band) {};
+  \end{scope}
+
+  % ---------------- row 1: unshield ----------------
+  \begin{scope}[yshift=-2.9cm]
+    \node[fstep] (base) at (2.15, 0) {\texttt{\_locate}\\a page-aligned base\\where the pre-key opens\\block 1 to a key type};
+    \node[fstep] (sha) at (6.4, 0) {\texttt{key\_and\_iv}\\SHA-512 of the\\16384-byte pre-key};
+    \node[fstep] (kiv) at (10.65, 0) {\textbf{split the digest}\\AES-256 key: bytes 0--31\\IV: bytes 32--47};
+    \node[fstep] (ctr) at (14.9, 0) {\texttt{unshield}\\AES-256-CTR decrypt\\of the blob};
+    \draw[md arrow] (base) -- (sha);
+    \draw[md arrow] (sha) -- node[above, md edge label] {64 B} (kiv);
+    \draw[md arrow] (kiv) -- (ctr);
+  \end{scope}
+  \draw[md arrow] (other.south) -- (other.south |- base.north)
+    node[pos=0.5, right, md tiny, align=left] {\texttt{candidates}:\\the 32 bytes};
+  \draw[md link] (blob.south) -- (blob.south |- ctr.north)
+    node[pos=0.5, right, md edge label] {blob};
+
+  % ---------------- row 2: prove (right to left) ----------------
+  \begin{scope}[yshift=-5.6cm]
+    \node[fstep, minimum height=1.75cm] (parse) at (14.9, 0) {\texttt{prove}: parse\\one private\\serialisation, then\\padding 01 02 03 ...};
+    \node[fstep, text width=3.6cm, minimum height=1.75cm] (derive) at (10.4, 0)
+      {\textbf{re-derive the public key}\\Ed25519: seed $\to$ public\\ECDSA: $d \cdot G = Q$\\RSA: $n = pq$, $ed \equiv 1$, \texttt{iqmp}};
+    \node[md decision] (verdict) at (6.35, 0) {verdict};
+    \node[outc, md key, md highlight] (proven) at (2.15, 1.05) {\texttt{proven}: every check passes};
+    \node[outc] (unver) at (2.15, 0) {\texttt{unverified}: DSA, XMSS, certificate, FIDO \texttt{sk-}};
+    \node[outc] (rej) at (2.15, -1.05) {\texttt{rejected}: a check failed};
+    \draw[md arrow] (parse) -- (derive);
+    \draw[md arrow] (derive) -- (verdict);
+    \draw[md good link] (verdict.north) |- (proven.east);
+    \draw[md link] (verdict) -- (unver);
+    \draw[md bad link] (verdict.south) |- (rej.east);
+    \node[md tiny, anchor=north, text width=3.8cm] at ($(derive.south)+(0,-0.12)$)
+      {Ed25519 also: the struct's \texttt{ed25519\_pk} holds the same public key (\texttt{struct-pk})};
+  \end{scope}
+  \draw[md arrow] (ctr) -- node[right, md edge label] {plaintext} (parse);
+  % no hit
+  \node[md tiny, text=mdVermillion, anchor=north, text width=3.3cm] (nohit) at (14.9, -7.35)
+    {not a key serialisation:\\no hit};
+  \draw[md bad link] (parse.south) -- (nohit.north);
+
+  % ---------------- the hit ----------------
+  \node[md box, md highlight, text width=9.3cm, align=left, font=\sffamily\footnotesize,
+        anchor=north west] (hit) at (-0.6, -7.45)
+    {\textbf{hit} \texttt{openssh\_shielded\_key}, 32 bytes at \texttt{shielded\_private}:\\
+     \texttt{key\_type}, \texttt{verdict}, \texttt{checks}, \texttt{fingerprint} (\texttt{SHA256:}),
+     \texttt{public\_key}, \texttt{prekey\_offset}, \texttt{shielded\_offset}, \texttt{proof}.
+     Never private key bytes.};
+  \draw[md brace] ($(rej.south west)+(-0.08,0)$) -- ($(proven.north west)+(-0.08,0)$)
+    coordinate[midway, xshift=-0.15cm] (group);
+  \draw[md arrow] (group) -| ($(hit.north west)+(0.35,0)$)
+    node[pos=0.75, left, md edge label] {each verdict};
+
+  % legend
+  \mdLegendItem{0.4}{-9.4}{fill=mdYellow!18}{\texttt{struct sshkey} member (OpenSSH-specific)}
+  \mdLegendItem{6.7}{-9.4}{md user}{live data}
+  \mdLegendItem{9.0}{-9.4}{md key}{proven key}
+  \mdLegendItem{11.6}{-9.4}{md highlight}{output}
+  \draw[md bad link] (13.6,-9.25) -- (14.3,-9.25);
+  \node[md label, anchor=west] at (14.3,-9.25) {\,failed check};
+\end{tikzpicture}
+\end{document}

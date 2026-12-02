@@ -1,0 +1,115 @@
+% pcap_oracle_accounting -- what engine/resources/tls_pcap.TlsPcapResource keeps
+% and drops, and how ResourceOracle (engine/resources/oracle.py) caps the flat
+% challenge stream. Gate order follows _parse_sessions / _build_session:
+% hellos (no_client_hello, no_server_hello) -> suite (unsupported_cipher_suite;
+% guards no_cipher_suite, short_random) -> --tls-client-random pin
+% (client_random_mismatch) -> TLS 1.2 ChangeCipherSpec per direction
+% (no_change_cipher_spec, session kept) -> max_records_per_direction (16).
+% TLS 1.3 records probe _tls13_seq_window(index) = max(0, index-8)..index
+% (up to 9 challenges); TLS 1.2 = 1 challenge per record. ResourceOracle keeps
+% challenges[:max_challenges] of the flat stream, session by session in parse
+% order (see _spend_challenge_budget). The 4/4/4 split and cap 7 are an example.
+\documentclass[tikz,border=6pt]{standalone}
+\usepackage{memdiver-figures}
+\begin{document}
+\begin{tikzpicture}[
+    fstep/.style={md box, minimum height=1.25cm, text width=2.9cm, font=\sffamily\footnotesize},
+    gate/.style={draw=mdBlack!70, fill=white},
+    gatetext/.style={font=\sffamily\footnotesize, inner sep=0pt},
+    drop/.style={md tiny, anchor=west, align=left, text width=6.9cm},
+    chip/.style={md cell, minimum width=0.6cm, font=\ttfamily\scriptsize},
+  ]
+  % ------------------------------------------------------------ input
+  \def\fx{3.2}      % funnel centre x
+  \def\hwTop{2.6}   % half width of the top edge
+  \def\hwStep{0.3}  % half width lost per gate
+  \def\gy{0.84}     % vertical pitch of the gates
+  \node[md external, md highlight, text width=2.4cm] (pcap) at (\fx, 1.85)
+    {capture (\texttt{.pcap}, \texttt{.pcapng})};
+  \draw[md arrow] (pcap.south) -- node[md edge label, right=3pt] {\texttt{flow\_count} directional TCP flows}
+    (\fx, 0.33);
+
+  % ------------------------------------------------------------ funnel
+  \foreach \lbl [count=\i from 0] in {both hellos found, cipher suite supported,
+      session pin, ChangeCipherSpec, record cap} {
+    \pgfmathsetmacro{\yc}{-\gy*\i}
+    \pgfmathsetmacro{\yt}{\yc+0.31}
+    \pgfmathsetmacro{\yb}{\yc-0.31}
+    \pgfmathsetmacro{\wt}{\hwTop-\hwStep*\i}
+    \pgfmathsetmacro{\wb}{\wt-\hwStep*0.62/\gy}
+    \draw[gate] (\fx-\wt, \yt) -- (\fx+\wt, \yt) -- (\fx+\wb, \yb)
+      -- (\fx-\wb, \yb) -- cycle;
+    \node[gatetext] at (\fx, \yc) {\lbl};
+    \pgfmathsetmacro{\wc}{(\wt+\wb)/2}
+    \coordinate (g\i) at (\fx+\wc, \yc);
+  }
+  \node[md label, font=\sffamily\bfseries\footnotesize, anchor=south west]
+    at (7.55, 0.42) {what is lost, and where the report says so};
+  \foreach \i/\txt in {
+      0/{\texttt{skipped\_sessions}: \texttt{no\_client\_hello}, \texttt{no\_server\_hello}\\session dropped},
+      1/{\texttt{skipped\_sessions}: \texttt{unsupported\_cipher\_suite} (guards only:\\\texttt{no\_cipher\_suite}, \texttt{short\_random}); session dropped},
+      2/{\texttt{skipped\_sessions}: \texttt{client\_random\_mismatch}\\session listed, but it gets no challenges},
+      3/{\texttt{skipped\_sessions}: \texttt{no\_change\_cipher\_spec} (TLS 1.2, per\\direction); session kept, that direction is not covered},
+      4/{records past \texttt{max\_records\_per\_direction} (default 16)\\in one direction; reported as \texttt{records\_truncated}}} {
+    \pgfmathsetmacro{\yc}{-\gy*\i}
+    \node[md cell, md dropped, minimum width=0.4cm, minimum height=0.3cm,
+      anchor=west] (d\i) at (7.0, \yc) {};
+    \draw[md link] (g\i) -- (d\i.west);
+    \node[drop] at ($(d\i.east)+(0.08,0)$) {\txt};
+  }
+  \node[md cell, md kept, text width=2.9cm, minimum height=0.85cm, anchor=center,
+    align=center, font=\sffamily\footnotesize] (kept) at (\fx, -4.75)
+    {covered records\\\texttt{records\_returned}};
+  \draw[md arrow] (\fx, -3.67) -- (kept.north);
+
+  % ------------------------------------------------------------ challenges
+  \node[fstep] (expand) at (\fx, -6.95)
+    {one challenge per sequence number tried: TLS 1.3 up to 9 per record, TLS 1.2 one};
+  \node[md tiny, anchor=north] at (expand.south)
+    {\strut corpus average: about 3.9 per TLS 1.3 record};
+  \draw[md arrow] (kept) -- (expand);
+
+  \def\cx{6.0}    % first chip x
+  \def\cy{-7.2}   % chip row bottom y
+  \foreach \s [count=\i] in {1,1,1,1,2,2,2,2,3,3,3,3} {
+    \ifnum\i<8
+      \node[chip] (c\i) at ({\cx+(\i-1)*0.6}, \cy) {S\s};
+    \else
+      \node[chip, md dropped] (c\i) at ({\cx+(\i-1)*0.6}, \cy) {S\s};
+    \fi
+  }
+  \node[md tiny, anchor=south west, align=left] at ($(c1.north west)+(0,0.75)$)
+    {\textbf{flat challenge stream}, sessions S1, S2, S3 in parse order};
+  \draw[md brace] ($(c1.north west)+(0,0.08)$) -- ($(c12.north east)+(0,0.08)$)
+    node[midway, above=4pt, md edge label] {challenges\_available = 12};
+  \draw[md brace mirrored] ($(c1.south west)+(0,-0.08)$) -- ($(c7.south east)+(0,-0.08)$)
+    node[midway, below=4pt, md edge label] {challenges\_returned = 7};
+  % the cut
+  \draw[draw=mdVermillion, very thick] ($(c7.south east)+(0,-0.38)$) -- ($(c7.north east)+(0,0.08)$);
+  \node[md edge label, text=mdVermillion, anchor=north west] at ($(c7.south east)+(0.08,-0.12)$)
+    {max\_challenges = 7};
+  \node[md tiny, anchor=north west, align=left] at ($(c7.south east)+(0.08,-0.5)$)
+    {S2 keeps 3 of 4 challenges;\\S3 reports \texttt{challenges\_returned}: 0};
+  \draw[md arrow] (expand.east) -- (c1.west);
+
+  % ------------------------------------------------------------ oracle and verdict
+  \node[fstep, text width=2.6cm] (oracle) at (15.45, -6.95)
+    {\texttt{ResourceOracle}\\\texttt{verify(candidate)}};
+  \draw[md arrow] (c12.east) -- node[md edge label, above=2pt] {[:7]} (oracle.west);
+  \node[md box, text width=3.6cm, font=\sffamily\footnotesize] (hit) at (12.3, -9.55)
+    {a kept challenge decrypts:\\hit, \texttt{confirmed\_by: pcap}};
+  \node[md box, text width=1.9cm, font=\sffamily\footnotesize] (miss) at (16.35, -9.55)
+    {none decrypts:\\no hit};
+  \draw[md good link] ($(oracle.south)+(-0.95,0)$) |- (hit.east);
+  \draw[md bad link] (oracle.south -| miss.north) -- (miss.north);
+
+  % ------------------------------------------------------------ legend
+  \node[md cell, minimum width=0.4cm, minimum height=0.3cm, md kept] (l1) at (0.6, -11.0) {};
+  \node[md label, anchor=west] at (l1.east) {\,kept: covered by the challenge stream};
+  \node[md cell, minimum width=0.4cm, minimum height=0.3cm, md dropped] (l2) at (6.6, -11.0) {};
+  \node[md label, anchor=west] at (l2.east) {\,dropped, not covered, or cut by the cap};
+  \node[md external, rounded corners=1.5mm, minimum width=0.6cm, minimum height=0.3cm,
+    inner sep=0pt, anchor=south west] (l3) at (13.0, -11.0) {};
+  \node[md label, anchor=west] at (l3.east) {\,outside MemDiver: the user's capture};
+\end{tikzpicture}
+\end{document}

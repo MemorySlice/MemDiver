@@ -30,13 +30,13 @@ memdiver keys list
 
 | Finder | Detects | Traps |
 |---|---|---|
-| `aes_schedule` | Expanded AES-128/192/256 round-key schedules, recognised by the schedule's own structure. Confidence is matched derived words over derived words, so a truncated or partly overwritten schedule still scores. | See [AES byte order](#aes-byte-order). Without the right orientation or byte order a real key is missed silently. `key_offset` is reported only when the key itself is stored verbatim next to the schedule. |
-| `rsa_der` | DER PKCS#1 and PKCS#8 RSA private keys. A hit is accepted only when `n == p*q`. | Finds serialised keys only. Most TLS servers never hold one in memory. |
-| `pem_scan` | PEM private-key blocks, with the RSA or OpenSSH body verified. | Needs the `BEGIN`/`END` armour to be intact. |
-| `rsa_factor` | A prime factor of a known RSA modulus stored as raw big-integer bytes (OpenSSL `BIGNUM` limbs). | See [RSA factors](#rsa-factors). It needs a modulus. |
-| `entropy_window` | Key-sized windows (16, 24, 32, 48, 64 bytes by default) of near-random bytes. | The least specific finder. Compressed data, hashes and ciphertext are high entropy too. Treat hits as a shortlist for an oracle, not as keys. |
-| `chacha_state` | ChaCha20 keys proven by the cipher state stored beside them: a libtomcrypt `chacha_state` or OpenSSL 3 `PROV_CHACHA20_CTX` whose cached key-stream block re-computes from the key (`proven`), or a constant-led state with that structure but no cached block (`unverified`). | See [Key proof](#key-proof). 4-byte (sigma) or 8-byte (provider) aligned states only. The finder drops self-test keys (`00 01 02 ...`). |
-| `openssh_shielded_key` | OpenSSH (>= 8.1) shielded private keys (sshd host keys, `ssh-agent` identities): a `struct sshkey` found by its four trailing shield members, its blob unshielded with the 16 KiB pre-key held in the same process, and the key proven by re-derivation (`proven`). DSA, XMSS, certificate and FIDO `sk-` keys are `unverified`. A failed check is `rejected`. | See [Key proof](#key-proof). The struct, its pre-key and its blob must lie in one page-aligned, VA-contiguous window: a heap split by an uncaptured page is not searched across the gap. 64-bit processes only. |
+| `aes_schedule` | Expanded AES-128/192/256 round-key schedules, recognised by the schedule's own structure. Confidence is matched derived words over derived words, so a truncated or partly overwritten schedule still scores. [Internals](../algorithms/aes_schedule.md). | See [AES byte order](#aes-byte-order). Without the right orientation or byte order a real key is missed silently. `key_offset` is reported only when the key itself is stored verbatim next to the schedule. |
+| `rsa_der` | DER PKCS#1 and PKCS#8 RSA private keys. A hit is accepted only when `n == p*q`. [Internals](../algorithms/rsa_der.md). | Finds serialised keys only. Most TLS servers never hold one in memory. |
+| `pem_scan` | PEM private-key blocks, with the RSA or OpenSSH body verified. [Internals](../algorithms/pem_scan.md). | Needs the `BEGIN`/`END` armour to be intact. |
+| `rsa_factor` | A prime factor of a known RSA modulus stored as raw big-integer bytes (OpenSSL `BIGNUM` limbs). [Internals](../algorithms/rsa_factor.md). | See [RSA factors](#rsa-factors). It needs a modulus. |
+| `entropy_window` | Key-sized windows (16, 24, 32, 48, 64 bytes by default) of near-random bytes. [Internals](../algorithms/entropy_window.md). | The least specific finder. Compressed data, hashes and ciphertext are high entropy too. Treat hits as a shortlist for an oracle, not as keys. |
+| `chacha_state` | ChaCha20 keys proven by the cipher state stored beside them: a libtomcrypt `chacha_state` or OpenSSL 3 `PROV_CHACHA20_CTX` whose cached key-stream block re-computes from the key (`proven`), or a constant-led state with that structure but no cached block (`unverified`). [Internals](../algorithms/chacha_state.md). | See [Key proof](#key-proof). 4-byte (sigma) or 8-byte (provider) aligned states only. The finder drops self-test keys (`00 01 02 ...`). |
+| `openssh_shielded_key` | OpenSSH (>= 8.1) shielded private keys (sshd host keys, `ssh-agent` identities): a `struct sshkey` found by its four trailing shield members, its blob unshielded with the 16 KiB pre-key held in the same process, and the key proven by re-derivation (`proven`). DSA, XMSS, certificate and FIDO `sk-` keys are `unverified`. A failed check is `rejected`. [Internals](../algorithms/openssh_shielded_key.md). | See [Key proof](#key-proof). The struct, its pre-key and its blob must lie in one page-aligned, VA-contiguous window: a heap split by an uncaptured page is not searched across the gap. 64-bit processes only. |
 
 ### AES byte order
 
@@ -53,9 +53,22 @@ scan, you give that coverage up.
 
 On a real TLS 1.3 client process (`openssl_run_13_1`, an aarch64 glibc
 process), the finder reports nine AES-256 forward/natural schedules. Two of them
-are the AES-256-GCM keys derived from `CLIENT_TRAFFIC_SECRET_0` and
-`SERVER_TRAFFIC_SECRET_0`. The scan takes well under a second on the process
+are the AES-256-GCM *record keys* that TLS derives from `CLIENT_TRAFFIC_SECRET_0`
+and `SERVER_TRAFFIC_SECRET_0`. The scan takes well under a second on the process
 capture.
+
+A record key is not a traffic secret, so `brute-force --pcap` cannot confirm an
+`aes_schedule` hit. The capture check (`ResourceOracle` in
+{gh}`engine/resources/oracle.py`) always derives the record keys itself. Its
+candidate must be a 32- or 48-byte TLS 1.3 traffic secret or a 48-byte TLS 1.2
+master secret. A full schedule match proves the key by its shape (proof class D,
+see [Key proof](#key-proof)). To tie a record key to the traffic, run
+`memdiver verify --cipher AES-256-GCM` with one record's ciphertext, nonce, AAD
+and tag (see [Verify the hit](#verify-the-hit)). In TLS 1.3 the nonce is a static
+IV XOR the record sequence number, and that IV is derived from the same traffic
+secret.
+
+How it works: [](../algorithms/aes_schedule.md).
 
 ### Key proof
 
@@ -92,6 +105,9 @@ them in the `va` and `vas` views, each inside ptmalloc user data (`--heap-policy
 The plugin runs the same engine on a full image or a `.msl` slice and can export the proven
 keys as OpenSSH key files. See the [plugin reference](../vol3/USAGE.md).
 
+How it works: [](../algorithms/chacha_state.md) and
+[](../algorithms/openssh_shielded_key.md).
+
 ### RSA factors
 
 `rsa_factor` finds a prime that divides a public modulus. If you give it no
@@ -111,6 +127,8 @@ little-endian limbs (stride 8 by default) and big-endian bytes (stride 1).
   `p` differs from `q`, both are probable primes, and `p*q` equals the harvested
   modulus. A key rebuilt from them signed and verified. That check is cheap, so
   do it.
+
+How it works: [](../algorithms/rsa_factor.md).
 
 ### What the other layers add
 
@@ -181,6 +199,18 @@ When `MEMDIVER_ALLOWED_ROOTS` is set, every input path must lie in those roots
 and output paths in the MemDiver home. A denial returns `path.outside_sandbox`.
 Fix the path rather than retrying.
 ```
+
+The figure shows the five steps below, from the full image to a verified key.
+Step 5 takes one of three routes. The route depends on what the candidate is: a
+secret, a record key, or a key that its own memory structure proves.
+
+:::{figure} ../_static/figures/keyfinders/process_to_key.svg
+:alt: A flow diagram in two rows and a verification band. Row one runs left to right. A full memory image (LiME, AVML or raw, outside MemDiver) goes to step 1, image open with --view process and --pid PID, which writes a view descriptor file (.mdview). Step 2, image extract, turns the view into a process .msl file that keeps the virtual-address view and the page states. Row two runs right to left. Step 3, heap detect, parses the allocator (a yellow, allocator-specific box) and tells you to check its confidence. Step 4, keys scan with --finder and --heap-policy, writes the hits and candidates.json; every hit is a candidate. Step 5 splits into three routes inside a grey band named "Verify: three routes". Route one: a secret-sized candidate goes to brute-force --pcap with --key-sizes 32 or 48, together with the TLS capture (.pcap) from outside MemDiver. A confirmed 32- or 48-byte secret is written to hits.json with confirmed_by pcap. export-keylog, fed through secrets.json, turns it into an NSS key log (session.keylog) that Wireshark opens. Route two: a record key, for example an aes_schedule hit, goes to memdiver verify together with one record's ciphertext, nonce, AAD and tag from outside MemDiver. It opens that one record. For TLS 1.3 the nonce needs the IV derived from the secret. Route three: a self-proof of proof class D (an aes_schedule full match, chacha_state, openssh_shielded_key) gives a proven shape with an unknown role. A legend explains the shapes: stadium for outside MemDiver, white box for a MemDiver command, yellow for allocator-specific, folded corner for a file on disk, and black numbered badges for the steps on this page.
+:width: 100%
+:align: center
+
+The route from a full memory image to a verified key, with the three ways to verify a candidate.
+:::
 
 1. **Open the process.** Resolve a profile, then open a process view:
 
@@ -269,7 +299,20 @@ A hit is a candidate. Verify it before you report it.
   as the hit.
 - **A TLS capture.** For a key that belongs to a TLS session, `inspect-pcap`
   summarises the sessions in the capture, and a recovered key can be proven by
-  decrypting the real capture. See [](keylog_export.md).
+  decrypting the real capture. See [](../oracle/pcap_oracle.md). The candidate
+  must be the secret, not the record key: `--key-sizes 32` (or `48` for SHA-384
+  suites) for a TLS 1.3 traffic secret, `48` for a TLS 1.2 master secret.
+
+  ```bash
+  memdiver inspect-pcap /abs/path/to/traffic.pcap
+  memdiver brute-force --candidates candidates.json --dump process.msl \
+      --pcap /abs/path/to/traffic.pcap --key-sizes 32 -o hits.json
+  memdiver export-keylog --secrets secrets.json -o session.keylog
+  ```
+
+  `export-keylog` reads a list of `{secret_type, client_random, secret}`. Build
+  it from the confirmed hits in `hits.json` and the `client_random` that
+  `inspect-pcap` reports. See [](keylog_export.md).
 - **A known key.** If you already hold the key from a key log,
   `memdiver locate-key` finds it across N dumps and tells you which dumps still
   contain it. See [](locate_key.md).
@@ -279,6 +322,77 @@ A hit is a candidate. Verify it before you report it.
 Report the verification result, never the raw hit count alone. A hit inside a
 **freed** chunk (`heap_state`) may be a key that was once live. It is not
 evidence of a live key.
+
+### How the capture proves a key
+
+The capture check treats every candidate as a secret and derives the record keys
+from it. It keeps the candidate only when a real record from the capture
+decrypts and its authentication tag is valid.
+
+:::{figure} ../_static/figures/keyfinders/pcap_verification.svg
+:alt: A flow diagram of the capture check for one candidate, in two lanes that end in one decision. The TLS 1.3 lane: a candidate window of 32 or 48 bytes from the dump goes into derive_tls13_record_keys, which runs HKDF-Expand-Label with the labels "key" and "iv" for the cipher suite read from the ServerHello. The next step builds the nonce as the IV XOR the sequence number. Because the change from handshake keys to application keys is encrypted, it tries every sequence number from the record's index minus 8 up to the index, a window of up to 9 numbers. Then _check_tls13 opens a real type-23 application-data record from the capture with AEAD decryption, using the 5-byte record header (17 03 03 and the length) as the additional authenticated data. The TLS 1.2 lane: a 48-byte master secret from the dump goes into derive_tls12_keys, which runs the PRF with the label "key expansion" and the seed server_random plus client_random from the ClientHello and ServerHello. This gives the client and server write keys and IVs, and both are tried. _check_tls12 checks a type-23 record after ChangeCipherSpec with the GCM or ChaCha20-Poly1305 tag, or for CBC suites with the padding and the HMAC (_verify_tls12_cbc). Both lanes lead to the decision "tag valid?". Yes means the candidate is kept and verify returns True. No means it is rejected and the check moves to the next sequence number, record or key. A note says that a wrong key passes one 16-byte tag with a probability of about 2^-128, and that sweep_oracle_self_test refuses an oracle that accepts random bytes or gives different answers for the same input before the sweep. A legend explains the vermillion candidate bytes from the dump, the stadium shape for data read from the capture, the white MemDiver steps, green for kept and hatched vermillion for rejected.
+:width: 100%
+:align: center
+
+How a candidate secret is checked against one record of the captured traffic.
+:::
+
+Below is a standalone sketch of the idea, using the `cryptography` package. It
+checks one TLS 1.3 record against one candidate traffic secret:
+
+```python
+from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.kdf.hkdf import HKDFExpand
+
+# Suite TLS_AES_256_GCM_SHA384, read from the ServerHello in the capture.
+HASH, SECRET_LEN, KEY_LEN, IV_LEN = hashes.SHA384(), 48, 32, 12
+
+
+def hkdf_expand_label(secret, label, length):
+    """HKDF-Expand-Label with an empty context (RFC 8446, section 7.1)."""
+    full_label = b"tls13 " + label
+    info = length.to_bytes(2, "big") + bytes([len(full_label)]) + full_label + b"\x00"
+    return HKDFExpand(HASH, length, info).derive(secret)
+
+
+def confirms(candidate, record, seq):
+    """True if `candidate` is the traffic secret that protected `record`."""
+    key = hkdf_expand_label(candidate, b"key", KEY_LEN)
+    iv = hkdf_expand_label(candidate, b"iv", IV_LEN)
+    nonce = bytes(a ^ b for a, b in zip(iv, seq.to_bytes(IV_LEN, "big")))
+    header, body = record[:5], record[5:]  # 17 03 03 <len> | ciphertext + tag
+    try:
+        AESGCM(key).decrypt(nonce, body, header)  # the 16-byte tag decides
+        return True
+    except InvalidTag:
+        return False
+```
+
+The brute-force loop slides a secret-sized window over the dump and tries every
+sequence number the record can have:
+
+```python
+def brute_force(dump, record, wire_index, stride=1):
+    """Offsets of every secret-sized window that opens `record`."""
+    # The handshake-to-application key change is encrypted, so the true
+    # sequence number lies at or up to 8 below the record's position on the wire.
+    seqs = range(max(0, wire_index - 8), wire_index + 1)
+    for offset in range(0, len(dump) - SECRET_LEN + 1, stride):
+        window = dump[offset:offset + SECRET_LEN]
+        if any(confirms(window, record, seq) for seq in seqs):
+            yield offset
+```
+
+Real code: {gh}`core/kdf_tls.py` (`derive_tls13_record_keys`),
+{gh}`engine/resources/oracle.py` (`ResourceOracle`),
+{gh}`engine/resources/tls_pcap.py` (`TlsPcapResource`),
+{gh}`engine/brute_force.py` (`run_brute_force`).
+
+A match does not tell you which session, which direction or which key-log label
+the secret has, because the oracle returns only true or false. TLS 1.2, CBC,
+WireGuard and the oracle self-test: [](../oracle/how_verification_works.md).
 
 ## Join a hit to its chunk and mapping
 
@@ -334,3 +448,40 @@ A verified key is the start of the next question, not the end. Search for the
 same bytes across the other dumps with [](locate_key.md), or learn the object
 that holds it across N dumps and ship a plugin that finds it in one image. See
 [](object_model.md).
+
+## Sources and further reading
+
+- NIST defines the AES key expansions that the schedule finder checks.
+  [FIPS 197: Advanced Encryption Standard](https://csrc.nist.gov/pubs/fips/197/final)
+- IETF RFC 8439 defines the ChaCha20 state layout and constants.
+  [ChaCha20 and Poly1305 for IETF Protocols](https://www.rfc-editor.org/rfc/rfc8439.html)
+- IETF RFC 8017 defines the ASN.1 structure of PKCS #1 RSA keys.
+  [PKCS #1: RSA Cryptography Specifications Version 2.2](https://www.rfc-editor.org/rfc/rfc8017.html)
+- Halderman and colleagues (2008) describe earlier work on finding AES key
+  schedules and RSA private keys in memory images.
+  [Lest We Remember: Cold Boot Attacks on Encryption Keys](https://www.usenix.org/legacy/event/sec08/tech/full_papers/halderman/halderman_html/)
+- Maartmann-Moe, Thorkildsen and Årnes (2009) search memory for AES, Serpent and
+  Twofish key schedules. This is background for the schedule finder.
+  [The persistence of memory: Forensic identification and extraction of cryptographic keys](https://doi.org/10.1016/j.diin.2009.06.002)
+- Shamir and van Someren (1999) find keys in large data by their entropy, and
+  locate RSA private keys algebraically when the public key is known. This is
+  background for the entropy and factor finders.
+  [Playing 'Hide and Seek' with Stored Keys](https://doi.org/10.1007/3-540-48390-X_9)
+- Taubmann and colleagues (2016) extract the TLS master key from virtual-machine
+  memory and confirm candidates by decrypting the captured traffic. This is the
+  idea behind the capture check.
+  [TLSkex: Harnessing virtual machine introspection for decrypting TLS communication](https://doi.org/10.1016/j.diin.2016.01.014)
+- Taubmann, Alabduljaleel and Reiser (2018) find a pointer path to the TLS key
+  material on a snapshot and then follow it for fast extraction from Android apps.
+  [DroidKex: Fast extraction of ephemeral TLS keys from the memory of Android apps](https://doi.org/10.1016/j.diin.2018.04.013)
+- Baier, Basse, Hilgert and Lambertz (2024) survey how TLS key material is
+  identified and extracted from memory, and show the gap for TLS 1.3.
+  [TLS key material identification and extraction in memory: Current state and future challenges](https://doi.org/10.1016/j.fsidi.2024.301766)
+- Baier and Lambertz (2025) identify the TLS PRF and HKDF functions in the major
+  TLS libraries and hook them to extract TLS 1.2 and 1.3 keys from live memory.
+  [All your TLS keys are belong to Us: A novel approach to live memory forensic key extraction](https://doi.org/10.1016/j.fsidi.2025.301975)
+- IETF RFC 8446 defines the TLS 1.3 key schedule (section 7.1) and the traffic
+  key calculation (section 7.3) that the capture check repeats.
+  [The Transport Layer Security (TLS) Protocol Version 1.3](https://www.rfc-editor.org/rfc/rfc8446.html)
+- IETF RFC 9850 defines the key-log format that `export-keylog` writes.
+  [The SSLKEYLOGFILE Format for TLS](https://www.rfc-editor.org/rfc/rfc9850.html)

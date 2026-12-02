@@ -1,0 +1,112 @@
+% sibling_diff -- the sibling differential inside ONE RAM image (docs/vol3/SIBLINGS.md).
+% Band 1: `image siblings` (app/tools_image.image_siblings_result): groups by
+%   identity (build-id, else exe path, else comm; core/image/siblings.py), pair shape
+%   from mm->exe_file and the anon_vma root (vol3plugins/memdiver/sibling_shape.py),
+%   frame share classes per 4 KiB page (vol3plugins/memdiver/frames.py, PRIVATE_DIRTY ...).
+% Band 2: `image sibling-diff` (app/tools_sibling_diff.sibling_diff_result):
+%   --frames private (core/image/private_frames.FRAMES_PRIVATE), regime module_relative
+%   (core/image/sibling_diff.choose_regime), pointer propagation
+%   (engine/pointer_alignment.DEFAULT_MAX_DEPTH = 4), Go span signatures
+%   (engine/go_span_pairing.span_signature); taxonomy labels TAXONOMY_* in
+%   core/image/sibling_diff.py.
+% Band 3: `vol3 synthesize --locator pointer_path --full-image --prove-pid`
+%   (app/vol3_synth.py: held_out verdict); oracles derived-state / packet-residue
+%   (app/vol3_synth_keys.py). Inset: the v2b OpenSSH path from SIBLINGS.md, Alignment.
+\documentclass[tikz,border=6pt]{standalone}
+\usepackage{memdiver-figures}
+% a CLI option: two hyphens, no en-dash ligature
+\newcommand{\opt}[1]{\texttt{-{}-#1}}
+\begin{document}
+\begin{tikzpicture}[
+    fstep/.style={md box, minimum height=1.45cm, text width=3.3cm, font=\sffamily\footnotesize},
+    ext/.style={md external, text width=3.1cm, minimum height=1.45cm},
+    outp/.style={fstep, md highlight},
+    elab/.style={md edge label, align=center},
+    hop/.style={md cell, anchor=south west},
+  ]
+  % ------------------------------------------------------------ bands
+  \begin{scope}[on background layer]
+    \foreach \i/\yt/\h/\name in {
+        0/1.45/2.75/{Find the siblings (\texttt{image siblings})},
+        1/-1.55/2.75/{Compare the members (\texttt{image sibling-diff})},
+        2/-4.55/5.95/{Learn and prove (\texttt{vol3 synthesize})}} {
+      \node[md band, minimum width=17.0cm, minimum height=\h cm, anchor=north west]
+        (band\i) at (-0.25, \yt) {};
+      \node[md band label] at ($(band\i.north west)+(0.1,-0.05)$) {\name};
+    }
+  \end{scope}
+
+  % ------------------------------------------------------------ band 1 (left to right)
+  \node[ext] (img) at (1.65, 0) {one full RAM image\\LiME, AVML, raw\\with \opt{isf}};
+  \node[fstep] (grp) at (6.0, 0)
+    {\textbf{sibling groups}\\by build-id, else\\exe path, else \texttt{comm}};
+  \node[fstep] (shape) at (10.3, 0)
+    {\textbf{shape} per pair from\\\texttt{exe\_file}, \texttt{anon\_vma} root:\\\texttt{forked}, \texttt{independent}, \texttt{mixed}};
+  \node[fstep, text width=3.5cm] (frames) at (14.55, 0)
+    {\textbf{frame class} per page\\\texttt{private\_dirty},\\\texttt{shared\_lineage}, \texttt{zero}, \dots};
+  \draw[md arrow] (img) -- (grp);
+  \draw[md arrow] (grp) -- (shape);
+  \draw[md arrow] (shape) -- (frames);
+
+  % ------------------------------------------------------------ band 2 (right to left)
+  \node[fstep, text width=3.5cm] (align) at (14.55, -3.0)
+    {\textbf{align} the members\\\texttt{module\_relative}, then\\pointers (depth 4) and\\Go span signatures};
+  \node[fstep, text width=2.9cm] (cmp) at (10.15, -3.0)
+    {\textbf{compare} every\\aligned byte across\\the members};
+  \node[outp, text width=4.4cm] (rank) at (5.45, -3.0)
+    {\textbf{ranked regions} with a label\\\texttt{session\_secret\_candidate},\\\texttt{group\_tier}, \texttt{per\_process\_long\_term}};
+  \draw[md arrow] (frames.south) -- (align.north) node[midway, left=2pt, elab] {\opt{frames private}};
+  \draw[md arrow] (align) -- (cmp);
+  \draw[md arrow] (cmp) -- (rank);
+
+  % ------------------------------------------------------------ band 3 (left to right)
+  \node[fstep, text width=3.6cm] (learn) at (5.45, -6.0)
+    {\textbf{learn} a \texttt{pointer\_path}\\on N$-$1 members; keep\\paths equal in all of them};
+  \node[fstep, text width=3.7cm] (prove) at (10.15, -6.0)
+    {\textbf{prove} the held-out\\member (\opt{prove-pid}) with\\\texttt{derived-state} or \texttt{packet-residue}};
+  \node[outp, text width=3.2cm] (verdict) at (14.55, -6.0)
+    {\textbf{verdict}\\key, role label,\\\texttt{held\_out}: true};
+  \draw[md arrow] (rank) -- (learn) node[midway, right=2pt, elab] {candidate keys};
+  \draw[md arrow] (learn) -- (prove);
+  \draw[md arrow] (prove) -- (verdict);
+
+  % ------------------------------------------------------------ inset: one learned pointer_path
+  % sshd+0xe1f90 -> +0x0 -> +0x158|+0x160 -> +0x20|+0x40 -> key (SIBLINGS.md, Alignment)
+  \def\iy{-9.5}
+  % module global: one pointer word inside sshd
+  \mdByteStrip{g}{0.55}{\iy}{{}/md plain, {}/md pointer, {}/md plain}
+  % heap object A: pointer at +0x0
+  \mdByteStrip{a}{3.4}{\iy}{{}/md pointer, {}/md plain, {}/md plain}
+  % heap object B: pointer at +0x158 | +0x160
+  \mdByteStrip{b}{6.25}{\iy}{{}/md plain, {}/md plain, {}/md pointer}
+  % newkeys (sshenc / sshmac): pointer at +0x20 | +0x40
+  \mdByteStrip{c}{9.1}{\iy}{{}/md plain, {}/md pointer, {}/md plain}
+  % the key bytes
+  \mdByteStrip{k}{11.95}{\iy}{{}/md key, {}/md key, {}/md key, {}/md key}
+  \foreach \c/\off in {g-2/{sshd+0xe1f90}, a-1/{+0x0}, b-3/{+0x158 | +0x160}, c-2/{+0x20 | +0x40}}
+    \node[md edge label, anchor=south, fill=none] at ($(\c.north)+(0,0.05)$) {\off};
+  \foreach \p/\n in {g-2/a-1, a-1/b-1, b-3/c-1, c-2/k-1}
+    \draw[md arrow] (\p.south) -- ++(0,-0.35) -| ($(\n.south west)+(0.12,0)$);
+  \foreach \f/\l/\txt in {g-1/g-3/{module global},
+      a-1/a-3/{heap object}, b-1/b-3/{heap object},
+      c-1/c-3/{\texttt{newkeys}: \texttt{sshenc}\\or \texttt{sshmac}}, k-1/k-4/{key}}
+    \node[md tiny, anchor=south, align=center] at ($(\f.north west)!0.5!(\l.north east)+(0,0.45)$) {\txt};
+  \node[md label, anchor=north west, align=left] (extext) at (5.75, -7.45)
+    {\textbf{Example:} one depth-4 path reaches the OpenSSH session keys in all 4 sessions (v2b)};
+  % the inset is an example of what `learn` produces
+  \node[draw=mdBlack!50, dashed, rounded corners=2pt, fit={(g-1) (k-4) (0.4,-7.35) (16.3,-10.15)},
+    inner sep=0pt] (inset) {};
+  \draw[md link, dashed] (learn.south) -- (learn.south |- inset.north) node[midway, right=2pt, md tiny] {for example};
+
+  % ------------------------------------------------------------ legend
+  \def\ly{-11.0}
+  \node[md external, rounded corners=1.6mm, minimum width=0.8cm, minimum height=0.34cm, inner sep=0pt] (l1) at (0.25, \ly) {};
+  \node[md label, anchor=west] at (l1.east) {\,outside MemDiver};
+  \node[md cell, minimum width=0.4cm, minimum height=0.3cm, anchor=center] (l2) at (3.55, \ly) {};
+  \node[md label, anchor=west] at (l2.east) {\,MemDiver step};
+  \node[md cell, md highlight, minimum width=0.4cm, minimum height=0.3cm, anchor=center] (l3) at (6.35, \ly) {};
+  \node[md label, anchor=west] at (l3.east) {\,output};
+  \mdLegendItem{8.2}{\ly-0.15}{md pointer}{pointer word}
+  \mdLegendItem{11.0}{\ly-0.15}{md key}{key bytes}
+\end{tikzpicture}
+\end{document}

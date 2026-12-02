@@ -49,6 +49,12 @@ the figure actually draws.
 | `md missing` | dashed grey border | pairing status: missing, never compared |
 | `md highlight` | heavy black border | neutral emphasis (the label says why) |
 | `md good link` / `md bad link` | green line / dashed vermillion line | the right match or route / the wrong comparison |
+| `md band` + `md band label` | pale grey band, bold title | one layer or one phase of an architecture or pipeline figure |
+| `md artifact` | white box, folded corner | a file written to disk (`candidates.json`, `heap_roles.npz`, ...) |
+| `md external` | stadium shape, italic | outside MemDiver: another tool, a user input, Volatility 3 |
+| `md decision` | diamond | a branch the code takes |
+| `md step` | black numbered badge | step number that matches the numbered prose under the figure |
+| `md edge label` | small monospace on white | what flows along an arrow |
 
 The pairing styles and `md highlight` are borders only, so they combine with a
 content fill, for example `md key, md paired` or `md user, md highlight`. Box tints in

@@ -1,0 +1,113 @@
+% chacha_state_layout -- how the chacha_state finder proves a ChaCha20 key.
+% (a) The 16-word ChaCha20 input state (RFC 8439). (b) The two memory layouts
+% the scan models, drawn to scale: the sigma-led window (family chacha-sigma,
+% 144 bytes: constant, key, counter/nonce, cached key-stream block, libtomcrypt
+% ksleft/ivlen) and the OpenSSL 3 PROV_CHACHA20_CTX (family chacha-openssl-prov:
+% key, counter[4], buf[64], partial_len). Both keep the block 48 bytes after the
+% key. (c) The check: recompute the block -> proven; sigma state with cipher-state
+% structure but no matching block -> unverified; test-vector keys dropped.
+% Names are the code's (algorithms/keyfinders/chacha_state.py,
+% vol3plugins/linux/secrets/keyscan.py, chacha_state_proof.py).
+\documentclass[tikz,border=6pt]{standalone}
+\usepackage{memdiver-figures}
+\renewcommand{\mdCellW}{0.95}
+\renewcommand{\mdCellH}{0.55}
+\newcommand{\B}{0.095}  % cm per byte in panel (b)
+\begin{document}
+\begin{tikzpicture}[
+    fstep/.style={md box, minimum height=1.35cm, text width=2.6cm, font=\sffamily\footnotesize},
+    seg/.style={draw=mdBlack!60, minimum height=0.6cm, inner sep=0pt, outer sep=0pt,
+      anchor=south west, font=\sffamily\scriptsize, align=center},
+  ]
+  % ================= (a) the ChaCha20 state =================
+  \node[md title, anchor=west] at (-2.6, 6.75)
+    {(a) ChaCha20 input state: 16 words of 32 bits (RFC 8439)};
+  \mdByteStrip{s}{-1.0}{5.6}{expa/md plain, {nd 3}/md plain, 2-by/md plain, {te k}/md plain,
+    k0/md key, k1/md key, k2/md key, k3/md key, k4/md key, k5/md key, k6/md key, k7/md key,
+    ctr/md plain, n/md plain, n/md plain, n/md plain}
+  \foreach \i in {0,...,15}
+    \node[md tiny, anchor=south] at ({-1.0 + (\i + 0.5) * \mdCellW}, 6.17) {\i};
+  \draw[md brace mirrored] ($(s-1.south west)+(0,-0.05)$) -- ($(s-4.south east)+(0,-0.05)$)
+    node[midway, below=4pt, md tiny] {constant \texttt{expand 32-byte k}};
+  \draw[md brace mirrored] ($(s-5.south west)+(0,-0.05)$) -- ($(s-12.south east)+(0,-0.05)$)
+    node[midway, below=4pt, md tiny] {key: 8 words = 32 bytes $\to$ \texttt{key\_hex}};
+  \draw[md brace mirrored] ($(s-13.south west)+(0,-0.05)$) -- ($(s-16.south east)+(0,-0.05)$)
+    node[midway, below=4pt, md tiny] {block counter and nonce};
+
+  % ================= (b) the two layouts in memory =================
+  \node[md title, anchor=west] at (-2.6, 4.25)
+    {(b) Two layouts in memory (to scale; offsets in bytes)};
+
+  % chacha-sigma window: 16 | 32 | 16 | 64 | 16
+  \begin{scope}[shift={(0.4, 2.75)}]
+    \node[md label, anchor=east, align=right] at (-0.15, 0.3)
+      {\texttt{chacha-sigma}\\constant 4-byte aligned};
+    \node[seg, minimum width=16*\B cm] at (0, 0) {sigma};
+    \node[seg, md key, minimum width=32*\B cm] at (16*\B, 0) {key};
+    \node[seg, minimum width=16*\B cm] at (48*\B, 0) {counter,\\nonce};
+    \node[seg, md user, minimum width=64*\B cm] at (64*\B, 0) {cached key-stream block (64 B)};
+    \node[seg, minimum width=16*\B cm] at (128*\B, 0) {\texttt{ksleft},\\\texttt{ivlen}};
+    \foreach \o in {0, 16, 48, 64, 128, 144}
+      \node[md tiny, anchor=south] at (\o*\B, 0.62) {+\o};
+  \end{scope}
+  % chacha-openssl-prov: 32 | 16 | 64 | 4, key aligned under the sigma key
+  \begin{scope}[shift={(0.4 + 16*\B, 1.35)}]
+    \node[md label, anchor=east, align=right] at (-16*\B - 0.15, 0.3)
+      {\texttt{chacha-openssl-prov}\\key 8-byte aligned};
+    \node[seg, md key, minimum width=32*\B cm] at (0, 0) {key};
+    \node[seg, minimum width=16*\B cm] at (32*\B, 0) {\texttt{counter[4]}};
+    \node[seg, md user, minimum width=64*\B cm] at (48*\B, 0) {\texttt{buf}: cached key-stream block (64 B)};
+    \node[seg, minimum width=4*\B cm] (pl) at (112*\B, 0) {};
+    \node[md tiny, anchor=west] at ($(pl.east)+(0.05, 0)$) {\texttt{partial\_len}};
+    \foreach \o in {0, 32, 48, 112}
+      \node[md tiny, anchor=north] at (\o*\B, -0.02) {+\o};
+  \end{scope}
+  \node[md tiny, anchor=north west, text width=16.6cm, align=left] at (-2.6, 1.0)
+    {Both keep the cached block 48 bytes after the key.
+     \texttt{libtomcrypt} (\texttt{chacha\_state}): block of the previous counter value, its last \texttt{ksleft} bytes compared (at least 16).
+     \texttt{openssl-prov} (\texttt{PROV\_CHACHA20\_CTX}): block of the current counter, the previous one or counter 0, all 64 bytes compared.};
+
+  % ================= (c) the check =================
+  \node[md title, anchor=west] at (-2.6, -0.15) {(c) The check};
+  \node[fstep] (find) at (-1.25, -1.6)
+    {\textbf{candidates}\\sigma: the constant;\\prov: column prefilter;\\then key entropy};
+  \node[fstep] (blk) at (2.05, -1.6)
+    {\texttt{chacha20\_block}\\recomputes the block\\from key, counter\\and nonce};
+  \node[md decision, font=\sffamily\scriptsize] (d1) at (5.45, -1.6)
+    {same bytes as\\the cached block?};
+  \node[fstep, md highlight, text width=2.3cm] (pv) at (8.85, -1.6)
+    {\texttt{proven}\\confidence 1.0};
+  \node[md decision, font=\sffamily\scriptsize] (d2) at (5.45, -3.6)
+    {sigma state with\\cipher-state\\structure?};
+  \node[fstep, md highlight, text width=2.3cm] (uv) at (8.85, -3.6)
+    {\texttt{unverified}\\confidence 0.5};
+  \node[fstep, minimum height=0.8cm, text width=2.3cm] (nr) at (5.45, -5.45) {not reported};
+  \node[fstep, text width=2.4cm, minimum height=2.9cm] (tv) at (12.45, -2.6)
+    {drops \texttt{test\_vector}\\keys, then reports\\\texttt{chacha20\_state}};
+
+  \draw[md arrow] (find) -- (blk);
+  \draw[md arrow] (blk) -- (d1);
+  \draw[md arrow] (d1) -- (pv) node[midway, above, md tiny] {yes};
+  \draw[md bad link] (d1) -- (d2) node[midway, right, md tiny] {no};
+  \draw[md arrow] (d2) -- (uv) node[midway, above, md tiny] {yes};
+  \draw[md bad link] (d2) -- (nr) node[midway, right, md tiny] {no};
+  \draw[md arrow] (pv.east) -- (tv.west |- pv.east);
+  \draw[md arrow] (uv.east) -- (tv.west |- uv.east);
+
+  \node[md tiny, anchor=north east, text width=4.2cm, align=left] at (3.3, -2.75)
+    {Structure: a \texttt{libtomcrypt} trailer (rounds 20, \texttt{ivlen} 8 or 12, \texttt{ksleft} $\le$ 64) or a second sigma state 64 bytes away (\texttt{openssh-chacha\_ctx}). A provider context needs the block.};
+
+  % test-vector example
+  \mdByteStrip{tvk}{11.0}{-5.15}{00/md dropped, 01/md dropped, 02/md dropped}
+  \node[md tiny, anchor=west] at (13.9, -4.875) {$\cdots$};
+  \node[md tiny, anchor=north, text width=3.8cm] at (12.45, -5.25)
+    {self-test key \texttt{00 01 02 \ldots}: dropped};
+  \draw[md bad link] (tv.south) -- (tvk-2.north);
+
+  % ================= legend =================
+  \mdLegendItem{-2.6}{-6.6}{md key}{key bytes}
+  \mdLegendItem{0.6}{-6.6}{md user}{cached key-stream block (live data)}
+  \mdLegendItem{6.6}{-6.6}{md dropped}{dropped}
+  \mdLegendItem{9.0}{-6.6}{md highlight}{finder verdict (\texttt{proof})}
+\end{tikzpicture}
+\end{document}
