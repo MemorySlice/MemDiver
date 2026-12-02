@@ -187,6 +187,35 @@ schedule with a corrupted `w[Nk]`). The verdict has three states, and
 In the web UI the same verdict appears as a badge on the Key finders panel and
 on the YARA panel.
 
+## Key hunt pipeline
+
+The key hunt pipeline compares several captures of the same program to narrow
+the search for an unknown key. If you have one capture, start with
+[From a process to a verified key](#from-a-process-to-a-verified-key).
+
+:::{figure} ../_static/figures/architecture/pipeline_funnel.svg
+:alt: Several dumps enter a method chooser. The positional path computes consensus and filters regions by variance, heap role, byte class, density, entropy, and length. The heap-block path compares allocator blocks. Both paths write candidate regions and pass them to an oracle for verification. The positional path can continue with escalation, a sweep, and plugin emission.
+:width: 100%
+
+The multi-capture pipeline narrows the search to candidate regions and checks the candidate values with an oracle.
+:::
+
+In the positional path, consensus measures how much the byte at each offset
+varies across captures. The reduction stage uses that variance and the enabled
+filters to keep regions worth checking. Heap-block methods compare blocks
+across captures and produce regions directly. Both paths write the shortlist
+to `search_reduce/candidates.json`.
+
+The verification stage checks key-sized values from those regions against
+independent evidence supplied to the oracle. Read an empty hit list alongside
+the reported search coverage. It tells you no key was verified in the search
+that ran. A positional run with a compatible oracle can broaden the search
+when it verifies no key or falls short of the expected count.
+
+The positional path can also run a sweep when requested and emit a
+Volatility 3 plugin from a hit. For the stage conditions and files each stage
+writes, see the [pipeline architecture](../architecture/engine.md#pipelines).
+
 ## From a process to a verified key
 
 The route is the same on every surface: image process, `.msl`, heap, finders,

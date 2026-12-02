@@ -4,7 +4,7 @@ These plugins inspect Linux memory images, Windows x64 process memory, and Memor
 
 ## What you can do
 
-MemDiver can generate a Volatility 3 plugin from captures of the same program. The generated plugin uses the surrounding bytes to locate candidates in compatible captures and an oracle to check each candidate. The examples cover encrypted volumes and filesystems, WireGuard peers, and SSH clients and servers.
+MemDiver can [generate a Volatility 3 plugin](SYNTHESIS.md) from captures of the same program. The generated plugin uses the surrounding bytes to locate candidates in compatible captures and an oracle to check each candidate. The examples cover encrypted volumes and filesystems, WireGuard peers, and SSH clients and servers. To learn a layout around a verified value, export it as a plugin, and test it on held-out captures, see the [Object model guide](../user_guide/object_model.md).
 
 This suite builds on our paper, which introduced the `.msl` format, the N-capture differential and the first synthesized Volatility 3 plugin (gocryptfs): D. Baier, M. Lambertz, "Memory Slice: A Process-Centric Dump Format for Differential Memory Analysis and Volatility 3 Plugin Synthesis," Digital Threats: Research and Practice, 2026. https://doi.org/10.1145/3848418
 
@@ -13,11 +13,20 @@ The suite has two halves:
 - **Kernel and process plugins**, written by hand: `linux.dmcrypt`, `linux.wireguard`, `linux.keyring`, `linux.fscrypt`, `linux.ecryptfs`, `memdiver.ssh`, `memdiver.wireguard_go`, `memdiver.page_sharing`, `memdiver.sibling_diff`, `memdiver.extract`, `memdiver.keyscan`, `memdiver.discover`, `memdiver.ssh_hostkeys`, and the layer and inspection plugins for the Memory Slice format (`msl.*`).
 - **Plugin synthesis**: `memdiver vol3 synthesize` writes a single-file plugin that carries its own oracle and runs under stock Volatility 3 with no MemDiver and no crypto library installed.
 
+The [key hunt pipeline](../user_guide/keyfinders.md#key-hunt-pipeline) can emit a plugin from a verified hit. The synthesis workflow above starts with known keys.
+
+:::{figure} ../_static/figures/architecture/pipeline_funnel.svg
+:alt: Captures of the same program go through positional comparison or heap-block matching. Both paths produce candidate regions for oracle verification. The positional path can also broaden the search, run a sweep, or emit a plugin.
+:width: 100%
+
+The multi-capture key hunt, from candidate regions to oracle-checked hits and optional plugin emission.
+:::
+
 Everything described here is checked by `make validate`. Each check compares plugin output with ground truth that does not come from the plugin and prints its result (see [Validation](VALIDATION.md)).
 
 ## What is different
 
-1. **First Volatility 3 plugins for several secret stores.** As of a survey on 2026-11-06 we found no Volatility 3 plugin for WireGuard, dm-crypt/LUKS, the Linux kernel keyring, fscrypt, eCryptfs or FUSE vaults such as gocryptfs. (This is a literature and repository survey, not an exhaustive search.)
+1. **Volatility 3 support for several secret stores.** To the best of our knowledge, we found no prior Volatility 3 implementations for recovering key material from WireGuard, dm-crypt/LUKS, the Linux kernel keyring, fscrypt, eCryptfs, or FUSE vaults such as gocryptfs in our literature and repository survey of 2026-11-06.
 2. **Every row carries a proof status.** The `Proven` / `Oracle` / `Verified` column says `oracle:<kind>` (proven), `rejected` (the oracle contradicts the candidate) or `unverified` (no oracle applies). A key bound to another process's proof says so: `peer-bound:<pid>` in `memdiver.ssh`, `PSK:bound-to-proven-peer` in `linux.wireguard`. The oracle is memory-only or disk-only. No proof reads a packet capture. Packets left in memory can prove a key. `--dump-pcap` only writes them out (synthetic framing).
 3. **Module structures without module symbols.** `crypt_config` (dm-crypt) and `wg_device` (WireGuard) live in kernel modules, so no kernel ISF contains them. The plugins find them with self-validating locators and read struct layouts from the kernel's own in-memory BTF. The locators check that AES round key 0 equals the raw key, that `X25519(private)·G` equals the stored public key, and that the HKDF identifier re-derives.
 4. **Synthesis with an embedded oracle.** A recipe locates the key, an oracle inlined into the plugin source and hash-checked on load decides `Proven`, and the plugin is self-tested at emit time.
