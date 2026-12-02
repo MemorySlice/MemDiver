@@ -448,6 +448,9 @@ A verified key is the start of the next question, not the end. Search for the
 same bytes across the other dumps with [](locate_key.md), or learn the object
 that holds it across N dumps and ship a plugin that finds it in one image. See
 [](object_model.md).
+Or synthesize a Volatility 3 plugin that finds the key by a byte anchor or a
+pointer path. See [Plugin synthesis](../vol3/SYNTHESIS.md) and
+{ref}`the pointer-path search <fig-pointer-path-search>`.
 
 ## Sources and further reading
 
@@ -474,6 +477,7 @@ that holds it across N dumps and ship a plugin that finds it in one image. See
 - Taubmann, Alabduljaleel and Reiser (2018) find a pointer path to the TLS key
   material on a snapshot and then follow it for fast extraction from Android apps.
   [DroidKex: Fast extraction of ephemeral TLS keys from the memory of Android apps](https://doi.org/10.1016/j.diin.2018.04.013)
+  MemDiver learns such paths across N dumps, see [Pointer paths](../vol3/POINTER_PATHS.md).
 - Baier, Basse, Hilgert and Lambertz (2024) survey how TLS key material is
   identified and extracted from memory, and show the gap for TLS 1.3.
   [TLS key material identification and extraction in memory: Current state and future challenges](https://doi.org/10.1016/j.fsidi.2024.301766)

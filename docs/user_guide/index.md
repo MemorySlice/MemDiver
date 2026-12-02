@@ -15,6 +15,7 @@ Start with the web UI tour if you do not know MemDiver.
 | [Locating a known key](locate_key.md) | Search one or more dumps for an exact byte sequence and get one verdict for the set. |
 | [Heap analysis and heap consensus](../heap/index.md) | Allocators, heap methods and block consensus. This section has its own pages. |
 | [Volatility 3 inside MemDiver](vol3.md) | Read a full memory image through Volatility 3 and keep each result as a table in a case. |
+| [Learning plugins: synthesis](../vol3/SYNTHESIS.md) | Learn a Volatility 3 plugin from N dumps with a byte anchor or a [pointer path](../vol3/POINTER_PATHS.md), and prove it on a held-out dump or [sibling process](../vol3/SIBLINGS.md). This section has its own pages. |
 | [The ISF workbench](isf_workbench.md) | Make and check the kernel profile (ISF) that Volatility 3 needs to read kernel structures. |
 | [The case explorer notebook](notebook.md) | Inspect a case in a Marimo notebook with `memdiver notebook`. |
 | [Key finders](keyfinders.md) | What each key finder detects, the traps that give wrong answers, and the path to a verified key. |

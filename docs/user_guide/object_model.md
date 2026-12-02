@@ -322,6 +322,11 @@ with the parameters and the traps) mirror these steps.
 - [](keyfinders.md) finds the key in a single capture and verifies it.
 - [](locate_key.md) searches for a known secret in N dumps.
 - [](keylog_export.md) writes the NSS key log from recovered secrets.
+- The object model learns a named field layout. Plugin synthesis (recipe v2)
+  learns an anchor or pointer-path locator with an inlined oracle. See
+  [Plugin synthesis](../vol3/SYNTHESIS.md) and
+  {ref}`the static mask figure <fig-synthesis-static-mask>`, the same idea as
+  the anchor consensus, and [Pointer paths](../vol3/POINTER_PATHS.md).
 
 ## Sources and further reading
 

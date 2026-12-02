@@ -240,6 +240,15 @@ Bytes outside all blocks have role `none`. Role runs do not include them.
 - [Heap troubleshooting](troubleshooting.md): refusal codes, a wrong
   allocator and dropped heap memory.
 
+```{toctree}
+:maxdepth: 1
+:hidden:
+
+workflows
+consensus_integration
+troubleshooting
+```
+
 (reference)=
 ## Heap method interfaces
 
@@ -258,12 +267,29 @@ Entry points for each heap method (library functions are in `memdiver.services`)
 one parameter set and one return shape. `key_sizes` only sizes the window
 estimate. It never filters a region.
 
+## Heap internals
+
+The pages below describe the block consensus engine and each allocator
+parser in detail.
+
+- [Block consensus engine](block_consensus.md)
+- [Go runtime allocator](go_allocator.md)
+- [Windows NT heap](windows_nt_heap.md)
+- [Windows segment heap](windows_segment_heap.md)
+- [Scudo allocator (Android)](scudo_allocator.md)
+- [Linux allocators](glibc_allocators.md)
+- [CPython allocator (pymalloc)](cpython_allocator.md)
+- [macOS libmalloc](libmalloc_allocator.md)
+
+Pointer paths use these allocator parsers to check each hop. See
+{ref}`the backward pointer-path search <fig-pointer-path-search>` on the
+[Pointer paths](../vol3/POINTER_PATHS.md) page.
+
 ```{toctree}
 :maxdepth: 1
 :hidden:
 
 block_consensus
-consensus_integration
 go_allocator
 windows_nt_heap
 windows_segment_heap
@@ -271,6 +297,4 @@ scudo_allocator
 glibc_allocators
 cpython_allocator
 libmalloc_allocator
-workflows
-troubleshooting
 ```

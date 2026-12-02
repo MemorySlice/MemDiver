@@ -377,6 +377,36 @@ key finders and the consensus tools.
 - **Rows are not proof.** A plugin table is an interpretation. The image bytes
   and page states are the facts.
 
+## Synthesize a plugin
+
+`memdiver vol3 synthesize` learns a Volatility 3 plugin from captures whose
+keys are known or discovered. The plugin finds the key with a locator. The
+locator is a byte anchor (`anchor_regex`) or a `pointer_path`. With
+`--locator auto`, the default, synthesis tries the byte anchor first. If the
+anchor is refused, it tries a pointer path, but only with 2 or more process
+views that have a VMA listing (`.mdview`, `.msl`). An oracle is inlined in the
+plugin, and the oracle alone decides Proven.
+
+:::{figure} ../_static/figures/vol3/locator_choice.svg
+:width: 100%
+:align: center
+:alt: A decision flow for how synthesis picks a locator: the byte anchor first, then a pointer path with 2 or more sources that have a VMA listing, and the inlined oracle at the end. The full description is on the Pointer paths page.
+
+How synthesis picks a locator with `--locator auto`.
+:::
+
+Read more:
+
+- [Plugin synthesis](../vol3/SYNTHESIS.md): the recipe and the
+  {ref}`static mask figure <fig-synthesis-static-mask>`.
+- [Pointer paths](../vol3/POINTER_PATHS.md): the
+  {ref}`search in one dump <fig-pointer-path-search>` and the
+  {ref}`learning across dumps <fig-pointer-path-learning>`.
+- [Sibling processes](../vol3/SIBLINGS.md): the
+  {ref}`sibling-diff pipeline <fig-sibling-diff>`.
+- [Synthesized plugins](../vol3/plugins/synthesized.md): the options of a
+  generated plugin.
+
 ## Register a reviewed plugin
 
 After synthesis, inspect the validation result before saving the source to

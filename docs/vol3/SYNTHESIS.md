@@ -29,6 +29,7 @@ The figure shows the static-mask step on an example: which bytes around the key 
 
 :::{figure} ../_static/figures/vol3/synthesis_static_mask.svg
 :alt: A note at the top says that the same key type was located in three captures with engine.key_location, one key per capture, and that each row is one occurrence: a window of 64 bytes before and after the key (DEFAULT_CONTEXT), aligned at the key's first byte. Below it is a byte matrix with one row per capture and columns at offsets relative to the key. Braces above the columns name the fields: 52 more struct bytes, a 4-byte length field holding 32, an 8-byte pointer with a new address in every run, the 32-byte key, a 2-byte flags field, and 62 bytes of the next block. The length bytes 20 00 00 00 and the flags bytes 01 00 are the same in all three captures. The low five pointer bytes differ, while the top pointer bytes 7f 00 00 are the same. The key bytes differ because every capture has its own key. A row below the matrix marks each column with a check mark when the byte is the same in every window and with a cross when it is not. The anchor token row then keeps every static byte verbatim, writes ?? for every byte that differs between captures, and always writes ?? for the key span. The resulting anchor_regex locator has 160 tokens: 52 static bytes, 20 00 00 00, five ??, 7f 00 00, 32 ?? for the key, 01 00, and 62 ??. Its static_ratio is 61 of 160, or 0.38, above the required 0.3, with alignment 1; the decoder takes the key at key_offset 64 with key_length 32. An arrow labelled recipe leads to the written files name.py, name.recipe.json and, when there is an anchor, name.yar. A legend on the right explains the three token kinds and lists the guards: an anchor with fewer than 3 distinct static byte values is degenerate and refused; a static run of at least 16 bytes at 3.5 bits per byte or more next to the key is refused unless --allow-high-entropy-context is given or 2 different keys agree on it; a static run of at least 8 bytes derived from the key, such as an AES schedule or sha256 of the key, is always wildcarded; and training on at least two images turns per-boot pointers into wildcards. The bottom line repeats the design rule: the anchor only proposes candidates, and the oracle alone decides Proven.
+:name: fig-synthesis-static-mask
 :width: 100%
 :align: center
 
@@ -64,6 +65,17 @@ The plugin finds the module in the target process and follows the path through i
 Give a process capture or select a PID with `--pid`. The row's Detail column shows `path <label>` for a match.
 With `locator="auto"`, synthesis tries an anchor first. It can fall back to a pointer path for at least two process views that each have mappings.
 With `locator="pointer_path"`, synthesis tries a pointer path first and falls back to an anchor.
+
+:::{figure} ../_static/figures/vol3/locator_choice.svg
+:alt: A decision flow for how synthesis picks a locator, for one key with --locator auto and for several keys with a stage chain for each label. The full description is on the Pointer paths page.
+:width: 100%
+:align: center
+
+How synthesis picks a locator, for one key and for several keys.
+:::
+
+Figures on the Pointer paths page: {ref}`the backward search in one dump <fig-pointer-path-search>` and {ref}`learning a common path across members <fig-pointer-path-learning>`.
+
 See [Pointer paths](POINTER_PATHS.md) for the graph, the learning steps, and the limits. The minimum counts are in [How many dumps you need](POINTER_PATHS.md#how-many-dumps-you-need).
 
 **More members, more stable plugins.** Each extra learner member removes paths that match the key only by chance.
