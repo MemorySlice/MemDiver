@@ -2,7 +2,7 @@
 
 :::{admonition} Available in
 :class: warning
-**Marimo sandbox only** — launch with `memdiver ui` and navigate to the "Key Presence Heatmap" cell.
+**Marimo sandbox only** — launch with `memdiver marimo` and navigate to the "Key Presence Heatmap" cell.
 :::
 
 Each row shows a library. Each column shows a secret type. A check mark

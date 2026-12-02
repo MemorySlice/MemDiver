@@ -139,7 +139,6 @@ architecture/index
 :hidden:
 
 design/large_dumps_and_memory
-design/capture-workflow-visual-review
 ```
 
 ```{toctree}

@@ -105,7 +105,7 @@ A test rig ran two `wireguard-go` 0.0.20250522 processes (Go 1.25, linux/arm64) 
 
 ### Preparation
 
-`pip install "memdiver[vol]"` installs MemDiver and Volatility 3 (2.27 or later, below 3). `memdiver vol3 plugin-dir` prints the installed plugin directory. `-p` takes several directories separated by `;` on every OS. The synthesized gocryptfs plugin lives in `samples/plugins`. Run every command from the repository root after the `gunzip` step above.
+For full-memory images or Linux ISF reconstruction, run `pip install "memdiver[image]"`. For the process-slice examples below, `pip install "memdiver[vol]"` installs MemDiver and Volatility 3 (2.27 or later, below 3). `memdiver vol3 plugin-dir` prints the installed plugin directory. `-p` takes several directories separated by `;` on every OS. The synthesized gocryptfs plugin lives in `samples/plugins`. Run every command from the repository root after the `gunzip` step above.
 
 ```bash
 # Plugin directories: MemDiver's plugins plus the synthesized gocryptfs plugin

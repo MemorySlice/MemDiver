@@ -43,18 +43,29 @@ Import `memdiver` to open dumps, convert captures to `.msl`, or run an analysis 
 
 ## Install
 
+Requires **Python 3.11 or later**.
+
 ```bash
-pip install memdiver                 # library, CLI, Web UI, MCP server, and pcap oracle
-pip install "memdiver[marimo]"       # + Marimo sandbox and case notebook
-pip install "memdiver[image]"        # + memory images and Linux ISF profiling
-pip install "memdiver[all]"          # + Marimo, Volatility 3, disassembly, and agent chat
-pip install "memdiver[docs]"         # + Sphinx toolchain for building this site
-pip install "memdiver[dev]"          # + pytest and contributor tooling
+pip install memdiver
+memdiver
 ```
 
-The base installation includes the library, CLI, Web UI, MCP server,
-and pcap oracle. The legacy extras `api`, `mcp`, `pcap`, `experiment`,
-and `crypto` add no dependencies.
+Open [http://127.0.0.1:8080](http://127.0.0.1:8080). Running `memdiver` without arguments is equivalent to `memdiver web`. Use `memdiver web --port N` to choose a port.
+
+The base installation includes the web UI, CLI, Python library, MCP server, and TLS packet-capture oracle.
+
+### Optional integrations
+
+| Capability | Install |
+|---|---|
+| Full memory images, Linux profile reconstruction, and Volatility 3 plugins | `pip install "memdiver[image]"` |
+| Live capture with MemSlicer and Frida tools | `pip install "memdiver[capture]"` |
+| Marimo sandbox and case notebooks | `pip install "memdiver[marimo]"` |
+| Agent chat in the web UI | `pip install "memdiver[agent]"` |
+| Disassembly | `pip install "memdiver[disasm]"` |
+| Marimo, Volatility 3, disassembly, and agent chat together | `pip install "memdiver[all]"` |
+
+Install `capture` and `marimo` in separate environments because their WebSocket dependencies conflict. The `all` extra contains Marimo and does not include `capture` or `image`.
 
 Use the table to check requirements for native tools and libraries.
 

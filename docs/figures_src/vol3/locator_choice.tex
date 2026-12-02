@@ -1,0 +1,149 @@
+% locator_choice -- how plugin synthesis picks a locator (docs/vol3/POINTER_PATHS.md).
+% Panel 1, one key: app/vol3_synth_locator.py choose_recipe / _anchor_or_pointer /
+%   _pointer_or_anchor / sibling_process_sources (>= 2 sources, each with process_vmas,
+%   core/module_relative.py). Recipes: architect/vol3_recipe.py recipe_from_located_key
+%   (anchor_regex + entropy) and recipe_from_pointer_paths (pointer_path + entropy).
+% Panel 2, several keys: app/vol3_synth.py _synth_build_multikey_recipe ->
+%   architect/vol3_recipe_multikey.py recipe_from_labelled_pointer_paths(fallbacks=True),
+%   _IndexedSources.stages (pointer_precedence with value=True, then
+%   with_window_thread_fallback), _learn_label_with_fallbacks (anchor after the path
+%   stages), _fallback_locators (one merged plugin). app/vol3_synth_keys.py
+%   refuse_single_key_args refuses -locator anchor_regex with keys.
+%   Plugin run: architect/templates/vol3_plugin_v2.py.tmpl (candidates.setdefault(key)
+%   de-duplicates by key bytes, _judge / _judge_chains run the inlined oracle).
+\documentclass[tikz,border=6pt]{standalone}
+\usepackage{memdiver-figures}
+% a CLI option: two hyphens, no en-dash ligature
+\newcommand{\opt}[1]{\texttt{-{}-#1}}
+\begin{document}
+\begin{tikzpicture}[
+    fstep/.style={md box, minimum height=1.0cm, text width=3.2cm, font=\sffamily\footnotesize},
+    outp/.style={fstep, md highlight},
+    stop/.style={fstep, draw=mdVermillion, dashed, thick},
+    oracle/.style={fstep, shape=chamfered rectangle, chamfered rectangle xsep=3mm,
+      chamfered rectangle ysep=3mm, draw=mdBlack!85, thick},
+    elab/.style={md edge label, align=center},
+    stage/.style={md box, minimum width=2.75cm, minimum height=2.9cm},
+  ]
+  % ------------------------------------------------------------ bands
+  \begin{scope}[on background layer]
+    \node[md band, minimum width=17.0cm, minimum height=8.6cm, anchor=north west]
+      (band0) at (-0.25, 0) {};
+    \node[md band label] at ($(band0.north west)+(0.1,-0.05)$)
+      {One key: \opt{locator} \texttt{auto} (the default)};
+    \node[md band, minimum width=17.0cm, minimum height=14.1cm, anchor=north west]
+      (band1) at (-0.25, -8.9) {};
+    \node[md band label] at ($(band1.north west)+(0.1,-0.05)$)
+      {Several keys: discover and labelled routes};
+  \end{scope}
+
+  % ------------------------------------------------------------ panel 1
+  \node[fstep] (start) at (2.6, -1.6) {learn a byte anchor\\(\texttt{anchor\_regex})};
+  \node[outp] (outa) at (8.0, -1.6) {plugin:\\\texttt{anchor\_regex} + entropy};
+  \draw[md arrow] (start) -- (outa) node[midway, above=2pt, elab] {ok};
+
+  \node[md decision, text width=2.6cm] (dec) at (2.6, -4.9)
+    {at least 2 sources,\\each with a\\VMA listing?};
+  \node[fstep] (learn) at (8.0, -4.9) {learn a common\\pointer path};
+  \node[outp] (outb) at (12.9, -4.9) {plugin:\\\texttt{pointer\_path} + entropy};
+  \node[md tiny, anchor=north] at ($(outb.south)+(0,-0.05)$)
+    {info: \texttt{pointer\_path\_chosen}};
+  \draw[md arrow] (start.south) -- (dec.north)
+    node[midway, right=2pt, elab] {recipe error};
+  \draw[md arrow] (dec.east) -- (learn.west) node[midway, above=2pt, elab] {yes};
+  \draw[md arrow] (learn.east) -- (outb.west) node[midway, above=2pt, elab] {ok};
+
+  \node[stop] (stop1) at (2.6, -7.6) {stop with the\\anchor error};
+  \node[stop, text width=3.5cm] (stop2) at (8.0, -7.6)
+    {stop with a combined error:\\anchor error +\\\texttt{pointer\_path} fallback error};
+  \draw[md bad link, thick] (dec.south) -- (stop1.north)
+    node[midway, right=2pt, elab] {no};
+  \draw[md bad link, thick] (learn.south) -- (stop2.north)
+    node[midway, right=2pt, elab] {recipe error};
+
+  \node[md note, anchor=north west, text width=5.6cm] at (10.9, -0.65)
+    {\textbf{Which dumps each locator reads}\\
+     \texttt{anchor\_regex}: any dump\\
+     \texttt{pointer\_path}: process views with a VMA listing (\texttt{.mdview}, \texttt{.msl})\\
+     raw dump: anchor only};
+  \node[md note, anchor=north west, text width=5.6cm] at (10.9, -6.35)
+    {\textbf{Other values of \opt{locator}}\\
+     \texttt{anchor\_regex}: anchor only\\
+     \texttt{pointer\_path}: pointer path first, anchor if no common path
+     (warning \texttt{pointer\_path\_fallback})};
+
+  % ------------------------------------------------------------ panel 2
+  \node[fstep, text width=3.2cm] (e1) at (2.6, -10.4) {labelled keys:\\\opt{keys-file}};
+  \node[fstep, text width=3.4cm] (e2) at (7.0, -10.4) {discover:\\\opt{synthesize-dir}};
+  \node[md note, anchor=north west, text width=5.6cm] at (10.9, -9.75)
+    {\opt{locator} \texttt{anchor\_regex} is refused here.\\
+     \texttt{pointer\_path} and \texttt{auto} run the same chain.};
+
+  \node[draw=mdBlack!50, dashed, rounded corners=2pt, anchor=north west,
+    minimum width=16.4cm, minimum height=3.9cm, inner sep=0pt] (frame) at (0.05, -11.7) {};
+  \node[md label, anchor=north west, font=\sffamily\bfseries\footnotesize]
+    at ($(frame.north west)+(0.1,-0.05)$) {for each label: first stage with a common path wins};
+  \draw[md arrow] (e1.south) -- (e1.south |- frame.north);
+  \draw[md arrow] (e2.south) -- (e2.south |- frame.north);
+
+  \foreach \i/\x/\name/\tag in {
+      1/1.7/{Windows\\heap-bounded\\path}/{only for Windows minidumps with a parsed heap.\\Roots: module, value, thread},
+      2/4.9/{module path}/{always tried.\\Windows: window of\\0x800 bytes},
+      3/8.1/{value path}/{always tried},
+      4/11.3/{thread path}/{runs if a source has thread registers.\\Needs them in every source},
+      5/14.5/{byte anchor}/{last: no common path found}} {
+    \node[stage] (s\i) at (\x, -13.75) {};
+    \node[md label, anchor=north, font=\sffamily\bfseries\footnotesize, text width=2.5cm]
+      at ($(s\i.north)+(0,-0.1)$) {\name};
+    \node[md tiny, anchor=south, text width=2.5cm] at ($(s\i.south)+(0,0.1)$) {\tag};
+  }
+  \foreach \a/\b in {1/2, 2/3, 3/4, 4/5}
+    \draw[md arrow] (s\a.east) -- (s\b.west);
+
+  \node[stop, text width=2.5cm] (nolabel) at (14.5, -16.5) {anchor fails:\\label left out};
+  \draw[md bad link, thick] (s5.south) -- (nolabel.north);
+  \node[md tiny, anchor=north] at ($(nolabel.south)+(0,-0.05)$) {no label left: stop};
+
+  \node[fstep, md highlight, text width=8.6cm, minimum height=2.0cm] (merge) at (4.7, -18.55)
+    {\textbf{one plugin with several locators}\\
+     {\scriptsize \texttt{pointer\_path}: every label with a path\\
+     \texttt{anchor\_regex}: one for each pattern\\
+     \texttt{entropy}: fallback}};
+  \draw[md arrow] (4.7, -15.65) -- (merge.north)
+    node[midway, right=2pt, elab] {one route for each label};
+  \node[md note, anchor=north west, text width=5.6cm] at (10.9, -17.75)
+    {\textbf{Example (symbolic)}\\
+     label A: module path\\label B: value path\\label C: byte anchor};
+
+  \draw[mdBlack!30] (0.05, -20.1) -- (16.4, -20.1);
+  \node[md tiny, anchor=west, fill=mdGrey!9, text=mdBlack!80] at (0.2, -20.1)
+    {run the plugin with \texttt{vol}};
+  \node[fstep, text width=3.4cm] (dedup) at (2.7, -21.5)
+    {candidates de-duplicated\\by key bytes};
+  \node[oracle, text width=3.6cm] (orc) at (8.3, -21.5)
+    {inlined oracle judges\\each candidate};
+  \node[outp, text width=2.4cm] (proven) at (13.8, -21.5) {\textbf{Proven}};
+  \draw[md arrow] (merge.south -| dedup) -- (dedup.north);
+  \draw[md arrow] (dedup) -- (orc);
+  \draw[md arrow] (orc) -- (proven);
+  \node[md tiny, anchor=north] at ($(orc.south)+(0,-0.1)$)
+    {a prefilter or the oracle budget\\can skip a candidate};
+  \node[md tiny, anchor=north] at ($(proven.south)+(0,-0.1)$) {only the oracle decides};
+
+  % ------------------------------------------------------------ legend
+  \def\ly{-23.6}
+  \node[md box, minimum width=0.8cm, minimum height=0.34cm, inner sep=0pt] (l1) at (0.45, \ly) {};
+  \node[md label, anchor=west] at (l1.east) {\,step};
+  \node[md decision, minimum width=0.9cm, minimum height=0.4cm, inner sep=0pt] (l2) at (3.0, \ly) {};
+  \node[md label, anchor=west] at (l2.east) {\,decision};
+  \node[md box, md highlight, minimum width=0.8cm, minimum height=0.34cm, inner sep=0pt]
+    (l3) at (6.0, \ly) {};
+  \node[md label, anchor=west] at (l3.east) {\,plugin output};
+  \node[md box, draw=mdVermillion, dashed, thick, minimum width=0.8cm, minimum height=0.34cm,
+    inner sep=0pt] (l4) at (9.6, \ly) {};
+  \node[md label, anchor=west] at (l4.east) {\,error or stop};
+  \node[oracle, text width=0.9cm, minimum height=0.5cm, inner sep=0pt]
+    (l5) at (13.0, \ly) {};
+  \node[md label, anchor=west] at (l5.east) {\,oracle};
+\end{tikzpicture}
+\end{document}

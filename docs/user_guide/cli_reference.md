@@ -2,6 +2,8 @@
 
 MemDiver exposes a single `memdiver` console script with the subcommands listed below. Sphinx generates the command reference below from the argparse parser.
 
+Running `memdiver` without arguments is equivalent to `memdiver web`. Use `memdiver web --port N` to choose a port. The optional `memdiver marimo` research sandbox is installed with `pip install "memdiver[marimo]"` and also accepts the existing `memdiver ui` spelling.
+
 ```{admonition} Common flags
 :class: tip
 

@@ -21,7 +21,7 @@
     "back": "Back to image",
     "copied": "Copied",
     "copyFailed": "Unable to copy to the clipboard",
-    "buildHint": "The optional image extra can reconstruct a matching ISF and cache it for this image.",
+    "buildHint": "Retry the profile search to reconstruct and cache a matching Linux ISF.",
     "sources": {
       "explicit": "Explicit ISF",
       "cache": "Local cache",
@@ -154,7 +154,7 @@
   "progress": "{{pct}}%",
   "error": {
     "title": "Memory image error",
-    "installHint": "Install the optional image support: pip install \"memdiver[image]\"",
+    "installHint": "Run the install command in the environment hosting MemDiver, then restart the MemDiver server.",
     "implicated": "Implicated items:"
   },
   "imageOnly": {

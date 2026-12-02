@@ -1,0 +1,133 @@
+% pointer_path_search -- the backward search of ONE dump (engine/pointer_paths.py).
+% _ReverseSearch.run: breadth-first from the key, range(max_depth) levels, DEFAULT_MAX_DEPTH = 5.
+% _Index.referrers: lo <= value <= hi, closest value first, at most DEFAULT_MAX_FANOUT = 16.
+% hop = target - value (_step: tail = (partial.target - value,) + partial.tail).
+% _lowest_entry: unknown object with an allocator -> stop; in use -> followable; freed only
+% when it is the key's own object (is_key and STALE_STATES); no allocator -> DEFAULT_WINDOW = 64.
+% _root: a slot that the keyer names "mod:" is the module root (PointerPath, build_id added).
+% _Index: aligned 8-byte words (WORD) of writable VMAs that point into private memory.
+% Example path: sshd+0xe1f90 -> +0x0 -> +0x158 -> +0x20 -> key+0x0 (depth = len(hops)+1 = 4).
+\documentclass[tikz,border=6pt]{standalone}
+\usepackage{memdiver-figures}
+\begin{document}
+\begin{tikzpicture}[
+    root slot/.style={md pointer, md highlight},
+    search/.style={-{Stealth[length=3mm]}, line width=2.2pt, draw=mdBlack!80},
+    guide/.style={draw=mdBlack!40, densely dotted},
+    wc/.style={md cell, anchor=north west, minimum width=0.8cm},
+    elab/.style={md edge label, fill=none, inner sep=1.5pt},
+    dead/.style={md tiny, text=mdVermillion!80!black, text width=3.1cm},
+  ]
+  \newcommand{\wc}[5]{\node[wc, #4] (#1) at (#2, #3) {#5};}
+  \newcommand{\tags}[2]{% x of the strip, y
+    \node[md tiny, anchor=north west, inner sep=0.5pt] at (#1-0.25, #2) {start};
+    \node[md tiny, anchor=north, inner sep=0.5pt] at (#1+1.2, #2) {in use};
+    \node[md tiny, anchor=north east, inner sep=0.5pt] at (#1+2.5, #2) {end};}
+
+  % ------------------------------------------------ bands
+  \begin{scope}[on background layer]
+    \node[md band, anchor=north west, minimum width=3.9cm, minimum height=5.9cm] (bm) at (-0.1, 4.6) {};
+    \node[md band label] at (bm.north west) {sshd module\\(.data / .bss)};
+    \node[md band, anchor=north west, minimum width=14.1cm, minimum height=5.9cm] (bh) at (4.3, 4.6) {};
+    \node[md band label] at (bh.north west) {Heap of the same dump};
+  \end{scope}
+  \node[md title, anchor=south west] at (-0.1, 4.75) {One dump: the backward search from the key to a module root};
+
+  % ------------------------------------------------ module strip
+  \wc{m1}{0.2}{0}{md plain}{\dots}
+  \node[md cell, anchor=north west, minimum width=2.0cm, root slot, font=\ttfamily\scriptsize] (root) at (0.8, 0) {sshd+0xe1f90};
+  \wc{m3}{2.8}{0}{md plain}{\dots}
+  \node[md note, anchor=north west, text width=3.5cm, font=\sffamily\scriptsize] at (0.0, -3.3)
+    {root: a module slot (module + offset, plus build-id)};
+
+  % ------------------------------------------------ heap objects A B C D
+  \wc{a1}{4.9}{0}{md pointer}{} \wc{a2}{5.7}{0}{md user}{\dots} \wc{a3}{6.5}{0}{md user}{}
+  \wc{b1}{8.3}{0}{md user}{}    \wc{b2}{9.1}{0}{md user}{\dots} \wc{b3}{9.9}{0}{md pointer}{}
+  \wc{c1}{11.7}{0}{md user}{}   \wc{c2}{12.5}{0}{md user}{\dots} \wc{c3}{13.3}{0}{md pointer}{}
+  \wc{d1}{15.1}{0}{md key}{key} \wc{d2}{15.9}{0}{md key}{key}    \wc{d3}{16.7}{0}{md user}{\dots}
+  \foreach \x/\n in {4.9/A, 8.3/B, 11.7/C (newkeys), 15.1/D} {
+    \tags{\x}{-0.52}
+    \draw[md box, rounded corners=1pt, fill=none, inner sep=0pt] (\x, 0) rectangle (\x+2.4, -0.5);
+  }
+  \foreach \x/\n in {4.9/A, 8.3/B, 11.7/C (newkeys), 15.1/D (key)}
+    \node[md label, anchor=north, inner sep=0.5pt, font=\sffamily\footnotesize\bfseries] at (\x+1.3, -0.85) {\n};
+
+  % ------------------------------------------------ pointer edges
+  \foreach \s/\d/\t/\p in {root.north/a1.north/{+0x0}/0.5, a1.north/b1.north/{+0x158}/0.5,
+                           b3.north/c1.north/{+0x20}/0.5, c3.north/d1.north/{key+0x0}/0.5}
+    \draw[md link] (\s) to[out=80,in=100,looseness=1.1]
+      node[pos=\p, above=1pt, elab] {\t} (\d);
+
+  % edge rule (on the +0x158 edge)
+  \node[md note, anchor=south west, text width=3.5cm, font=\sffamily\scriptsize] (rule) at (4.5, 2.35)
+    {edge: the pointer value lies in [object start, target]\\hop offset = target $-$ value};
+  \draw[dashed, draw=mdBlack!50] (rule.south) -- (6.9,1.5);
+
+  % ------------------------------------------------ dead end a
+  \draw[md box, dashed, fill=white, inner sep=0pt] (8.75, 3.0) rectangle (10.25, 2.1);
+  \node[wc, md pointer, anchor=center] (g1) at (9.5, 2.55) {};
+  \draw[md bad link] (g1.south) -- (b2.north);
+  \node[md cross] at (9.5, 1.0) {};
+  \node[dead, anchor=south, text width=3.0cm] at (9.5, 3.1) {the allocator does not know this object: stop};
+
+  % ------------------------------------------------ dead end b
+  \wc{f1}{11.7}{2.9}{md freed}{} \wc{f2}{12.5}{2.9}{md pointer}{} \wc{f3}{13.3}{2.9}{md freed}{}
+  \draw[md box, rounded corners=1pt, fill=none, inner sep=0pt] (11.7, 2.9) rectangle (14.1, 2.4);
+  \draw[md bad link] (f2.south) -- (c2.north);
+  \node[md cross] at (12.9, 1.0) {};
+  \node[dead, anchor=south, text width=3.2cm] at (12.9, 3.05) {freed object between root and key: stop\\only the key's own object may be freed};
+
+  % ------------------------------------------------ search track
+  \def\ty{-2.1}
+  \foreach \x/\n in {13.7/1, 10.3/2, 5.3/3, 1.8/4}
+    \draw[guide] (\x, -0.5) -- (\x, \ty);
+  \draw[guide] (15.5, -0.5) -- (15.5, \ty);
+  \draw[search, shorten >=2.6mm] (15.5, \ty) -- (13.7, \ty);
+  \draw[search, shorten >=2.6mm] (13.7, \ty) -- (10.3, \ty);
+  \draw[search, shorten >=2.6mm] (10.3, \ty) -- (5.3, \ty);
+  \draw[search, shorten >=2.6mm] (5.3, \ty) -- (1.8, \ty);
+  \foreach \x/\n/\a/\b in {13.7/1/depth 1/pointer in C, 10.3/2/depth 2/pointer in B,
+                          5.3/3/depth 3/pointer in A, 1.8/4/depth 4/module slot: root found}
+    {\node[md step] at (\x, \ty) {\n};
+     \node[md tiny, anchor=north, text width=2.6cm] at (\x, \ty-0.3) {\textbf{\a}\\\b};}
+  \node[md tiny, anchor=north, text width=2.6cm] at (16.2, \ty-0.3) {search starts at the key\\limit: depth 5};
+
+  % ------------------------------------------------ dead end c
+  \def\cy{-5.3}
+  \foreach \x/\n in {1.0/5, 2.5/4, 4.0/3, 5.5/2, 7.0/1} {
+    \node[wc, md pointer, anchor=west] (p\n) at (\x, \cy) {};
+    \node[md step, anchor=south] at ($(p\n.north)+(0,0.08)$) {\n};
+  }
+  \node[wc, md key, anchor=west] (pk) at (8.5, \cy) {key};
+  \foreach \a/\b in {p5/p4, p4/p3, p3/p2, p2/p1, p1/pk} \draw[md bad link] (\a.east) -- (\b.west);
+  \node[md cross] at (0.45, \cy) {};
+  \node[dead, anchor=north west, text width=4.5cm] at (0.0, \cy-0.5) {depth 5 reached, no module root: stop};
+  \node[md tiny, anchor=north west] at (8.5, \cy-0.45) {another chain from the same key};
+
+  % ------------------------------------------------ bounds note
+  \node[md note, anchor=north west, text width=7.2cm] at (10.9, -3.7)
+    {No stored graph: MemDiver indexes every aligned 8-byte word in writable memory that points into private memory.\\
+     At most 16 referrers per target, closest pointer first.\\
+     No allocator: a 64-byte window before the target.};
+
+  % ------------------------------------------------ result
+  \node[md box, anchor=north west, md highlight, font=\sffamily\footnotesize] at (0.0, -6.5)
+    {\textbf{Result (depth 4):} \texttt{sshd+0xe1f90 $\rightarrow$ +0x0 $\rightarrow$ +0x158 $\rightarrow$ +0x20 $\rightarrow$ key+0x0}};
+
+  % ------------------------------------------------ legend
+  \def\ly{-7.9}
+  \node[md cell, root slot, minimum width=0.5cm, minimum height=0.3cm, anchor=center] (l1) at (0.3, \ly) {};
+  \node[md label, anchor=west] at (l1.east) {\,module root slot};
+  \mdLegendItem{3.2}{\ly}{md pointer}{pointer word}
+  \mdLegendItem{5.9}{\ly}{md key}{key bytes}
+  \mdLegendItem{8.1}{\ly}{md user}{in-use heap object}
+  \mdLegendItem{11.2}{\ly}{md freed}{freed object}
+  \draw[md link] (13.3, \ly) -- (14.0, \ly);
+  \node[md label, anchor=west] at (14.0, \ly) {\,pointer};
+  \draw[search, line width=1.6pt, -{Stealth[length=2mm]}] (15.7, \ly) -- (16.4, \ly);
+  \node[md label, anchor=west] at (16.4, \ly) {\,search step};
+  \draw[md bad link] (0.0, \ly-0.6) -- (0.7, \ly-0.6);
+  \node[md cross, minimum size=2.2mm] at (0.85, \ly-0.6) {};
+  \node[md label, anchor=west] at (1.05, \ly-0.6) {\,dead end};
+\end{tikzpicture}
+\end{document}

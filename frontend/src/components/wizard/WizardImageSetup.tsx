@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import { probeImage, startOpenViewJob, startProfileJob, type ImageProbe, type OpenViewResult, type ProfileResult } from "@/api/image";
+import { ImageError } from "@/components/image/ImageError";
 import { readableFailure } from "@/api/client";
 import { JobStatus } from "@/components/image/JobStatus";
 import { KernelProfileModal } from "@/components/image/KernelProfileModal";
@@ -118,7 +119,7 @@ export function WizardImageSetup({ path, step }: { path: string; step: string })
   return (
     <div className="space-y-4">
       {step === "Kernel profile" && probe && <ProbeCard probe={probe} onScanBanners={() => setBanners(true)} />}
-      {error && <p role="alert">{error}</p>}
+      {error && <ImageError message={error} />}
       {step === "Kernel profile" ? (
         <>
           <h3 className="font-semibold">{t("wizard.profileTitle")}</h3>

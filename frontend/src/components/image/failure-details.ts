@@ -1,3 +1,5 @@
+export const IMAGE_INSTALL_COMMAND = 'pip install "memdiver[image]"';
+
 /** An item a backend failure names as the cause (`details.implicated` of `profile_build_failed`). */
 export interface ImplicatedItem { item: string; reason?: string }
 

@@ -105,7 +105,7 @@ The panel **Oracle and plugin options** sets these values:
 | **Synthesize a plugin** and **Plugin name** | Build a plugin from the proven keys. |
 | **Held-out dump** | The dump that the plugin does not learn from. The default is the last dump. |
 
-With synthesis, the plugin learns from all members but one. It must prove the keys of the held-out member. The result shows the learned labels and whether the keys were proven on the held-out PID.
+With synthesis, the plugin learns from all members but one. It must prove the keys of the held-out member. [Pointer paths](../vol3/POINTER_PATHS.md#learning-across-members) explains how it learns. The result shows the learned labels and whether the keys were proven on the held-out PID.
 
 The dialog **Export as Volatility 3 plugin** accepts one key for each label. To give each dump its own key, enter one key for each dump, separated by commas, in the order of the dumps. The field **Prove on held-out captures (not learned from), one path per line** proves the plugin on other captures.
 

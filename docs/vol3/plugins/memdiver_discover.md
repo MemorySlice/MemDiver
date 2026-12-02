@@ -10,7 +10,7 @@ The result is the proven keys with a role label (chain plus slot), a rank and a 
 
 ## Requirements
 
-MemDiver installed (`pip install memdiver`). MemDiver is imported only inside `run()`. Without it the plugin refuses with `memdiver_not_installed`.. A full image needs `-s <ISF dir>`. Without it the plugin gives a `no_kernel` row. A `.msl` slice needs at least one peer.
+MemDiver installed (`pip install memdiver`). MemDiver is imported only inside `run()`. Without it the plugin refuses with `memdiver_not_installed`.. A full image needs `-s <ISF dir>`. Without it the plugin gives a `no_kernel` row. A `.msl` slice needs at least one peer, see [How many dumps you need](../POINTER_PATHS.md#how-many-dumps-you-need).
 
 ## Options
 
@@ -49,11 +49,10 @@ Measured 2026-11-20 on capture v2b, the Dropbear group (4 forked sessions), with
 
 ## Synthesis
 
-`--synthesize-dir DIR` learns a plugin from the blind keys of every member except the held-out one. It proves the plugin on the held-out member (see [Synthesis](../SYNTHESIS.md)). It never overwrites. An existing target gives a refused row `output_exists`, checked before discovery starts.
+`--synthesize-dir DIR` learns a plugin from the blind keys of every member except the held-out one. It proves the plugin on the held-out member (see [Synthesis](../SYNTHESIS.md) and [Pointer paths](../POINTER_PATHS.md)). Synthesis needs at least 2 learner members besides the held-out one, so at least 3 members, see [How many dumps you need](../POINTER_PATHS.md#how-many-dumps-you-need). It never overwrites. An existing target gives a refused row `output_exists`, checked before discovery starts.
 
 Discovery first tries to pair candidates by rank and offset in the
-differential. Then it checks the common rank slot. If no slot passes verification in every learner, or the plugin builder rejects the slot, discovery tries shared pointer
-paths. An AES key and its word-swapped representation count as one key.
+differential. Then it checks the common rank slot. If no slot passes verification in every learner, or the plugin builder rejects the slot, discovery tries shared [pointer paths](../POINTER_PATHS.md). An AES key and its word-swapped representation count as one key.
 The plugin row reports `pairing rank` or `pairing pointer_path` in `Detail`.
 
 When every learner is a Windows minidump slice with a parsed heap,

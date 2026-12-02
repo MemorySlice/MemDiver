@@ -2,7 +2,7 @@
 
 ## Description
 
-A synthesized plugin is a single `.py` file named after `--name`, with a class `MemDiverSynth<Name>`. It finds a key with an anchor pattern (and an entropy fallback), then lets an inlined oracle decide `Proven`. Details are in [Plugin synthesis](../SYNTHESIS.md). The repository ships one, `samples/plugins/memdiver_gocryptfs.py`, which proves gocryptfs master keys.
+A synthesized plugin is a single `.py` file named after `--name`, with a class `MemDiverSynth<Name>`. It finds a key with an anchor pattern (and an entropy fallback), then lets an inlined oracle decide `Proven`. See [The oracle inside every synthesized plugin](../POINTER_PATHS.md#the-oracle-inside-every-synthesized-plugin). Details are in [Plugin synthesis](../SYNTHESIS.md). The repository ships one, `samples/plugins/memdiver_gocryptfs.py`, which proves gocryptfs master keys.
 
 ## Options of a synthesized plugin
 
@@ -19,9 +19,9 @@ A synthesized plugin is a single `.py` file named after `--name`, with a class `
 
 ## Output Columns
 
-`KeyOffset`, `KeyHex`, `KeyEntropy`, `KeyLength`, `PatternOffset`, `StaticRatio`, `Proven`, `Scope` (`msl:<pid>`, `process:<pid>` or `physical`), `Detail`.
+`KeyOffset`, `KeyHex`, `KeyEntropy`, `KeyLength`, `PatternOffset`, `StaticRatio`, `Proven`, `Detail`, `Scope` (`msl:<pid>`, `process:<pid>` or `physical`).
 
-A recipe with a thread-rooted pointer path (`root: "thread"`, see [Plugin synthesis](../SYNTHESIS.md)) finds its threads in one of three places:
+A recipe with a thread-rooted pointer path (`root: "thread"`, see [Plugin synthesis](../SYNTHESIS.md) and [Pointer paths](../POINTER_PATHS.md)) finds its threads in one of three places:
 
 - The `.msl` slice's Thread Context blocks.
 - With `--pid` on a Linux x86_64 image: each thread's saved `pt_regs` (the task and `task.get_threads()`).

@@ -17,18 +17,20 @@ measurement is checked against ground truth.
 The figure shows the whole pipeline: find the sibling groups, compare their members, then learn a plugin and prove it on a member it has not seen.
 
 :::{figure} ../_static/figures/vol3/sibling_diff.svg
-:alt: A pipeline in three horizontal bands, plus an example. Band one, Find the siblings with image siblings: one full RAM image (LiME, AVML or raw, with --isf) leads to sibling groups, grouped by build-id, else executable path, else comm. Then the shape of each pair is decided from exe_file and the anon_vma root, giving forked, independent or mixed. Then each page gets a frame class such as private_dirty, shared_lineage or zero. An arrow labelled --frames private leads into band two, Compare the members with image sibling-diff, which runs right to left: align the members with module_relative, then pointers up to depth 4 and Go span signatures; compare every aligned byte across the members; and output ranked regions, each with a label session_secret_candidate, group_tier or per_process_long_term. An arrow labelled candidate keys leads into band three, Learn and prove with vol3 synthesize: learn a pointer_path on N minus 1 members, keeping only paths equal in all of them; prove the held-out member, selected with --prove-pid, with the derived-state or packet-residue oracle; and output a verdict with the key, its role label and held_out true. A dashed box below gives an example of a learned path: a pointer word at sshd+0xe1f90 in the module points to a heap object, whose pointer at +0x0 points to a second heap object, whose pointer at +0x158 or +0x160 points to newkeys, whose pointer at +0x20 (sshenc) or +0x40 (sshmac) points to the key bytes. This one depth-4 path reaches the OpenSSH session keys in all 4 sessions of capture v2b. A legend marks outside MemDiver, a MemDiver step, an output, a pointer word and key bytes.
+:alt: A pipeline in three horizontal bands, plus an example. Band one, Find the siblings with image siblings: one full RAM image (LiME, AVML or raw, with --isf) leads to sibling groups, grouped by build-id, else executable path, else comm. Then the shape of each pair is decided from exe_file and the anon_vma root, giving forked, independent or mixed. Then each page gets a frame class such as private_dirty, shared_lineage or zero. An arrow labelled --frames private leads into band two, Compare the members with image sibling-diff, which runs right to left: align the members with module_relative, then pointers up to depth 5 and Go span signatures; compare every aligned byte across the members; and output ranked regions, each with a label session_secret_candidate, group_tier or per_process_long_term. An arrow labelled candidate keys leads into band three, Learn and prove with vol3 synthesize: learn a pointer_path on N minus 1 members, keeping only paths equal in all of them; prove the held-out member, selected with --prove-pid, with the derived-state or packet-residue oracle; and output a verdict with the key, its role label and held_out true. A dashed box below gives an example of a learned path: a pointer word at sshd+0xe1f90 in the module points to a heap object, whose pointer at +0x0 points to a second heap object, whose pointer at +0x158 or +0x160 points to newkeys, whose pointer at +0x20 (sshenc) or +0x40 (sshmac) points to the key bytes. This one depth-4 path reaches the OpenSSH session keys in all 4 sessions of capture v2b. A legend marks outside MemDiver, a MemDiver step, an output, a pointer word and key bytes.
 :width: 100%
 :align: center
 
 The sibling differential inside one RAM image, from sibling groups to a key proven on a held-out member.
 :::
 
+See [Pointer paths](POINTER_PATHS.md) for how MemDiver learns and checks the path in the example.
+
 ## The claim
 
 What the sibling differential needs:
 
-- At least two live instances of the same program are in the image.
+- At least two live instances of the same program are in the image. To learn a plugin and prove it on a held-out member, you need more, see [How many dumps you need](POINTER_PATHS.md#how-many-dumps-you-need).
 - Each instance has its own secret, such as a session key. A secret that all instances share is invariant and does not stand out as "different". The long-term pass can still find it, see [Ranking](#ranking).
 - The secret's pages are resident in the image.
 
@@ -111,9 +113,11 @@ Siblings do not hold a secret at the same address. To compare them, MemDiver mus
 
 With `module_relative` alone, only one of the four OpenSSH key kinds lined up (`enc_c2s`), and the gocryptfs key was not compared at all.
 
-**Pointer propagation.** A pointer stored in aligned memory leads to the same object in every member. MemDiver follows such pointers from aligned slots, up to depth 4, and pairs the targets. The allocator gives each target's extent, so whole objects are paired. A target is paired only if it has the same object size and the same in-object offset in every member. A member address claimed by two different pairings is a conflict, and both are dropped.
+**Pointer propagation.** A pointer stored in aligned memory leads to the same object in every member. MemDiver follows such pointers from aligned slots and pairs the targets. The `image sibling-diff` command uses the consensus propagation, which follows pointers up to depth 5 (`DEFAULT_PROPAGATION_DEPTH`). The command has no option to change the depth. The alignment code alone (`propagate` in `engine/pointer_alignment.py`) defaults to depth 4. The path learner of `vol3 synthesize` also uses depth 5.
 
-On v2b, the same depth-4 path reaches all OpenSSH session keys in all 4 sessions. This holds across both layout families: `sshd+0xe1f90 -> +0x0 -> +0x158|+0x160 -> +0x20|+0x40 -> key` (`newkeys` to `sshenc`/`sshmac`).
+The allocator gives each target's extent, so whole objects are paired. A target is paired only if it has the same object size and the same in-object offset in every member. A member address claimed by two different pairings is a conflict, and both are dropped.
+
+On v2b, the same depth-4 path reaches all OpenSSH session keys in all 4 sessions. This holds across both layout families: `sshd+0xe1f90 -> +0x0 -> +0x158|+0x160 -> +0x20|+0x40 -> key` (`newkeys` to `sshenc`/`sshmac`). The `|` shorthand is explained in [Learning across members](POINTER_PATHS.md#learning-across-members). On v2b, each enc label has 4 common paths (from `sshd+0xe1f90` and from `libwrap.so.0.7.6+0xb480`, at depth 4 and 5) and each mac label has 2. The sshd path is one of them.
 
 **Heap extents.**
 
@@ -157,9 +161,9 @@ This is not a universal top 10. The v2c gocryptfs key ranks 11, because freed re
 
 ## Learning plugins from siblings
 
-Ranking proposes candidates, but it proves nothing. The step to proof is synthesis: learn a plugin from some siblings, and prove the key in a sibling it has never seen. See [Plugin synthesis](SYNTHESIS.md) for the recipe format.
+Ranking proposes candidates, but it proves nothing. The step to proof is synthesis: learn a plugin from some siblings, and prove the key in a sibling it has never seen. See [Plugin synthesis](SYNTHESIS.md) for the recipe format and [Pointer paths](POINTER_PATHS.md) for how the paths are learned and checked.
 
-**The `pointer_path` locator.** Byte anchors did not carry across OpenSSH's two heap-layout families. The `pointer_path` locator learns pointer chains instead: from a module global through allocator-checked hops to the key. Only paths that are identical in every learned sibling are kept. The plugin follows the path in the target process, and the path's label (for example `enc_c2s`) gives the key's role.
+**The `pointer_path` locator.** Byte anchors did not carry across OpenSSH's two heap-layout families. The `pointer_path` locator learns pointer chains instead: from a module global through allocator-checked hops to the key. Only paths that are identical in every learned sibling are kept. The plugin follows the path in the target process, and the path's label (for example `enc_c2s`) gives the key's role. See [Pointer paths](POINTER_PATHS.md) for the method and [How many dumps you need](POINTER_PATHS.md#how-many-dumps-you-need) for the number of members.
 
 **Multi-key synthesis.** One plugin can locate and prove several keys. Each key has its own label and its own ordered list of oracles (`keys=[...]`). `keys_kind="ssh"` gives the four SSH labels.
 

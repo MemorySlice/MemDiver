@@ -13,7 +13,9 @@ The port is `--port` if given, otherwise `MEMDIVER_PORT` (environment or
 [Configuration](../user_guide/configuration.md).
 
 Select **New session**. In the wizard, choose a process dump, a memory image,
-or a folder of captures. Follow the prompts for the selected input. For
+or a folder of captures. For full-memory images and Linux ISF reconstruction,
+install with `pip install "memdiver[image]"` in the server environment and restart MemDiver.
+Follow the prompts for the selected input. For
 examples, see the [Web UI tour](../user_guide/web_ui_tour.md).
 
 ## What you see

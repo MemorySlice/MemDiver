@@ -6,10 +6,9 @@ import { SessionIcon } from "@/components/common/SessionIcon";
 import { Modal } from "@/components/common/Modal";
 import { formatBytes } from "@/utils/format-bytes";
 import { FileBrowser } from "@/components/wizard/FileBrowser";
-import { profileAttempts } from "./failure-details";
+import { IMAGE_INSTALL_COMMAND, profileAttempts } from "./failure-details";
 
 const button = "rounded border border-[var(--md-border)] px-3 py-1.5 hover:bg-[var(--md-bg-hover)]";
-const install = 'pip install "memdiver[image]"';
 
 export function KernelProfileModal({ image, probe, message, onClose, onRetry, onIsf, onFallback }: {
   image: string;
@@ -25,6 +24,8 @@ export function KernelProfileModal({ image, probe, message, onClose, onRetry, on
   const [browsing, setBrowsing] = useState(false);
   const [copied, setCopied] = useState("");
   const attempts = profileAttempts(message, probe?.profile.attempts);
+  const needsImageExtra = message.includes(IMAGE_INSTALL_COMMAND)
+    || attempts.some(([, outcome]) => outcome.includes(IMAGE_INSTALL_COMMAND));
   const banner = probe?.banners?.find((candidate) => candidate.trim()) || probe?.profile.banner;
   const report = [image, banner, ...attempts.map(([source, outcome]) => `${source} — ${outcome}`), message].filter(Boolean).join("\n");
   async function copy(value: string) {
@@ -82,8 +83,11 @@ export function KernelProfileModal({ image, probe, message, onClose, onRetry, on
             <p className="font-semibold">{t("kernelModal.build")}</p>
             <p className="md-text-secondary">{t("kernelModal.buildHint")}</p>
             <div className="flex flex-wrap gap-2 items-center">
-              <code className="mr-auto p-2 rounded bg-[var(--md-bg-secondary)]">{install}</code>
-              <button className={button} onClick={() => void copy(install)}>{t("kernelModal.copy")}</button>
+              {needsImageExtra && <>
+                <p className="w-full md-text-secondary">{t("error.installHint")}</p>
+                <code className="mr-auto p-2 rounded bg-[var(--md-bg-secondary)]">{IMAGE_INSTALL_COMMAND}</code>
+                <button className={button} onClick={() => void copy(IMAGE_INSTALL_COMMAND)}>{t("kernelModal.copy")}</button>
+              </>}
               <button className={button} onClick={onRetry}>{t("kernelModal.retry")}</button>
             </div>
           </div>

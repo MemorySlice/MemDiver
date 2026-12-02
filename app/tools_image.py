@@ -26,6 +26,7 @@ from memdiver.core.image.context import (
     cache_dir,
     file_sha256,
     get_image_context,
+    require_volatility3,
 )
 from memdiver.core.image.profiles import (
     CacheProvider,
@@ -428,6 +429,8 @@ def image_open_view_result(image_path: Optional[str], view: str, pid: Optional[i
             raise invalid_input("an image_path or source view_path is required", "image_path_required")
         image = _image_file(image_path)
         isf_file = _isf_file(isf)
+        if kind is not ViewKind.IMAGE and not no_profile:
+            require_volatility3()
         sha = file_sha256(image)
         profile = _profile_choice(image, sha, kind, isf_file, no_profile, draft, draft_version,
                                   case_dir, draft_tag, build_profile, progress)

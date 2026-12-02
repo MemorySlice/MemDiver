@@ -390,7 +390,7 @@ do not change.
 | `type_name` | the runtime type string, for example `aes.gcmAsm` |
 | `type_via` | the interface or field that named it, for example `cipher.AEAD(*aes.gcmAsm)` or `ks` |
 | `pointer_offsets` | slot-relative pointer-word offsets for slots up to 512 B, from the heap bitmap at the end of a small scan span or from the type mask |
-| `reachable` | `true` if a pointer path from `.data` or `.bss` gets to the slot |
+| `reachable` | `true` if a pointer path from `.data` or `.bss` gets to the slot (see [Pointer paths](../vol3/POINTER_PATHS.md#why-pointer-paths)) |
 | `anchor` | the label of that path from the nearest typed slot |
 
 `ObjectTyper.slot_type` gives each slot a type that the allocator recorded, if

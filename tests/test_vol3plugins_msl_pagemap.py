@@ -74,8 +74,8 @@ def test_region_filter_by_index_and_uuid_prefix(plain_slice):
 
 def test_region_filter_without_match_logs_and_is_empty(plain_slice, caplog):
     path, _ = plain_slice
-    rows, _ = run_plugin(pagemap.PageMap, path, region="99")
-    assert rows == [] and "no region matches '99'" in caplog.text
+    rows, _ = run_plugin(pagemap.PageMap, path, region="no-such-region")
+    assert rows == [] and "no region matches 'no-such-region'" in caplog.text
 
 
 def test_select_regions_unit():
@@ -83,11 +83,16 @@ def test_select_regions_unit():
         def __init__(self, uuid):
             self.block_header = type("H", (), {"block_uuid": uuid})()
 
-    regions = [R("aaaaaaaa-0000-0000-0000-000000000000"), R("bbbbbbbb-1111-0000-0000-000000000000")]
-    assert [i for i, _ in pagemap.select_regions(regions, None)] == [0, 1]
+    regions = [
+        R("11111111-0000-0000-0000-000000000000"),
+        R("bbbbbbbb-1111-0000-0000-000000000000"),
+        R("75340127-1234-0000-0000-000000000000"),
+    ]
+    assert [i for i, _ in pagemap.select_regions(regions, None)] == [0, 1, 2]
     assert [i for i, _ in pagemap.select_regions(regions, "1")] == [1]
     assert [i for i, _ in pagemap.select_regions(regions, "BBBB")] == [1]
-    assert pagemap.select_regions(regions, "7") == []
+    assert [i for i, _ in pagemap.select_regions(regions, "75340127")] == [2]
+    assert pagemap.select_regions(regions, "99") == []
 
 
 def test_slim_reader_gives_the_same_rows(plain_slice, rich_slice, monkeypatch):

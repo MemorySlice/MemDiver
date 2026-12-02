@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sys
 
 import pytest
 
@@ -69,6 +70,21 @@ def _mcp_open(**kwargs):
 def _assert_built_and_cached(view_path, image, fake):
     assert ViewDescriptor.read(view_path).profile.origin == "pakunoda"
     assert fake.calls == 1 and CacheProvider().resolve(image, file_sha256(image)) is not None
+
+
+@pytest.mark.parametrize(("package", "arguments"), [
+    ("volatility3.framework", ["open", "--view", "physical"]),
+    ("pakunoda", ["profile"]),
+])
+def test_cli_image_reports_install_command(package, arguments, image, monkeypatch, capsys):
+    from memdiver.cli.main import main
+
+    monkeypatch.setitem(sys.modules, package, None)
+    monkeypatch.setattr(sys, "argv", ["memdiver", "image", *arguments, str(image)])
+    with pytest.raises(SystemExit) as exc:
+        main()
+    assert exc.value.code != 0
+    assert 'pip install "memdiver[image]"' in capsys.readouterr().err
 
 
 def test_cli_open_builds_by_default_and_caches(image, fake, tmp_path, capsys):

@@ -16,6 +16,7 @@ uses findings from process captures to build a standalone plugin.
 | [Usage](USAGE.md) | how to load the plugins, then one page per plugin: options, examples, output columns, exports |
 | [Technical details](TECHNICAL_DETAILS.md) | Oracle types, structure walks, verification results, and limits |
 | [Sibling processes](SIBLINGS.md) | the differential inside one image: frame classes, sibling groups, alignment, ranks, learning plugins from siblings, memory-only proof |
+| [Pointer paths](POINTER_PATHS.md) | how MemDiver learns a pointer path to a key, how many dumps you need, the oracle in every plugin |
 | [Plugin synthesis](SYNTHESIS.md) | recipe v2, locators, inlined oracles, the self-test, the nine format kinds |
 | [The .msl layer](MSL_LAYER.md) | `vol -f capture.msl`, the slim reader, the `msl.*` plugins |
 | [Validation](VALIDATION.md) | what is checked, on which data and how, `make validate`, the mount proof |
@@ -31,6 +32,7 @@ USAGE
 TECHNICAL_DETAILS
 SYNTHESIS
 SIBLINGS
+POINTER_PATHS
 MSL_LAYER
 VALIDATION
 COMPATIBILITY

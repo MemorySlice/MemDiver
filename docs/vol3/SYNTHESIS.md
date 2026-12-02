@@ -59,19 +59,18 @@ A recipe (`memdiver-vol3-recipe/2`) is a frozen description with five parts.
 
 ### Pointer paths
 
-A module-rooted path starts at a slot in a mapped module. It records the
-module basename and available GNU build ID, the starting offset, each hop,
-and the final key offset. The plugin resolves the module in the target
-process and follows the path through its mapped memory. Give a process
-capture or select a PID when running on a full image. The row's Detail
-column shows `path <label>` for a match.
+A module-rooted path records the module basename and the GNU build ID, the root offset, each hop, and the final key offset.
+The plugin finds the module in the target process and follows the path through its mapped memory.
+Give a process capture or select a PID with `--pid`. The row's Detail column shows `path <label>` for a match.
+With `locator="auto"`, synthesis tries an anchor first. It can fall back to a pointer path for at least two process views that each have mappings.
+With `locator="pointer_path"`, synthesis tries a pointer path first and falls back to an anchor.
+See [Pointer paths](POINTER_PATHS.md) for the graph, the learning steps, and the limits. The minimum counts are in [How many dumps you need](POINTER_PATHS.md#how-many-dumps-you-need).
 
-The learner starts from a known key in each source and searches back to
-potential roots. It keeps paths that work across the learning sources.
-Use `locator="pointer_path"` to try a pointer path first and fall back to
-an anchor. With `locator="auto"`, synthesis first tries an anchor and can
-fall back to a pointer path for at least two process views with usable
-mappings.
+**More members, more stable plugins.** Each extra learner member removes paths that match the key only by chance.
+This lowers the number of wrong role labels and the oracle time. The held-out member tests the plugin on unseen data.
+In the v2b OpenSSH captures, all sessions give the same path signatures. One learner already gives the final set of 4 paths per `enc` label and 2 per `mac` label.
+Every path reached the right key in the held-out session and in the four v2c sessions. So this data does not show the filtering effect.
+See [More members, more stable plugins](POINTER_PATHS.md#more-members-more-stable-plugins).
 
 In the v2b OpenSSH captures for PIDs 11794, 11892, and 11848 (see [Test Captures](VALIDATION.md#test-captures)), shared paths
 from `sshd` distinguished the send and receive roles. The derived-state
@@ -167,7 +166,9 @@ Reserved locator kinds (`yara`, `artifact_window`, `aes_schedule`, `pubkey_adjac
 - **Degenerate anchors** (fewer than three distinct byte values, or zero bits per byte: filler such as zero padding) are refused.
 - **Adjacent-secret rule.** A static anchor byte is copied verbatim into the plugin. A high-entropy static run (at least 16 bytes at 3.5 bits per byte or more) next to the key may be another secret of the same session (an IV, a second key), so the builder refuses it unless `--allow-high-entropy-context` is given. The exception: when the mask was measured across captures that hold at least two *different* keys, a run that stays identical is a program constant (for example the constant gocryptfs keeps in front of its master key), not a secret.
 - **Key-derived rule (always on).** Any static run of 8 bytes or more that equals material derived from the located key is wildcarded. That material is the AES-128/192/256 encryption and decryption schedules in both word orders, the XTS halves and their schedules, and SHA-256 of the key (the ESSIV salt) with its schedules. `--allow-high-entropy-context` does not lift this rule. Before the fix, a LUKS1 plugin built from one window copied 64 bytes of the AES-256 schedule into its anchor, and the volume key could be recovered from the published `.py` alone. A diagnostic `vol3_recipe.key_derived_context` says how many bytes were wildcarded.
-- **A single-image anchor is image-specific.** With one training window, every neighbouring byte counts as static. That includes kernel pointers (randomized per boot by KASLR) and unrelated neighbour bytes. Such an anchor can miss the same structure in another image. Build from at least two images (or two captures with different keys) so these bytes are wildcarded. Measured on LUKS1 (`crypt_config` behind a `crypto_tfm`): a recipe trained on the 4-level and LA57 images proved the held-out v2b image's key (`oracle:luks`, 167 s under stock `vol` 2.27). Of the three pairs of training images, only this pair left static bytes that all match the held-out image. In the other two pairs a pointer or neighbour byte differed.
+- **A single-image anchor is image-specific.** With one training window, every neighbouring byte counts as static. That includes kernel pointers (randomized per boot by KASLR) and unrelated neighbour bytes. Such an anchor can miss the same structure in another image. Build from at least two images (or two captures with different keys) so these bytes are wildcarded. See [How many dumps you need](POINTER_PATHS.md#how-many-dumps-you-need).
+
+  Measured on LUKS1 (`crypt_config` behind a `crypto_tfm`): a recipe trained on the 4-level and LA57 images proved the held-out v2b image's key (`oracle:luks`, 167 s under stock `vol` 2.27). Of the three pairs of training images, only this pair left static bytes that all match the held-out image. In the other two pairs a pointer or neighbour byte differed.
 - **Real example.** The gocryptfs recipe from two sessions has a 160-byte anchor, 80 % static, giving 1 to 2 candidates per run.
 
 ## The generated plugin
@@ -178,7 +179,7 @@ Class `MemDiverSynth<Name>`. Requirements: the layer (`primary`, or the kernel w
 - **Entropy threshold.** The recipe's threshold follows the key length (`core.entropy.default_entropy_threshold`: 3.63 bits per byte at 16 bytes, 4.15 at 24, 4.5 at 32, 5.31 at 64). A 16-byte window holds at most 4.0 bits per byte, so the former fixed 4.5 never found a 16-byte key. The plugin lowers any threshold above log2(key length) minus 0.25 (older recipes) to that value. It also asks at most 3/4 of a block to be distinct in its cheap block stage.
 - **Raw `--oracle-sample` files.** A packed sample or a vault directory is used as is. A raw file is turned into a sample by the format, which receives the oracle parameters. For `xts-fsmagic`, `iv_mode=veracrypt` or `data_offset` sets where the data area starts, so the VeraCrypt header is not decrypted as data. A raw file is still a guess at the layout, so a rejection from it is reported as `unverified` with Detail `guessed sample: …`. For example, a raw gocryptfs content file without `gocryptfs.conf` and a wrong `cipher` parameter does not reject the right key.
 - **Locator order.** Anchor hits first. The entropy fallback runs only when the anchor finds nothing, unless `--exhaustive`. When a vault sample belongs to another vault than the image's own, the plugin warns and runs the anchor first without entropy fallback.
-- **Rows.** `KeyOffset`, `KeyHex`, `KeyEntropy`, `KeyLength`, `PatternOffset`, `StaticRatio`, `Proven`, `Scope`, `Detail`.
+- **Rows.** `KeyOffset`, `KeyHex`, `KeyEntropy`, `KeyLength`, `PatternOffset`, `StaticRatio`, `Proven`, `Detail`, `Scope`.
 - **Candidate ordering and budget.** Anchor, then locator order, then entropy. `--oracle-budget` bounds oracle time per scan target (each process or slice gets the full budget). See [Oracle cost budget](TECHNICAL_DETAILS.md#oracle-cost-budget).
 
 ## Inlined, hash-checked oracles
@@ -192,6 +193,10 @@ The oracle's own source (a module of `oracles/formats/`) is copied verbatim into
 ```
 
 At load time a small runtime re-hashes each block and executes it in its own module only if the hash matches. The synthesized plugin is one `.py` file and runs on a machine that has Volatility 3 and nothing else.
+
+The oracle is always on. The generated plugin has no switch to turn it off, and synthesis refuses a recipe without an oracle kind. See [The oracle inside every synthesized plugin](POINTER_PATHS.md#the-oracle-inside-every-synthesized-plugin).
+
+The one exception is the pipeline's anchor plugin, which has no oracle inside, so every row is `unverified`. The `emit-plugin` command writes it. The pipeline's emit stage with the `auto` template also writes it when the proven plugin is refused.
 
 The oracle contract is strict:
 

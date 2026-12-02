@@ -7,7 +7,7 @@ This page shows how to load the MemDiver Volatility 3 plugins and how a command 
 ### Installation
 
 ```bash
-pip install "memdiver[vol]"                  # MemDiver + volatility3 2.27+ (<3); an existing vol also works
+pip install "memdiver[image]"                # Volatility 3 plus Linux ISF reconstruction
 P="$(memdiver vol3 plugin-dir)"              # the vol3plugins directory
 
 vol -p "$P" -h                               # lists the plugins below
@@ -84,7 +84,7 @@ Optional checks on private OpenSSH for Windows `ssh.exe` client dumps validate t
 - `memdiver.ssh` proves the session keys from memory alone on Windows 11 ARM64 (segment heap, ChaCha20-Poly1305, and AES with HMAC-SHA2-256).
 - `memdiver.ssh` proves the session keys from memory alone on Windows 10 x64 22H2 (NT heap with LFH, ChaCha20-Poly1305).
 - Blind `discover` recovers every key of the Windows 10 set.
-- A plugin synthesized from the other dumps proves the keys of the held-out dump on both systems.
+- A plugin synthesized from the other dumps proves the keys of the held-out dump on both systems. [Pointer paths](POINTER_PATHS.md#the-held-out-proof) explains this proof.
 
 [Windows segment heap](../heap/windows_segment_heap.md) describes the heap parsers and the `windows_heap` pipeline method.
 

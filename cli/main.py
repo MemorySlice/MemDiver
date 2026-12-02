@@ -166,7 +166,7 @@ def main():
     args = parser.parse_args()
     if args.command is None or args.command == "web":
         sys.exit(_cmd_web(args))
-    if args.command == "ui":
+    if args.command in {"marimo", "ui"}:
         sys.exit(_cmd_ui(args))
     if args.command == "notebook":
         sys.exit(_cmd_notebook(args))

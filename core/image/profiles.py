@@ -347,8 +347,7 @@ class ProfileChain:
 
     def _failure_message(self, image_path: Path) -> str:
         lines = [f"  {name}: {outcome}" for name, outcome in self.attempts]
-        return (f"no kernel profile (ISF) found for {image_path}; pass isf= explicitly "
-                "or install pakunoda. Tried:\n" + "\n".join(lines))
+        return (f"no kernel profile (ISF) found for {image_path}; supply a matching ISF. Tried:\n" + "\n".join(lines))
 
 
 def default_chain(explicit_isf: Optional[Path] = None,

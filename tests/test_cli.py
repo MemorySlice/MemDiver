@@ -1,10 +1,13 @@
 """Tests for cli module."""
 import argparse
+import importlib
 import json
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
+
+import pytest
 
 from memdiver.cli import _build_parser, _write_output
 
@@ -17,10 +20,33 @@ def test_parser_no_args():
     assert args.command is None
 
 
-def test_parser_ui_command():
-    parser = _build_parser()
-    args = parser.parse_args(["ui"])
-    assert args.command == "ui"
+@pytest.mark.parametrize("command", ["marimo", "ui"])
+def test_marimo_commands_dispatch_with_arguments(command, monkeypatch):
+    cli = importlib.import_module("memdiver.cli.main")
+    calls = []
+
+    def launch(args):
+        calls.append(args.extra_args)
+        return 7
+
+    monkeypatch.setattr(cli, "_cmd_ui", launch)
+    monkeypatch.setattr(sys, "argv", ["memdiver", command, "--", "--headless"])
+    with pytest.raises(SystemExit) as exc:
+        cli.main()
+    assert exc.value.code == 7
+    assert calls == [["--headless"]]
+
+
+@pytest.mark.parametrize("command", ["marimo", "ui"])
+def test_marimo_commands_report_missing_extra(command, monkeypatch, capsys):
+    from memdiver.cli.main import main
+
+    monkeypatch.setitem(sys.modules, "marimo", None)
+    monkeypatch.setattr(sys, "argv", ["memdiver", command])
+    with pytest.raises(SystemExit) as exc:
+        main()
+    assert exc.value.code == 1
+    assert 'pip install "memdiver[marimo]"' in capsys.readouterr().err
 
 
 def test_parser_analyze_command():

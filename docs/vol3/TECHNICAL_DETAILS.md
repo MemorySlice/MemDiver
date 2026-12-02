@@ -229,7 +229,7 @@ Collected from the "open" lines of the execution log. None of these changes a `p
 
 **Synthesis**
 
-- A recipe locator is an anchor pattern, an entropy scan or a `pointer_path`. The kinds `yara`, `artifact_window`, `aes_schedule`, `pubkey_adjacency` and `kernel_struct` are reserved and not implemented. The candidate layout is one key or, for multi-key plugins, several labelled keys.
+- A recipe locator is an anchor pattern, an entropy scan or a `pointer_path`. The kinds `yara`, `artifact_window`, `aes_schedule`, `pubkey_adjacency` and `kernel_struct` are reserved and not implemented. The candidate layout is one key or, for multi-key plugins, several labelled keys. [Pointer paths](POINTER_PATHS.md#the-oracle-inside-every-synthesized-plugin) explains how the locators and the oracle work together.
 - Full-image synthesis (`--pid` on a kernel image) is proven by held-out runs on captures v2b and v2c for SSH (dropbear, OpenSSH) and gocryptfs ([Validation](VALIDATION.md)), including gocryptfs from memory alone. The LUKS oracle works end to end but needed `--allow-high-entropy-context` for LUKS1 and a 1,024-byte context for LUKS2 (which gives a YARA rule libyara will not match).
 - Static oracle context values are JSON, so oracles that need byte context would need hex decoding. Cancellation is checked between steps only.
 

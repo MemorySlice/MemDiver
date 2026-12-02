@@ -75,9 +75,9 @@ Install MemDiver with Volatility and the test tools, then run the suite from a c
 
 ```bash
 # Install MemDiver, Volatility 3 and the test dependencies
-pip install "memdiver[vol,dev]"
+pip install "memdiver[image,dev]"
 # Minimum alternative
-pip install "memdiver[vol]" pytest hypothesis
+pip install "memdiver[image]" pytest hypothesis
 ```
 
 ### Samples only

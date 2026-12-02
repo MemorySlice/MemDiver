@@ -54,14 +54,14 @@ The suite also ships two stackers: one that stacks `.msl` captures as Volatility
 - Volatility 3, version 2.27 or later. Versions 2.27.0 and 2.28.2 are the ones tested (see [Compatibility](COMPATIBILITY.md)).
 - A Linux memory image (LiME) and an ISF symbol file for the target kernel, for the kernel plugins. The process plugins and `msl.*` need only a `.msl` capture or a process dump.
 
-### Recommended: `pip install "memdiver[vol]"`
+### Full-memory image setup
 
 ```bash
-pip install "memdiver[vol]"     # MemDiver plus volatility3 2.27+ (<3)
+pip install "memdiver[image]"
 vol -p "$(memdiver vol3 plugin-dir)" -h
 ```
 
-Volatility 3 is an optional extra (`vol`). Plain `pip install memdiver` does not install it. If you already have Volatility 3, install plain `pip install memdiver` next to it and the same commands work. `memdiver vol3 plugin-dir` prints the installed `vol3plugins` directory. The plugin directory imports only the standard library and `volatility3` at module level, so `vol -h` stays fast: about 0.40 to 0.42 s. The median is 0.41 s over 10 runs of `vol -p "$(memdiver vol3 plugin-dir)" -h` with the msl plugins present (measured 2026-11-13 on an Apple M1 Max, CPython 3.11, Volatility 2.27.0). A re-measurement on 2026-11-30 with 1.3.0 gave median 0.39 s, max 0.39 s over 10 warm runs under Volatility 2.27.0, and median 0.39 s, max 0.43 s under 2.28.2. MemDiver is imported lazily and only when an encrypted or compressed `.msl` needs it.
+The `image` extra includes Volatility 3 and pakunoda for Linux ISF reconstruction. For a plugin-only install, use `pip install "memdiver[vol]"`. Volatility 3 remains optional in the base MemDiver install. If you already have Volatility 3, install plain `pip install memdiver` next to it and the same commands work. `memdiver vol3 plugin-dir` prints the installed `vol3plugins` directory. The plugin directory imports only the standard library and `volatility3` at module level, so `vol -h` stays fast: about 0.40 to 0.42 s. The median is 0.41 s over 10 runs of `vol -p "$(memdiver vol3 plugin-dir)" -h` with the msl plugins present (measured 2026-11-13 on an Apple M1 Max, CPython 3.11, Volatility 2.27.0). A re-measurement on 2026-11-30 with 1.3.0 gave median 0.39 s, max 0.39 s over 10 warm runs under Volatility 2.27.0, and median 0.39 s, max 0.43 s under 2.28.2. MemDiver is imported lazily and only when an encrypted or compressed `.msl` needs it.
 
 ### From a clone, without MemDiver
 

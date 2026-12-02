@@ -56,10 +56,10 @@ Requires **Python 3.11 or later**.
 
 ```bash
 pip install memdiver
-memdiver web
+memdiver
 ```
 
-Open [http://127.0.0.1:8080](http://127.0.0.1:8080) to start exploring. Running `memdiver` without arguments also starts the web UI.
+Open [http://127.0.0.1:8080](http://127.0.0.1:8080) to start exploring. Running `memdiver` without arguments is equivalent to `memdiver web`. Use `memdiver web --port N` to choose a port.
 
 The base installation includes the web UI, CLI, Python library, MCP server, and TLS packet-capture oracle. You can inspect a single dump immediately. Differential analysis requires multiple captures or suitable process instances.
 
@@ -67,10 +67,9 @@ The base installation includes the web UI, CLI, Python library, MCP server, and 
 
 | Capability | Install |
 |---|---|
-| Run Volatility 3 plugins | `pip install "memdiver[vol]"` |
-| Full memory images and Linux profile reconstruction | `pip install "memdiver[image]"` |
+| Full memory images, Linux profile reconstruction, and Volatility 3 plugins | `pip install "memdiver[image]"` |
 | Live capture with MemSlicer and Frida tools | `pip install "memdiver[capture]"` |
-| Marimo notebook interface | `pip install "memdiver[marimo]"` |
+| Marimo sandbox and case notebooks | `pip install "memdiver[marimo]"` |
 | Agent chat in the web UI | `pip install "memdiver[agent]"` |
 | Disassembly | `pip install "memdiver[disasm]"` |
 | Marimo, Volatility 3, disassembly, and agent chat together | `pip install "memdiver[all]"` |
@@ -183,7 +182,7 @@ MemDiver includes plugins for extracting keys, examining process relationships, 
 | Memory Slice | Capture metadata, memory maps, modules, threads, and integrity checks |
 
 ```bash
-pip install "memdiver[vol]"
+pip install "memdiver[image]"
 vol -p "$(memdiver vol3 plugin-dir)" -h
 ```
 
@@ -247,7 +246,7 @@ Use `memdiver.services` for structured analysis results. See the [library quicks
 
 ### Notebooks
 
-Install `memdiver[marimo]` and run `memdiver ui` to open the optional Marimo research sandbox.
+Install `memdiver[marimo]` and run `memdiver marimo` to open the optional Marimo research sandbox. The existing `memdiver ui` command is an alias.
 
 ## Memory Slice format
 
@@ -261,7 +260,7 @@ Raw dumps, ELF cores, Minidumps, and supported debugger dumps can be converted w
 ## Requirements and limitations
 
 - **Capture quality matters.** A method can search only the bytes that were captured. Heap analysis and structure-based plugins also need the relevant allocator or runtime metadata.
-- **Differential analysis needs suitable inputs.** Two dumps support the entropy fallback; variance filtering needs at least three. Comparing unrelated layouts can invalidate the comparison.
+- **Differential analysis needs suitable inputs.** Two dumps support the entropy fallback; variance filtering needs at least three (see [how many dumps you need](https://github.com/MemorySlice/MemDiver/blob/main/docs/vol3/POINTER_PATHS.md#how-many-dumps-you-need)). Comparing unrelated layouts can invalidate the comparison.
 - **Plugin verification depends on evidence.** Emitting a verifying plugin from the pipeline requires a supported built-in format oracle and at least two captures containing a key. When verification cannot be established, `--template auto` falls back to an anchor-only plugin.
 - **Heap methods have different controls.** They do not build positional consensus, so positional N-sweep, escalation, and region filters do not apply. Automatic selection uses `positional` for encrypted captures.
 - **Some sample slices are deliberately partial.** The bundled gocryptfs slices contain only the heap and omit the runtime metadata required by `memdiver.gocryptfs.GocryptfsKeys`. Use the synthesized plugin demonstrated in the sample guide.

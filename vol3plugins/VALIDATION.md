@@ -994,7 +994,7 @@ This entry repeats the gocryptfs plugin synthesis of the [bundled samples](../sa
 
 - The two gocryptfs dumps `samples/gocryptfs_aes.msl.gz` and `samples/gocryptfs_xchacha.msl.gz`.
 - The two vault oracle samples `samples/gocryptfs_aes.oracle` and `samples/gocryptfs_xchacha.oracle`.
-- MemDiver with Volatility 3 (`pip install "memdiver[vol]"`) and `vol` on the `PATH`. The recorded run used Volatility 3 Framework 2.27.0.
+- MemDiver with Volatility 3 (`pip install "memdiver[image]"`) and `vol` on the `PATH`. The recorded run used Volatility 3 Framework 2.27.0.
 
 ```bash
 # Unpack the two gocryptfs dumps next to the archives

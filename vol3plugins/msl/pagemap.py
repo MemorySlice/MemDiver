@@ -38,15 +38,20 @@ STATE_CONTENT = {"Captured": "stored", "Failed": "none (unreadable)",
 def select_regions(regions: List[Any], wanted: Optional[str]) -> List[Tuple[int, Any]]:
     """Return indexed regions that match the optional filter.
 
-    A digits-only filter selects a zero-based file index. Other filters
-    select every region with a matching block UUID prefix.
+    A valid decimal file index takes precedence over UUID prefix matching.
     """
     pairs = list(enumerate(regions))
     if not wanted:
         return pairs
-    text = wanted.strip().lower().replace("-", "")
-    if wanted.strip().isdigit():
-        return [pair for pair in pairs if pair[0] == int(wanted)]
+    selector = wanted.strip().lower()
+    if selector.isdecimal():
+        try:
+            index = int(selector)
+        except ValueError:
+            index = len(pairs)
+        if index < len(pairs):
+            return [pairs[index]]
+    text = selector.replace("-", "")
     return [pair for pair in pairs
             if str(pair[1].block_header.block_uuid).replace("-", "").startswith(text)]
 
@@ -99,7 +104,7 @@ class PageMap(interfaces.plugins.PluginInterface):
                 name="primary", description="Memory layer of the .msl capture"),
             requirements.StringRequirement(
                 name="region", optional=True,
-                description="Only this region: its index in the capture or its block UUID"),
+                description="Region filter: valid zero-based index first, then block UUID prefix"),
         ]
 
     def _generator(self, reader: Any, share_map: Any = None) -> Iterator[Tuple[int, Tuple]]:

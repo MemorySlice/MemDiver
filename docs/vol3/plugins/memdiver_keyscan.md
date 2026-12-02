@@ -54,4 +54,4 @@ Each process ends with a `summary` row. Refusal codes: `no_kernel`, `no_selectio
 
 ## Limits
 
-One slice can give a proven key. One slice cannot give an anchor plugin. Synthesis needs at least 2 dumps (see [Synthesis](../SYNTHESIS.md)).
+One slice can give a proven key. One slice cannot give an anchor plugin. A plugin that carries over to other images needs at least 2 dumps (see [Synthesis](../SYNTHESIS.md) and [How many dumps you need](../POINTER_PATHS.md#how-many-dumps-you-need)).

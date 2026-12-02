@@ -681,7 +681,7 @@ run = services.pipeline_run(
 `member_from_source(source)` in `engine/pointer_alignment.py` searches
 pointer hops in a fixed 0x800-byte window. `windows_heap_bounded_member(source)`
 bounds the hops by the real blocks of the parsed segment and NT heaps. It
-returns `None` when the source is not a minidump `.msl` with a parsed heap.
+returns `None` when the source is not a minidump `.msl` with a parsed heap. [Pointer paths](../vol3/POINTER_PATHS.md#the-graph-memdiver-searches) explains the search.
 Plugin synthesis uses it first and then falls back to the window.
 
 On the Windows OpenSSH captures, the bounded search found no common

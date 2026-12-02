@@ -50,6 +50,9 @@ exclude_patterns = [
     "issue-drafts",
     # TikZ figure sources; the rendered SVGs live in _static/figures/.
     "figures_src",
+    # Internal UI-redesign screenshot review; not part of the published site.
+    "design/capture-workflow-visual-review.md",
+    "design/capture-workflow-review",
 ]
 
 # sphinxcontrib-mermaid 1.0.0 defaults to mermaid 11.2.0, which measures

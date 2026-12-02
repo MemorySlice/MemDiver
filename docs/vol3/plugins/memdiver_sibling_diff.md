@@ -10,7 +10,7 @@ A rank is a candidate, not a proof. To prove a key, synthesize a plugin from the
 
 ## Requirements
 
-A Linux image with its ISF, and MemDiver installed (`pip install "memdiver[vol]"`). MemDiver is imported only when the plugin runs, so `vol -h` stays fast. Without MemDiver, or when MemDiver refuses the selection, the plugin prints one `refused` row (`Status`, `Code`, `Detail`) and does not fail.
+A Linux image with its ISF, and MemDiver installed (`pip install "memdiver[image]"`). MemDiver is imported only when the plugin runs, so `vol -h` stays fast. Without MemDiver, or when MemDiver refuses the selection, the plugin prints one `refused` row (`Status`, `Code`, `Detail`) and does not fail.
 
 ## Options
 
@@ -37,7 +37,7 @@ vol -p "$P" -s symbols --offline -f ubuntu.lime memdiver.sibling_diff.SiblingDif
 
 ## Output Columns (Table Format)
 
-One row per (candidate, member): `Rank`, `Group` (`<comm>:<index>`), `Shape`, `PID`, `COMM`, `VA` (the region's address in this member), `Length`, `Classes` (byte-class counts), `Score`, `Regime`, `Path` (the pointer-propagation path, `-` without one), `Taxonomy`.
+One row per (candidate, member): `Rank`, `Group` (`<comm>:<index>`), `Shape`, `PID`, `COMM`, `VA` (the region's address in this member), `Length`, `Classes` (byte-class counts), `Score`, `Regime`, `Path` (the pointer-propagation path, `-` without one, see [Pointer paths](../POINTER_PATHS.md)), `Taxonomy`.
 
 ## The same differential from MemDiver
 
@@ -102,7 +102,7 @@ directory. Synthesis also accepts `-s DIR`, `--vol-bin`, and
 
 With N dumps, the plugin is proven by running it on the
 held-out dump (`vol3 synthesize --prove-path`). On an image, it is proven on
-the held-out PID. Pairing tries rank slots, then pointer paths. On dumps
+the held-out PID. Pairing tries rank slots, then [pointer paths](../POINTER_PATHS.md). On dumps
 with thread registers (`memdiver.extract --threads`), thread-rooted paths are
 the last fallback. On a native memslicer `.msl`, pointer paths root at the
 modules of the slice's recorded memory map.
@@ -128,7 +128,7 @@ The exit code is 0 when the group `verdict` is `recovered`. It is 3 for `none_pr
 
 ## memdiver pipeline run
 
-`memdiver pipeline run DUMP DUMP ... --output-dir DIR` runs the whole pipeline in one call (consensus, search-reduce, brute force, floor-free escalation, plugin emit) over at least two dumps. It returns the verdict Recovered, Floor too high, Absent or Inconclusive. Give exactly one oracle: `--oracle SCRIPT` (with `--oracle-config`), `--oracle-kind KIND` or `--pcap`. `--oracle-kind` selects a first-party format oracle and takes `--oracle-sample` and `--oracle-param KEY=VALUE`. The payload is JSON (stdout, or `-o FILE`). A verdict line goes to stderr.
+`memdiver pipeline run DUMP DUMP ... --output-dir DIR` runs the whole pipeline in one call (consensus, search-reduce, brute force, floor-free escalation, plugin emit) over at least two dumps (see [How many dumps you need](../POINTER_PATHS.md#how-many-dumps-you-need)). It returns the verdict Recovered, Floor too high, Absent or Inconclusive. Give exactly one oracle: `--oracle SCRIPT` (with `--oracle-config`), `--oracle-kind KIND` or `--pcap`. `--oracle-kind` selects a first-party format oracle and takes `--oracle-sample` and `--oracle-param KEY=VALUE`. The payload is JSON (stdout, or `-o FILE`). A verdict line goes to stderr.
 
 The exit code is 0 for Recovered and Floor too high, 2 for Absent, 3 for Inconclusive or no verdict.
 
@@ -146,7 +146,7 @@ A key found only below the floor makes the run verdict Floor too high. If escala
 
 - `auto` (the default): the proven plugin when the run allows it, otherwise the anchor plugin with a coded fallback `pipeline.emit.anchor_fallback`. Its `cause` is the proven refusal. The causes are:
   - `pipeline.emit.proven_needs_format_oracle`: the oracle is not a first-party format oracle (severity `info`).
-  - `pipeline.emit.proven_single_capture`: fewer than two dumps hold a key.
+  - `pipeline.emit.proven_single_capture`: fewer than two dumps hold a key (see [How many dumps you need](../POINTER_PATHS.md#how-many-dumps-you-need)).
   - `pipeline.emit.proven_synthesis_refused`: the synthesizer refused. Its own code is in `cause_detail`.
   - `pipeline.emit.proven_failed`: the proven path raised an unexpected error. The message names the error type and text with the key hex replaced by `<key>`, and `error_type` names the type.
 

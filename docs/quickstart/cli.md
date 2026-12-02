@@ -62,6 +62,11 @@ memdiver case context-at --case ./case \
   --location '{"space":"physical","value":4096,"capture_id":"<sha256>"}'
 ```
 
+## Comparing references
+
+- `memdiver consensus-reference rows` lists the paired object rows for captures supplied in reference-first order. `consensus-reference check` checks whether a field at a selected source row and byte offset refers to the selected target row across the build.
+- `xref-pointers` lists captured words that point to an address or address range in a dump with virtual address metadata.
+
 ## Memory images
 
 `image` opens a whole memory image (needs `pip install "memdiver[image]"`).
@@ -133,6 +138,12 @@ memdiver keys list
 memdiver keys scan dump.msl --finder aes_schedule --heap-policy annotate --case ./case
 ```
 
+## Packet captures
+
+To compare a handshake field across multiple runs, use `locate-field-pairs`. Each dump is searched using the field from its own packet capture. Use `--pairs` when you need to supply the pairings explicitly.
+
+Use `inspect-pcap-protocols` to inventory the protocols, sessions, and registered adapters for a packet capture. It requires TShark. Use `verify-pcap-candidate` to check a candidate against a capture with the matching adapter. Supply the candidate through a private file or standard input.
+
 ## Detector fixtures
 
 `fixtures` gives a YARA rule or a key finder positive controls and decoys with a
@@ -148,6 +159,8 @@ memdiver fixtures run --kind keyfinder aes_schedule
 memdiver fixtures add my_hit --kind yara --case ./case --artifact my_rule \
   --sample-hex 00000000deadbeef --expect '{"matches": [{"offset": 4}]}'
 ```
+
+Use `export-key-pattern` to create a scanning signature from the bytes surrounding a known key across captures. Use `score-detector` to evaluate detector matches against known key intervals in a labeled corpus.
 
 ## Strings as a table
 
@@ -215,6 +228,8 @@ plugin against declarative row predicates (`min_rows`, `max_rows`, `row_where`,
 `column_all`, `column_any`) and file a `pass`/`fail`/`indeterminate` verdict
 (`fixture_verdict`) in the analysis record.
 
+Use `emit-plugin` to generate a Volatility 3 plugin from a brute-force hit and its reference dump. Use `verify-plugin` to run a generated plugin against test dumps and distinguish observed hits, measured absence, and inconclusive runs.
+
 ## Heap analysis
 
 `memdiver heap` finds the allocator of a dump and reports its blocks.
@@ -243,6 +258,10 @@ Run `memdiver import core.1234` in a terminal without region flags to pick
 categories interactively (heap, stack and unclassified are preselected). See
 [Import region selection](../user_guide/cli_reference.md) for every flag,
 including `--materialize` for `.msl` input.
+
+## Encrypted capture recipients
+
+Use `gen-kem-key` to generate a recipient keypair for encrypted `.msl` files. Choose a mechanism with `--mechanism` and provide separate paths with `--public-out` and `--private-out`. Keep the private key for decryption with `--kem-key-file`.
 
 ## When a consensus is too big for memory
 

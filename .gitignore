@@ -7,7 +7,6 @@ __pycache__/
 dist/
 build/
 *.png
-!docs/design/capture-workflow-review/page-*.png
 !vol3plugins/figures/*.png
 !samples/figures/*.png
 !docs/_static/**/*.png

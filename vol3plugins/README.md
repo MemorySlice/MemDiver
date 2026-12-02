@@ -10,7 +10,7 @@ Verification checks, called *oracles*, use evidence such as stored key digests, 
 The [output format](#output-format) explains when candidates are marked proven, unverified, or rejected.
 
 MemDiver can also discover keys without knowing their values in advance. It uses differential memory analysis to identify candidates across process dumps of the same program or multiple instances within one memory image. An oracle checks these candidates. 
-MemDiver then uses the verified key locations to learn stable byte patterns or pointer paths and generate a reusable Volatility 3 plugin. The generated plugin uses these patterns or paths to locate candidates in subsequent captures and an oracle to verify them. It can be tested on a separate process or capture that was not used to learn those patterns or paths.
+MemDiver then uses the verified key locations to learn stable byte patterns or pointer paths and generate a reusable Volatility 3 plugin. The generated plugin uses these patterns or paths to locate candidates in subsequent captures and an oracle to verify them. It can be tested on a separate process or capture that was not used to learn those patterns or paths. [Pointer paths](../docs/vol3/POINTER_PATHS.md#why-pointer-paths) explains the method.
 
 The [bundled samples](../samples/README.md) provide runnable examples with reference keys. The [validation guide](VALIDATION.md) documents key verification, decryption examples, and tests of generated plugins on held-out inputs.
 
@@ -102,11 +102,10 @@ A stacker is a Volatility 3 automagic that recognises an input file when `vol` o
 
 ## Installation
 
-Install MemDiver with the Volatility 3 extra and point `vol -p` at the installed plugin directory:
+Install MemDiver with the image extra for full-memory workflows and point `vol -p` at the installed plugin directory. The extra includes Volatility 3 and pakunoda for reconstructing Linux ISFs.
 
 ```bash
-# Install MemDiver plus volatility3 (>=2.27,<3)
-pip install "memdiver[vol]"
+pip install "memdiver[image]"
 
 # List the MemDiver plugins
 vol -p "$(memdiver vol3 plugin-dir)" -h
@@ -431,7 +430,7 @@ A synthesized plugin is produced from a key that is known or proven in N capture
 4. Render one `.py` file. The oracle's source is copied in between marker lines with its SHA-256. At load time the plugin re-hashes each block and runs it only on a match.
 5. Self-test the plugin on the source captures and report `proven` only when the plugin's own `Proven` column says so on every verify target.
 
-Design rule: the anchor only proposes candidates, and the oracle alone decides `Proven`. Locator kinds are `anchor_regex`, an `entropy` fallback, and `pointer_path` (chains from a module global, a static-data value or a thread stack frame to the key). Generated plugins stay under a 262,144-byte source cap. Each plugin carries only the crypto primitives its oracles use.
+Design rule: the anchor only proposes candidates, and the oracle alone decides `Proven`. Locator kinds are `anchor_regex`, an `entropy` fallback, and `pointer_path` (chains from a module global, a static-data value or a thread stack frame to the key, see [Pointer paths](../docs/vol3/POINTER_PATHS.md#the-oracle-inside-every-synthesized-plugin)). Generated plugins stay under a 262,144-byte source cap. Each plugin carries only the crypto primitives its oracles use.
 
 Oracle kinds available to synthesis:
 
@@ -511,7 +510,7 @@ Three documents cover validation, at different scales:
 - Stock Volatility 3 has no AArch64 Linux layer, so AArch64 kernel images are not supported. The page-cache proof (O3) for dm-crypt does not apply there either.
 - `memdiver.gocryptfs.GocryptfsKeys` returns 0 rows on the bundled gocryptfs slices. They hold only the Go heap, and the plugin needs the binary's pclntab in captured memory (warning: `no Go pcHeader`). On the samples, only the synthesized plugin demonstrates gocryptfs.
 - gocryptfs AES-SIV vaults are not supported by `memdiver.gocryptfs.GocryptfsKeys`. Their keys stay `unverified`.
-- `memdiver pipeline run` emits a self-proving plugin only with a first-party format oracle (`--oracle-kind`) and at least two dumps that hold a key. Otherwise it emits the oracle-less anchor plugin, whose rows are `unverified`.
+- `memdiver pipeline run` emits a self-proving plugin only with a first-party format oracle (`--oracle-kind`) and at least two dumps that hold a key (see [How many dumps you need](../docs/vol3/POINTER_PATHS.md#how-many-dumps-you-need)). Otherwise it emits the oracle-less anchor plugin, whose rows are `unverified`.
 - `memdiver vol3 discover --source keyscan` proves live AES key schedules of unknown role. On the gocryptfs samples these are not the vault master key.
 - WireGuard transport keys are proven only when a data message sealed with them is still in memory. Without such residue they stay `unverified`. Absence is not evidence against the key. The kernel preshared key is reported as `PSK:bound-to-proven-peer`, not oracle-proven.
 - `linux.wireguard` has no no-symbols mode. `linux.dmcrypt --nosymbols` proves only LUKS keys whose header is resident. VeraCrypt and plain dm-crypt keys stay `unverified:nosymbols`.
