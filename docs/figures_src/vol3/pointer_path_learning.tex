@@ -1,0 +1,167 @@
+% pointer_path_learning -- how MemDiver learns ONE pointer path from several learner
+%   members and proves it on a held-out member (docs/vol3/POINTER_PATHS.md).
+% Top: one candidate path set per learner (engine/pointer_paths.paths_to_key, depth
+%   <= DEFAULT_MAX_DEPTH = 5). Right: learn_common_paths keeps the signatures found in
+%   EVERY learner (PointerPath.signature: module, root_offset, hops, final_offset,
+%   key_length), at most one build-id (_common_build_id), sorted shortest first
+%   (_path_rank, depth first), up to DEFAULT_MAX_KEPT = 8. One path set per label:
+%   architect/vol3_recipe_multikey.py (module docstring).
+% Bottom: the plugin walk on the held-out member (architect/templates/
+%   vol3_plugin_v2.py.tmpl): follow_pointer_path (every pointer in anonymous memory,
+%   POINTER_PATH_MAX_HOPS = 16), _path_bases (a readable, different build-id is
+%   skipped), then the inlined oracle decides Proven (oracle:<kind>).
+% `|` shorthand: tests/test_vol3_synth_pointer_path_corpus.py, EXPECTED (lines 39-42).
+% Addresses are illustrative. Chance paths Q, R, S show no real offsets.
+\documentclass[tikz,border=6pt]{standalone}
+\usepackage{memdiver-figures}
+% an arrow between two offsets of a path
+\newcommand{\pa}{\,$\rightarrow$\,}
+% the learned path P, and three chance paths (offsets not shown)
+\newcommand{\pathP}{sshd+0xe1f90\pa+0x0\pa+0x158\pa+0x20\pa key+0x0}
+\newcommand{\pathQ}{libc.so.6+0x\dots\pa+0x\dots\pa key+0x\dots}
+\newcommand{\pathR}{libcrypto.so.3+0x\dots\pa+0x\dots\pa key+0x\dots}
+\newcommand{\pathS}{libz.so.1+0x\dots\pa+0x\dots\pa key+0x\dots}
+\begin{document}
+\begin{tikzpicture}[
+    % a path line: a letter badge and the path text
+    pnode/.style={md box, anchor=west, align=left, inner sep=2pt,
+      minimum height=0.52cm, font=\ttfamily\footnotesize},
+    plabel/.style={md box, anchor=west, minimum width=0.45cm, minimum height=0.52cm,
+      inner sep=0pt, font=\sffamily\bfseries\footnotesize},
+    % the held-out member: white band with a dashed border (not used for learning)
+    held out/.style={md band, fill=white, draw=mdBlack!70, dashed},
+    swatch/.style={md cell, anchor=center, minimum width=0.5cm, minimum height=0.32cm},
+    dot yes/.style={circle, fill=mdBlack!80, draw=mdBlack!80, inner sep=0pt, minimum size=2.4mm},
+    dot no/.style={circle, fill=white, draw=mdBlack!60, inner sep=0pt, minimum size=2.4mm},
+  ]
+  % #1 band top y, #2 row (0 = first), #3 letter, #4 path text
+  \newcommand{\pathrow}[4]{%
+    \node[plabel] at (3.55, {#1-0.5-0.62*#2}) {#3};
+    \node[pnode] at (4.05, {#1-0.5-0.62*#2}) {#4};}
+
+  % ------------------------------------------------------------ learner bands
+  \foreach \i/\yt/\base/\heap in {1/0/0x55c3/0x55c4, 2/-2.35/0x5610/0x5611, 3/-4.7/0x55e8/0x55e9} {
+    \node[md band, minimum width=11.65cm, minimum height=2.2cm, anchor=north west]
+      (lb\i) at (-0.25, \yt) {};
+    \node[md band label] at ($(lb\i.north west)+(0.1,-0.05)$) {Learner \i};
+    \node[md tiny, anchor=north west, align=left] at ($(lb\i.north west)+(0.1,-0.6)$)
+      {sshd base at \texttt{\base\dots}\\heap object at \texttt{\heap\dots}};
+  }
+  % candidate path set of each learner
+  \pathrow{0}{0}{P}{\pathP}
+  \pathrow{0}{1}{Q}{\pathQ}
+  \pathrow{0}{2}{R}{\pathR}
+  \pathrow{-2.35}{0}{P}{\pathP}
+  \pathrow{-2.35}{1}{Q}{\pathQ}
+  \pathrow{-4.7}{0}{P}{\pathP}
+  \pathrow{-4.7}{1}{S}{\pathS}
+
+  % ------------------------------------------------------------ intersection
+  \node[md box, anchor=north west, minimum width=4.8cm, minimum height=6.9cm] (pan)
+    at (11.95, 0) {};
+  \foreach \i in {1,2,3}
+    \draw[md arrow] (lb\i.east) -- (lb\i.east -| pan.west);
+  \node[md title] at (14.35, -0.35) {Intersection};
+  \node[md tiny] at (14.35, -0.8) {same signature in every learner};
+  \node[md tiny] at (14.0, -1.25) {found in learner};
+  \foreach \x/\n in {13.55/1, 14.0/2, 14.45/3}
+    \node[md tiny] at (\x, -1.58) {\n};
+  % one row per distinct path: verdict swatch, letter, found in learners 1, 2, 3
+  \foreach \y/\sty/\letter/\a/\b/\c/\verdict in {
+      -2.1/md kept/P/yes/yes/yes/kept,
+      -2.6/md dropped/Q/yes/yes/no/dropped,
+      -3.1/md dropped/R/yes/no/no/dropped,
+      -3.6/md dropped/S/no/no/yes/dropped} {
+    \node[swatch, \sty] at (12.4, \y) {};
+    \node[md label, font=\sffamily\bfseries\footnotesize] at (12.9, \y) {\letter};
+    \node[dot \a] at (13.55, \y) {};
+    \node[dot \b] at (14.0, \y) {};
+    \node[dot \c] at (14.45, \y) {};
+    \node[md label, anchor=west] at (14.85, \y) {\verdict};
+  }
+  \node[md tiny] at (14.35, -4.1) {filled dot: found, empty dot: not found};
+  \node[md note, anchor=north west, text width=4.4cm] at (12.1, -4.5)
+    {$\bullet$ signature: module name, root offset, hops, final offset, key length\\[2pt]
+     $\bullet$ at most one build-id\\[2pt]
+     $\bullet$ keeps up to 8 paths, shortest first\\[2pt]
+     $\bullet$ one path set per label};
+
+  % ------------------------------------------------------------ note between the parts
+  \node[md tiny, anchor=north west, align=left, text width=10.3cm] at (-0.15, -7.1)
+    {ASLR moves the module base and the heap in each member. The offsets stay the same.
+     Q, R and S are chance paths: their offsets are not shown.};
+
+  % ------------------------------------------------------------ held-out member
+  \def\T{-8.3}
+  \node[held out, minimum width=17.0cm, minimum height=5.3cm, anchor=north west] (hb)
+    at (-0.25, \T) {};
+  \node[md band label] at ($(hb.north west)+(0.1,-0.05)$)
+    {Member 4: held out, not used for learning};
+  \node[md tiny, anchor=north west] at ($(hb.north west)+(0.1,-0.6)$)
+    {sshd base at \texttt{0x560a\dots}, heap object at \texttt{0x560b\dots}};
+  \node[pnode, md kept, anchor=east] (pk) at (16.4, {\T-0.6})
+    {{\sffamily\bfseries P}\quad \pathP};
+  \draw[md arrow] (pan.south) -- (pan.south |- pk.north);
+  \node[md tiny, anchor=east] at ($(pan.south)+(-0.15,-0.7)$) {kept path for \texttt{enc\_c2s}};
+
+  % the walk: pointer words, then the key bytes
+  \def\cy{-10.3}
+  \mdByteStrip{g}{0.65}{\cy}{{}/md plain, {}/md pointer}
+  \mdByteStrip{a}{2.65}{\cy}{{}/md pointer, {}/md plain}
+  \mdByteStrip{b}{4.65}{\cy}{{}/md plain, {}/md pointer}
+  \mdByteStrip{c}{6.65}{\cy}{{}/md plain, {}/md pointer}
+  \mdByteStrip{k}{8.65}{\cy}{{}/md key, {}/md key, {}/md key}
+  \foreach \c/\off in {g-2/{sshd+0xe1f90}, a-1/{+0x0}, b-2/{+0x158}, c-2/{+0x20}}
+    \node[md edge label, anchor=south, fill=none] at ($(\c.north)+(0,0.05)$) {\off};
+  \node[md tiny, anchor=south] at ($(k-2.north)+(0,0.05)$) {candidate key};
+  \foreach \p/\n in {g-2/a-1, a-1/b-1, b-2/c-1, c-2/k-1}
+    \draw[md arrow] (\p.south) -- ++(0,-0.3) -| ($(\n.south west)+(0.12,0)$);
+
+  % the three steps of the walk
+  \node[md step] (s1) at (0.1, {\cy-0.85}) {1};
+  \node[md label, anchor=west] at ($(s1.east)+(0.05,0)$) {\texttt{p = *(base + root)}};
+  \node[md step] (s2) at (3.85, {\cy-0.85}) {2};
+  \node[md label, anchor=west] at ($(s2.east)+(0.05,0)$) {\texttt{p = *(p + hop)} for each hop};
+  \node[md step] (s3) at (8.65, {\cy-0.85}) {3};
+  \node[md label, anchor=west] at ($(s3.east)+(0.05,0)$) {\texttt{key = p + final}};
+
+  % oracle and verdict
+  \node[md box, minimum height=0.95cm, anchor=west] (orc) at (11.0, {\cy+0.25})
+    {\footnotesize inlined\\oracle};
+  \node[md box, md highlight, minimum height=0.95cm, anchor=west] (prv) at (12.95, {\cy+0.25})
+    {\footnotesize {\bfseries Proven:} \texttt{oracle:<kind>}\\\footnotesize label \texttt{enc\_c2s}};
+  \draw[md arrow] (k-3.east) -- (orc.west);
+  \draw[md arrow] (orc.east) -- (prv.west);
+
+  % rules of the walk and the shorthand
+  \node[md note, anchor=north west, text width=7.0cm] at (0.0, {\cy-1.5})
+    {$\bullet$ every pointer must land in anonymous memory\\[2pt]
+     $\bullet$ at most 16 hops\\[2pt]
+     $\bullet$ a module copy with another build-id is skipped};
+  \node[md note, anchor=north west, text width=8.3cm, font=\sffamily\scriptsize] at (8.1, {\cy-1.5})
+    {\texttt{|} shorthand: four paths, one for each label\\[1pt]
+     \texttt{sshd+0xe1f90\pa+0x0\pa+0x158|+0x160\pa+0x20|+0x40}\\[2pt]
+     \begin{tabular}{@{}l@{\hspace{1.6em}}l@{}}
+       \texttt{enc\_c2s}: \texttt{+0x158}, \texttt{+0x20} & \texttt{enc\_s2c}: \texttt{+0x160}, \texttt{+0x20}\\
+       \texttt{mac\_c2s}: \texttt{+0x158}, \texttt{+0x40} & \texttt{mac\_s2c}: \texttt{+0x160}, \texttt{+0x40}
+     \end{tabular}\\[1pt]
+     c2s: client to server. s2c: server to client.};
+
+  % ------------------------------------------------------------ legend
+  \def\ly{-14.1}
+  \node[swatch, md pointer] (w1) at (0.25, \ly) {};
+  \node[md label, anchor=west] (t1) at (w1.east) {\,pointer word};
+  \node[swatch, md key, anchor=west] (w2) at ($(t1.east)+(0.3,0)$) {};
+  \node[md label, anchor=west] (t2) at (w2.east) {\,key bytes};
+  \node[swatch, md kept, anchor=west] (w3) at ($(t2.east)+(0.3,0)$) {};
+  \node[md label, anchor=west] (t3) at (w3.east) {\,kept path};
+  \node[swatch, md dropped, anchor=west] (w4) at ($(t3.east)+(0.3,0)$) {};
+  \node[md label, anchor=west] (t4) at (w4.east) {\,dropped path};
+  \node[swatch, md band, draw=mdBlack!45, anchor=west] (w5) at ($(t4.east)+(0.3,0)$) {};
+  \node[md label, anchor=west] (t5) at (w5.east) {\,learner member};
+  \node[swatch, held out, anchor=west] (w6) at ($(t5.east)+(0.3,0)$) {};
+  \node[md label, anchor=west] (t6) at (w6.east) {\,held-out member};
+  \node[swatch, md box, anchor=west, inner sep=0pt] (w7) at ($(t6.east)+(0.3,0)$) {};
+  \node[md label, anchor=west] (t7) at (w7.east) {\,oracle};
+\end{tikzpicture}
+\end{document}
