@@ -1,8 +1,8 @@
 # User guide
 
-The user guide tells you how to use each MemDiver surface: the web UI, the CLI and the MCP server.
-Each page covers one task or one feature.
-Start with the web UI tour if you do not know MemDiver.
+Use the [evidence table](../index.md#start-with-the-evidence-you-have) to choose
+a workflow for your capture. Use the web UI tour to learn the workspace.
+The pages below explain tasks on the web UI, the CLI, and the MCP server.
 
 | Page | What it covers |
 |---|---|

@@ -50,13 +50,38 @@ vol -p "$P" -s symbols --offline -f ubuntu.lime -o out memdiver.page_sharing --p
 vol -p "$P" -s symbols --offline -f ubuntu.lime memdiver.page_sharing --patched-code
 ```
 
-`--patched-code` over every process of capture v2d (the hook and the int3 process). The untouched control process has no row:
+### Investigate changed code
+
+Use this check when you have a Linux image and want to see if a process
+contains changed bytes on an executable page backed by a file. The plugin
+compares a private copy of that page with the same file page in the page
+cache. Both copies come from the memory image.
+
+The [v2d test capture](../VALIDATION.md#test-captures) contains three
+processes of the same program. The test records the changes independently.
+The output below gives the two rows from the comparison:
 
 ```text
 PID    COMM          Path                                            PageVA          FileOffset  Verdict  PatchedRanges                  Bytes  Hexdump
 11886  patch_target  /var/lib/memdiver-gt/patched_code/patch_target  0x59b0c0f19000  0x3000      patched  0x59b0c0f19000-0x59b0c0f19005  5      +0x0: f30f1efa55 -> e9fb1f0000
 11887  patch_target  /var/lib/memdiver-gt/patched_code/patch_target  0x5e7675feb000  0x4000      patched  0x5e7675feb000-0x5e7675feb001  1      +0x0: f3 -> cc
 ```
+
+Read `PID` and `Path` to identify the process and file. `PageVA` gives
+the start of the page in the process. `FileOffset` gives the start of
+that page in the mapped file. `PatchedRanges` gives the changed address
+ranges, and `Hexdump` shows bytes from the page cache and the process.
+
+The first row shows a change across five bytes. The second row shows a
+change in one byte. The test record identifies the first change as an
+inline hook and the second as a debugger breakpoint. The untouched process
+has no row. In another image, use the result to locate the changed bytes
+and check other evidence for their cause.
+
+Record the image, PID, file path, address range, and both sets of bytes in
+your case notes. Record `private-no-reference` when the file page is
+unavailable for comparison. An empty table leaves open what happened
+outside the pages that this check can compare.
 
 ## Output Columns (Table Format)
 

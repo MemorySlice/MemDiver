@@ -1,0 +1,109 @@
+% msl_byte_trace -- follow one byte from the source image to a Memory Slice
+% (docs/vol3/MSL_LAYER.md, "Stacking" and "Follow an address").
+% 4 KiB pages. Physical 0x21034 -> VA 0x401034 -> vas offset 0x34.
+% VA 0x402000 is NotResident: the vas stream has no space for it, so the page
+% at VA 0x403000 starts at vas offset 0x1000. vol3plugins/msl_layer.py:
+% MslVasLayer = vas stream + one trailing zero region (synthetic zeros);
+% MslLayer maps NotResident pages onto that zero region. MemDiver's
+% view="vas" ends before the zero region (MslVasLayer.zero_region_offset).
+% The physical frame of the 0x403000 page is not given: "another frame".
+\documentclass[tikz,border=6pt]{standalone}
+\usepackage{memdiver-figures}
+\newcommand{\opt}[1]{\texttt{-{}-#1}}
+\begin{document}
+\begin{tikzpicture}[
+    page/.style={draw=mdBlack!60, anchor=south west, inner sep=2pt, outer sep=0pt,
+      minimum height=1.1cm, font=\sffamily\footnotesize, align=center},
+    absent/.style={page, md freed, draw=mdGrey, dashed, thick},
+    zeros/.style={page, fill=white, draw=mdBlack!75, densely dashdotted, thick},
+    byte/.style={md cell, md user, md highlight, minimum width=0.3cm,
+      minimum height=0.36cm, anchor=center},
+    baddr/.style={md tiny, font=\sffamily\footnotesize, anchor=west},
+    trace/.style={md arrow, line width=1.5pt},
+    elab/.style={md edge label, align=center},
+  ]
+  % page width 3.6 cm; strips start at x = 0.4
+  \def\W{3.6}
+  \def\yA{-1.75}   % strip 1 bottom
+  \def\yB{-5.15}   % strip 2 bottom
+  \def\yC{-8.55}   % strip 3 bottom
+
+  % ------------------------------------------------------------ bands
+  % band titles start right of the traced byte's arrow
+  \begin{scope}[on background layer]
+    \foreach \i/\yt/\bh in {1/0/2.15, 2/-3.4/2.15, 3/-6.8/2.55}
+      \node[md band, minimum width=16.9cm, minimum height=\bh cm, anchor=north west]
+        (band\i) at (0, \yt) {};
+  \end{scope}
+  \node[md band label] at ($(band1.north west)+(1.6,-0.05)$)
+    {(1) Physical memory in the source image};
+  \node[md band label] at ($(band2.north west)+(1.6,-0.05)$)
+    {(2) Virtual addresses of one process: \opt{pid N} in the image, \texttt{MslLayer} in the slice};
+  \node[md band label] at ($(band3.north west)+(1.6,-0.05)$)
+    {(3) Packed \texttt{vas} stream: \texttt{MslVasLayer} in Volatility, \texttt{view="vas"} in MemDiver};
+
+  % ------------------------------------------------------------ strip 1: physical
+  \node[page, md user, minimum width=\W cm] (pf) at (0.4, \yA)
+    {frame \texttt{0x21000}\\\vphantom{Ag}};
+  \node[page, fill=white, minimum width=7.2cm] (pother) at (0.4+\W, \yA)
+    {other physical frames};
+  \node[page, md user, minimum width=\W cm] (pf2) at (0.4+3*\W, \yA)
+    {another frame\\(holds VA \texttt{0x403000})};
+  \node[page, fill=white, minimum width=2.1cm] (pend) at (0.4+4*\W, \yA) {\dots};
+  \node[byte] (b1) at (1.2, \yA+0.32) {};
+  \node[baddr] at ($(b1.east)+(0.08,0)$) {byte \texttt{0x21034}};
+
+  % ------------------------------------------------------------ strip 2: virtual
+  \node[page, md user, minimum width=\W cm] (v1) at (0.4, \yB)
+    {VA \texttt{0x401000}\\\vphantom{Ag}};
+  \node[absent, minimum width=\W cm] (v2) at (0.4+\W, \yB)
+    {};
+  \node[fill=white, inner sep=1.5pt, font=\sffamily\footnotesize, align=center] at (v2.center)
+    {VA \texttt{0x402000}\\NotResident, not captured};
+  \node[page, md user, minimum width=\W cm] (v3) at (0.4+2*\W, \yB)
+    {VA \texttt{0x403000}\\captured};
+  \node[byte] (b2) at (1.2, \yB+0.32) {};
+  \node[baddr] at ($(b2.east)+(0.08,0)$) {byte \texttt{0x401034}};
+
+  % ------------------------------------------------------------ strip 3: vas
+  \node[page, md user, minimum width=\W cm] (r0) at (0.4, \yC)
+    {offset \texttt{0x0}\\\vphantom{Ag}};
+  \node[page, md user, minimum width=\W cm] (r1) at (0.4+\W, \yC)
+    {offset \texttt{0x1000}\\(VA \texttt{0x403000})};
+  \node[zeros, minimum width=5.0cm] (zr) at (11.5, \yC)
+    {Volatility's synthetic zero backing\\one zero region after the\\captured runs, not captured bytes};
+  \node[byte] (b3) at (1.2, \yC+0.32) {};
+  \node[baddr] at ($(b3.east)+(0.08,0)$) {byte \texttt{0x34}};
+
+  % end of the captured bytes = MemDiver's vas size
+  \node[md tiny, anchor=west, align=left] at ($(r1.east)+(0.12,0)$)
+    {end of captured bytes:\\\texttt{view="vas"} stops here};
+  \draw[md brace mirrored] ($(r0.south west)+(0,-0.08)$) -- ($(r1.south east)+(0,-0.08)$)
+    node[midway, below=4pt, md label] {captured bytes only: MemDiver key finders scan these};
+
+  % ------------------------------------------------------------ the traced byte
+  \draw[trace] (b1.south) -- (b2.north)
+    node[midway, elab, anchor=west, xshift=4pt] {page tables, \texttt{image translate}};
+  \draw[trace] (b2.south) -- (b3.north)
+    node[midway, elab, anchor=west, xshift=4pt] {offset \texttt{0x34} in captured run 0};
+
+  % ------------------------------------------------------------ the other pages
+  \draw[md link] (pf2.south) |- (v3.east);
+  % NotResident page: Volatility maps it onto the zero region
+  \draw[md link, dashed] ([xshift=-0.9cm]v2.south) -- ++(0, -0.35) -| ([xshift=0.6cm]zr.north)
+    node[pos=0.62, elab] {Volatility reads zeros};
+
+  % ------------------------------------------------------------ legend
+  \def\ly{-10.15}
+  \mdLegendItem{0.4}{\ly}{md user}{captured bytes}
+  \node[md cell, md freed, draw=mdGrey, dashed, thick, minimum width=0.4cm,
+    minimum height=0.3cm] (l2) at (3.6, \ly) {};
+  \node[md label, anchor=west] at (l2.east) {\,missing page (NotResident)};
+  \node[md cell, fill=white, draw=mdBlack!75, densely dashdotted, thick,
+    minimum width=0.4cm, minimum height=0.3cm] (l3) at (8.2, \ly) {};
+  \node[md label, anchor=west] at (l3.east) {\,synthetic zeros (Volatility only)};
+  \node[byte, minimum width=0.3cm, minimum height=0.3cm] (l4) at (13.2, \ly+0.15) {};
+  \draw[trace] (13.45, \ly+0.15) -- (14.1, \ly+0.15);
+  \node[md label, anchor=west] at (14.1, \ly+0.15) {\,traced byte};
+\end{tikzpicture}
+\end{document}

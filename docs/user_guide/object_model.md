@@ -15,6 +15,17 @@ MemDiver uses those locations to propose a layout. Export the model as a
 Volatility 3 plugin. Test the plugin on separate captures to measure how
 well the layout identifies objects in later images.
 
+For example, consider a session object with a fixed length, a next pointer,
+and a session value. Use the verified session value in each dump as the
+origin for field offsets. The model records the positions of the length
+and pointer fields relative to that value. It can describe these fields
+even when the object moves and the pointer changes.
+
+Use an object model when you need the surrounding fields and their meanings.
+Use [Plugin Synthesis](../vol3/SYNTHESIS.md#choose-a-locator) when you need a
+plugin that locates candidates and checks them with an oracle. The object
+model's anchor is the verified value used to line up the learning dumps.
+
 ```text
 learn on N dumps -> model (JSON) -> exported vol3 plugin -> held-out validation -> verdict
 ```
@@ -322,11 +333,8 @@ with the parameters and the traps) mirror these steps.
 - [](keyfinders.md) finds the key in a single capture and verifies it.
 - [](locate_key.md) searches for a known secret in N dumps.
 - [](keylog_export.md) writes the NSS key log from recovered secrets.
-- The object model learns a named field layout. Plugin synthesis (recipe v2)
-  learns an anchor or pointer-path locator with an inlined oracle. See
-  [Plugin synthesis](../vol3/SYNTHESIS.md) and
-  {ref}`the static mask figure <fig-synthesis-static-mask>`, the same idea as
-  the anchor consensus, and [Pointer paths](../vol3/POINTER_PATHS.md).
+- [Pointer paths](../vol3/POINTER_PATHS.md) explains how synthesis locates a
+  value when the object has a different address in each dump.
 
 ## Sources and further reading
 

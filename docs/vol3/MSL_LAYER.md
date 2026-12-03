@@ -4,7 +4,10 @@ A Memory Slice (`.msl`) is MemDiver's container for a live-process capture: regi
 
 ## Why a layer
 
-A synthesized plugin is trained on `.msl` slices and then runs on full images. The in-repo samples are `.msl` files. In both cases, Volatility must see the capture as a memory layer with MemDiver's offsets. Then a hit at one offset means the same byte in both tools.
+A synthesized plugin can learn from process slices and run on compatible full
+images. For a slice, Volatility's `MslVasLayer` uses the same captured-byte
+offsets as MemDiver's `vas` view. The process's virtual addresses are available
+in `MslLayer`.
 
 ## Stacking
 
@@ -19,6 +22,40 @@ vol -p "$(memdiver vol3 plugin-dir)" -f capture.msl regexscan.RegExScan --patter
 | `FileLayer` | the `.msl` container on disk |
 | `MslVasLayer` | the flat "vas" stream: the CAPTURED page runs concatenated in region base-address order, followed by one zero region that backs NotResident pages. Offsets equal MemDiver's own `view="vas"` offsets byte for byte |
 | `MslLayer` | the captured process's virtual address space: one segment per CAPTURED run mapped at its virtual address, NotResident pages mapped onto the zero region |
+
+## Follow an address
+
+Suppose the first captured page in a process slice starts at virtual address
+`0x401000`. In the source image, its physical address is `0x21000`. The table
+shows three ways to refer to the byte at offset `0x34` within that page.
+
+| Coordinate | Address or offset | Where it applies |
+|---|---|---|
+| Physical address | `0x21034` | Physical memory in the source image |
+| Virtual address | `0x401034` | The process in the source image and `MslLayer` in the slice |
+| `vas` offset | `0x34` | The packed stream of captured bytes in the slice |
+
+Assume the pages are 4 KiB and the page at virtual address `0x402000` is
+`NotResident`. If the next captured page starts at `0x403000`, it starts at
+`vas` offset `0x1000`. The `vas` stream skips the absent page.
+Volatility can map that page to a separate region of synthetic zeros. MemDiver
+key finders scan only captured bytes.
+
+The figure shows how the one byte moves through the three address spaces.
+
+:::{figure} ../_static/figures/vol3/msl_byte_trace.svg
+:name: fig-msl-byte-trace
+:alt: Three horizontal strips, top to bottom. Strip 1 is physical memory in the source image. It shows the captured frame 0x21000 with the traced byte 0x21034, other physical frames, and another frame that holds virtual page 0x403000. Strip 2 is the virtual address space of one process, selected with --pid N in the image and available as MslLayer in the slice. It shows the captured page at virtual address 0x401000 with the traced byte 0x401034, a dotted, dashed page at 0x402000 marked NotResident and not captured, and the captured page at 0x403000. A thick arrow labelled "page tables, image translate" leads the byte from 0x21034 to 0x401034. A thin arrow leads from the other frame to page 0x403000. Strip 3 is the packed vas stream, MslVasLayer in Volatility and view="vas" in MemDiver. A thick arrow labelled "offset 0x34 in captured run 0" leads the byte to vas offset 0x34. The run for page 0x403000 starts directly after it at offset 0x1000, so the stream has no space for the missing page. A note marks the end of the captured bytes, where view="vas" stops, and a brace says that MemDiver key finders scan only these captured bytes. After a gap, a dash-dotted box shows Volatility's synthetic zero backing: one zero region after the captured runs, not captured bytes. A dashed link labelled "Volatility reads zeros" leads from the NotResident page to this box. A legend names captured bytes, missing page, synthetic zeros and the traced byte.
+:width: 100%
+:align: center
+
+One byte in three address spaces, and a NotResident page that gets no space in the `vas` stream.
+:::
+
+Record the process ID and address space with each address in your case notes.
+An offset into the source image file or into the `.msl` container uses a
+different coordinate. See [Memory images in five minutes](../quickstart/image.md)
+for how to translate a virtual address in the source image.
 
 ### Page-state semantics
 

@@ -44,6 +44,15 @@ The browser workspace displays the bytes and the evidence from each analysis.
 Use the optional Marimo sandbox for notebook workflows. The MCP server gives
 tool clients access to the same analysis engine.
 
+## Start with the evidence you have
+
+| What you have | Your question | First step | What you get |
+|---|---|---|---|
+| A full memory image | Which process should I examine? | [List processes and open a process view](quickstart/image.md#the-path). | A process table in your case and a view of the selected process. You can also save its captured pages to an `.msl` file. |
+| One process dump | Which bytes can contain key material? | [Run a key finder](user_guide/keyfinders.md#the-finders). | Candidate hits with their locations and information about scan coverage. |
+| Comparable dumps or processes from the same program | Which memory regions differ between instances? | [Compare several dumps](user_guide/keyfinders.md#key-hunt-pipeline) or [compare sibling processes in one image](vol3/SIBLINGS.md). | The key hunt gives candidate regions for verification. The sibling comparison gives ranked regions for review. |
+| A known byte sequence | Where does this value occur in process memory? | [Locate the known value](user_guide/locate_key.md). | Locations for exact matches and a verdict for the set of dumps. |
+
 ## Get started
 
 ::::{grid} 2
@@ -57,7 +66,7 @@ Install MemDiver and run the web UI, CLI, MCP server, or experiment harness in u
 :::
 
 :::{grid-item-card} 🧭 User guide
-:link: user_guide/web_ui_tour
+:link: user_guide/index
 :link-type: doc
 
 Tour the workspace, learn the CLI and the MCP server, export keys, run Volatility 3 plugins, and configure the server.

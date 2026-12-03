@@ -103,7 +103,31 @@ The rules live in one module, [`vol3plugins/memdiver/sibling_shape.py`](https://
 
 ## Alignment
 
-Siblings do not hold a secret at the same address. To compare them, MemDiver must decide which bytes of member A correspond to which bytes of member B.
+The same type of heap object can have a different address in each sibling.
+Alignment pairs corresponding bytes so MemDiver can compare their values.
+
+For example, consider three processes that run the same program build. In each
+process, a pointer at the same offset in the program module leads to a session
+object. The three objects have different addresses. After alignment, each
+object's length field, next pointer, and session value line up with the
+corresponding fields in the other objects.
+
+The length can stay the same while both the pointer and the session value
+change. The pointer changes if its target moves. Use the changes to choose
+which bytes to inspect. Use other evidence to identify their purpose. A value
+that all sessions share can stay the same, so the comparison shows no
+difference for that value.
+
+The figure shows the three aligned session objects and the result for each field.
+
+:::{figure} ../_static/figures/vol3/sibling_alignment.svg
+:alt: Three rows, process 1 to process 3, run the same program build. On the left of each row is the module slot sshd+0xe1f90, drawn as a pointer word. A brace above it says that module_relative aligns this slot by the same module and offset. The slot holds a different address in each process, 0x55a3c2e1f2a0, 0x5601d7a48c30 and 0x562f19b03e50, and an arrow leads from it to a session object. A brace above the objects says that pointer propagation pairs the three targets as one session object, at a different address in each process, so their fields line up in four columns. The length column holds 0x40 in all three rows and is drawn as invariant: same in all three. The next pointer column holds a different address in each row and is drawn as a pointer word: it differs because its target moved. The session value column holds different bytes in each row and is drawn as a key candidate: it varies by process, so it is a candidate. The shared value column holds the same bytes, e7 52 0b d4, in all three rows and is drawn as invariant. A note below it says that the shared value is identical in every instance, so a search for differences misses it, and that the second pass per_process_long_term ranks invariant private regions with high entropy and can still find it. Under the slot column a label says that the slot value differs because the object moved. A legend names the three fills: same in every instance (variance 0), pointer word, and key candidate that varies by process.
+:name: fig-sibling-alignment
+:width: 100%
+:align: center
+
+Alignment by module slot and pointer propagation lines up the fields of three session objects before their bytes are compared.
+:::
 
 **`module_relative`.** Bytes inside a mapped module are keyed by (module, offset). An anonymous VMA that starts at the same address in every member is keyed `anon:va:<start>`. This covers the Go arena at `0xc000000000`. Other anonymous memory has no common coordinate.
 

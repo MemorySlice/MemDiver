@@ -112,6 +112,11 @@ From a RAM image to a kernel profile, a view, plugin tables and a per-process `.
    memdiver case query --case demo --sql "SELECT * FROM vol3__linux_pslist LIMIT 20"
    ```
 
+   Suppose you are examining an SSH session. Match the process ID (PID) in
+   your case notes to the process table. The AlmaLinux 9 reference run lists
+   `COMM=sshd` and `PID=22176` for the process used below. Use the PID from
+   your image.
+
 7. **Extract a process.** Open its process view, then write an `.msl`.
 
    ```bash
@@ -119,9 +124,14 @@ From a RAM image to a kernel profile, a view, plugin tables and a per-process `.
    memdiver image extract <process.mdview> --out sshd.msl
    ```
 
-   The `.msl` is a normal capture. Pages the process never had in RAM are
-   recorded as not captured. They are never invented as zeros. Continue with
-   the heap and key-finder tools as for any other dump.
+   The process `.mdview` identifies the source image, its hash, and the process.
+   MemDiver reads the source image when you use this view. The `.msl` file
+   stores the captured bytes and page states for that process. Keep the
+   source image for work on the kernel or other processes.
+
+   Use the [key finders](../user_guide/keyfinders.md) to examine the slice.
+   See [Follow an address](../vol3/MSL_LAYER.md#follow-an-address) for the
+   relation between a virtual address and its location in the source image.
 
 8. **Find sibling instances.** One image often holds several processes of
    one binary (SSH sessions, encrypted-filesystem daemons, forked workers).
@@ -166,6 +176,23 @@ From a RAM image to a kernel profile, a view, plugin tables and a per-process `.
 300 s timeout (`--limit`, `--timeout`). A truncated run is not the complete
 result.
 :::
+
+## Record a finding
+
+Keep the source image hash, process ID, and virtual address with each
+observation. Record the tool result and the coverage of the range you
+examined. This example shows what to record in a case note:
+
+| Item | Example case note |
+|---|---|
+| Source and process | `memory.lime`, SHA-256 from the process `.mdview`, PID `22176` (`sshd`). |
+| Location | The process virtual address and length from the hit. Record the image file offset if the translation gives one. |
+| Result | The finder reports a candidate in `sshd.msl`. The candidate still needs verification. |
+| Coverage | The reference extraction captured 7,823,360 bytes. It recorded 13,193,216 bytes as failed reads and 626,688 bytes as not resident. Record scan coverage separately for the range that the finder examined. |
+
+For an example without key recovery, see
+[Investigate changed code](../vol3/plugins/memdiver_page_sharing.md#investigate-changed-code).
+It compares a process's executable page with the file page in the image.
 
 ## Compare processes from an image folder
 

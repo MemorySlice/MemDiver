@@ -5,6 +5,23 @@ The plugin searches compatible captures for the same kind of key and verifies
 each candidate with an oracle included in the generated Python file. It
 requires Volatility 3 and the Python standard library.
 
+## Choose a locator
+
+Consider a session object with a fixed length, a next pointer, and a session
+value. An anchor pattern can include the length and other stable bytes.
+It uses wildcards for bytes that change and for the session value. A pointer
+path can reach the same value by following a sequence of pointers from a
+repeatable starting point, such as a slot in a program module.
+
+Use a byte pattern when the fields near the value give you a stable pattern.
+Use a pointer path when a repeatable route leads to the value in each process.
+To describe the fields around a verified value, see the
+[Object model guide](../user_guide/object_model.md).
+
+Test the plugin on a capture that it did not learn from. Check whether the
+locator reaches the expected location on that capture. The oracle result
+tells you what the plugin could verify about the value at that location.
+
 ## Pipeline
 
 ```text

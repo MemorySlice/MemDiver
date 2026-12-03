@@ -6,19 +6,36 @@ myst:
 
 # Key finders
 
-A key finder reads a capture and reports bytes that *look like* key material.
-It does not know whether the bytes are a live key. Every hit is a
-**candidate**. This page explains:
+A key finder reads a capture and reports possible key material. Some finders
+also check cryptographic state in memory. Use the result to decide which
+bytes need a separate check and which findings you can report.
 
-- what each finder detects
-- the traps that produce wrong answers
-- the path from a process in a full image to a verified key
-- how to join a hit to its heap chunk and memory mapping.
+## What the result shows
 
-The finders only read bytes that were captured. A structure that straddles a
-capture gap or a failed page is never found in invented zeros, and every result
-carries `coverage` and `truncated`. An empty result is not proof of absence.
-Read those two fields first.
+The first two examples use the public libssh sample. The third uses the public
+wireguard-go sample, and the last uses a test capture with a gap. Each example
+shows selected output fields.
+
+| Result | What you can report | What to check next |
+|---|---|---|
+| `entropy_window` reports `label: high_entropy_window`. | The bytes look random. This is a lead. | Check the memory mapping and the surrounding bytes. |
+| `aes_schedule` reports `confidence: 1.0` and `proof_class: D`. | The AES key reproduces the full schedule in memory. Its role is unknown. | Check separate evidence to identify the session, peer, or direction. |
+| The wireguard-go plugin reports `Proven: oracle:packet-residue`. | The key authenticates a message that remains in process memory. | Use the message and process context to support any claim about the session. |
+| The scan reports `row_count: 0`, `complete: true`, and `gaps_skipped: 1`. | The scan found no match in the bytes it read. One gap remains outside that result. | Check the selected range and `coverage` before you report the result. |
+
+The `coverage` fields show the byte counts for the selected capture range
+and for the scan. They also show gaps and short reads. The scan can report
+`complete: true` when it finishes and skips a gap. A structure that crosses
+a gap cannot match.
+
+Check `truncated` for a scan that stopped at its result limit. Check
+`incomplete_reason` when `complete` is false. Use the selected finders and scan
+settings to state the scope of an empty result.
+
+The wireguard-go example uses a message from memory. The packet capture
+oracle uses an external capture file. See [Oracles](../oracle/index.md)
+for that workflow and [What `Proven` means](../vol3/README.md#what-proven-means)
+for plugin verdicts.
 
 ## The finders
 
@@ -136,9 +153,9 @@ How it works: [](../algorithms/rsa_factor.md).
   its first and last byte lie inside **one allocator chunk's user data**. This
   removes hits in chunk headers, free-list links and allocator metadata. It
   depends on the allocator parser, so check the result of `heap_detect` first.
-- **Oracle verification.** A schedule or a factor proves the bytes have the
-  right *shape*. Only decrypting something known proves they are *the* key. See
-  [Verify the hit](#verify-the-hit).
+- **Oracle verification.** A separate check can associate a candidate with
+  evidence such as a verifier stored with encrypted data or an authenticated
+  network record. See [Verify the hit](#verify-the-hit).
 
 ## Strings, IOCs and YARA
 
@@ -207,10 +224,11 @@ across captures and produce regions directly. Both paths write the shortlist
 to `search_reduce/candidates.json`.
 
 The verification stage checks key-sized values from those regions against
-independent evidence supplied to the oracle. Read an empty hit list alongside
-the reported search coverage. It tells you no key was verified in the search
-that ran. A positional run with a compatible oracle can broaden the search
-when it verifies no key or falls short of the expected count.
+evidence supplied to the oracle. The hit list contains the values that pass.
+Use `candidates_tested`, `candidates_possible`, and `coverage_fraction` to see
+how much of the candidate search ran. A positional run with a compatible
+oracle can broaden the search when the count falls below the expected number
+of keys or the first pass finds none.
 
 The positional path can also run a sweep when requested and emit a
 Volatility 3 plugin from a hit. For the stage conditions and files each stage
@@ -318,7 +336,8 @@ with the exact parameters and the traps to check.
 
 ## Verify the hit
 
-A hit is a candidate. Verify it before you report it.
+Check what the finder result already shows. Use an oracle when you need to
+associate the candidate with a specific artefact or session.
 
 - **Known ciphertext.** `memdiver verify DUMP --offset OFFSET --length 32
   --ciphertext-hex HEX --cipher NAME` decrypts known ciphertext with the bytes

@@ -32,6 +32,18 @@ Everything described here is checked by `make validate`. Each check compares plu
 4. **Synthesis with an embedded oracle.** A recipe locates the key, an oracle inlined into the plugin source and hash-checked on load decides `Proven`, and the plugin is self-tested at emit time.
 5. **Reproducible validation.** Six x86_64 reference captures (4- and 5-level paging) with recorded reference values, small in-repo `.msl` samples with a `SHA256SUMS` file, and one command (`make validate`) that runs every check.
 
+## Choose a plugin
+
+Start with the question you need to answer. The input determines which
+plugins can examine the evidence.
+
+| Question | Input | First plugin | Result |
+|---|---|---|---|
+| Does memory contain key material for a mounted encrypted volume? | A Linux RAM image and its kernel profile | `linux.dmcrypt` | Volume key rows with the checks that support each verdict. |
+| Does a process hold AES or ChaCha20 state? | A process `.msl` or a supported full image | `memdiver.keyscan` | Cipher-state matches. The key's role can remain unknown. |
+| Which regions differ between instances of the same program? | A supported full image with comparable processes | `memdiver.sibling_diff` | Ranked candidate regions for further checks. |
+| Do executable bytes in a process differ from the page-cache copy? | A Linux RAM image and its kernel profile | [`memdiver.page_sharing`](plugins/memdiver_page_sharing.md#investigate-changed-code) with `--patched-code` | Changed address ranges, with the file and process coordinates. |
+
 ## Plugin overview
 
 | Plugin | Recovers | Strongest proof (label) |
@@ -125,6 +137,11 @@ cd samples && sha256sum -c SHA256SUMS      # macOS: shasum -a 256 -c SHA256SUMS
 ```
 
 ## What `Proven` means
+
+Read the check label before you report a finding. A check can identify a
+key in memory while its session or role remains unknown. See
+[What the result shows](../user_guide/keyfinders.md#what-the-result-shows)
+for examples of what each type of evidence supports.
 
 | Status | Meaning |
 |---|---|

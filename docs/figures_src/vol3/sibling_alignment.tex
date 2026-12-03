@@ -1,0 +1,77 @@
+% sibling_alignment -- align three instances before comparing bytes (docs/vol3/SIBLINGS.md, Alignment).
+% Three processes of the same build. The module slot sshd+0xe1f90 is keyed by
+% (module, offset) (core/region_align.ALIGNMENT_MODULE_RELATIVE = "module_relative");
+% the pointer it holds leads to a session object at a different address in every
+% process, and pointer propagation (engine/consensus_propagation.py,
+% DEFAULT_PROPAGATION_DEPTH = 5) pairs the three objects so their fields line up.
+% Columns: length (invariant), next pointer (moves with its target), session value
+% (varies -> candidate, TAXONOMY_SESSION_SECRET), shared value (invariant; only the
+% second pass TAXONOMY_LONG_TERM = "per_process_long_term" in core/image/sibling_diff.py
+% can rank it). Addresses and bytes are illustrative.
+\documentclass[tikz,border=6pt]{standalone}
+\usepackage{memdiver-figures}
+\begin{document}
+\begin{tikzpicture}[
+    fld/.style={md cell, anchor=south west, minimum height=0.55cm,
+      font=\ttfamily\scriptsize},
+    hdr/.style={md label, anchor=base},
+    verdict/.style={md tiny, anchor=north, align=center},
+  ]
+  % column left edges and widths (cm)
+  \def\xs{2.0}  \def\ws{2.9}   % module slot
+  \def\xl{5.9}  \def\wl{1.4}   % length
+  \def\xn{7.3}  \def\wn{2.9}   % next pointer
+  \def\xv{10.2} \def\wv{2.6}   % session value
+  \def\xh{12.8} \def\wh{2.6}   % shared value
+  \def\sharedval{e7 52 0b d4 \dots}
+
+  % ------------------------------------------------------------ the three rows
+  \foreach \r/\y/\pslot/\pnext/\psess in {
+      1/0/{0x55a3c2e1f2a0}/{0x55a3c2e20b10}/{9f 3a c1 07 \dots},
+      2/-0.95/{0x5601d7a48c30}/{0x5601d7a4a5e0}/{2b e8 74 5d \dots},
+      3/-1.9/{0x562f19b03e50}/{0x562f19b05790}/{c4 16 9e a2 \dots}} {
+    \node[md label, anchor=west] at (0, \y + 0.275) {process \r};
+    \node[fld, md pointer, minimum width=\ws cm] (s\r) at (\xs, \y) {\pslot};
+    \node[fld, md invariant, minimum width=\wl cm] (l\r) at (\xl, \y) {0x40};
+    \node[fld, md pointer, minimum width=\wn cm] (n\r) at (\xn, \y) {\pnext};
+    \node[fld, md key, minimum width=\wv cm] (v\r) at (\xv, \y) {\psess};
+    \node[fld, md invariant, minimum width=\wh cm] (h\r) at (\xh, \y) {\sharedval};
+    \draw[md arrow] (s\r.east) -- (l\r.west);
+  }
+
+  % ------------------------------------------------------------ column headers
+  \node[hdr] at ({\xs + \ws/2}, 1.17) {module slot};
+  \foreach \x/\w/\t in {\xs/\ws/{\texttt{sshd+0xe1f90}}, \xl/\wl/{length},
+      \xn/\wn/{next pointer}, \xv/\wv/{session value}, \xh/\wh/{shared value}}
+    \node[hdr] at ({\x + \w/2}, 0.8) {\t};
+
+  % ------------------------------------------------------------ how the columns are aligned
+  \draw[md brace] (\xs, 1.7) -- ({\xs + \ws}, 1.7)
+    node[midway, above=4pt, md tiny] {\texttt{module\_relative}:\\same module and offset};
+  \draw[md brace] (\xl, 1.7) -- ({\xh + \wh}, 1.7)
+    node[midway, above=4pt, md tiny]
+    {pointer propagation: the three targets are paired as one session object,\\
+     at a different address in each process, so their fields line up};
+
+  % ------------------------------------------------------------ verdict per column
+  \def\vy{-2.15}
+  \node[verdict] at ({\xs + \ws/2}, \vy) {differs because\\the object moved};
+  \node[verdict] at ({\xl + \wl/2}, \vy) {same in\\all three};
+  \node[verdict] at ({\xn + \wn/2}, \vy) {differs because\\its target moved};
+  \node[verdict] at ({\xv + \wv/2}, \vy) {varies by process\\$\rightarrow$ candidate};
+  \node[verdict] at ({\xh + \wh/2}, \vy) {same in\\all three};
+
+  % ------------------------------------------------------------ callout: the shared value
+  \node[md note, anchor=north east, text width=8.6cm] (note) at ({\xh + \wh}, -3.25)
+    {The shared value is identical in every instance, so a search for differences
+     misses it. The second pass \texttt{per\_process\_long\_term} ranks invariant
+     private regions with high entropy, and it can still find the value.};
+  \draw[md link] ({\xh + \wh/2}, -3.25) -- ({\xh + \wh/2}, -2.88);
+
+  % ------------------------------------------------------------ legend
+  \def\ly{-5.1}
+  \mdLegendItem{0}{\ly}{md invariant}{same in every instance (variance 0)}
+  \mdLegendItem{5.6}{\ly}{md pointer}{pointer word}
+  \mdLegendItem{8.6}{\ly}{md key}{key candidate: varies by process}
+\end{tikzpicture}
+\end{document}
