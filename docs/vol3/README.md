@@ -8,12 +8,15 @@ MemDiver can [generate a Volatility 3 plugin](SYNTHESIS.md) from captures of the
 
 This suite builds on our paper, which introduced the `.msl` format, the N-capture differential and the first synthesized Volatility 3 plugin (gocryptfs): D. Baier, M. Lambertz, "Memory Slice: A Process-Centric Dump Format for Differential Memory Analysis and Volatility 3 Plugin Synthesis," Digital Threats: Research and Practice, 2026. https://doi.org/10.1145/3848418
 
-The suite has two halves:
+The suite supports three workflows.
 
 - **Kernel and process plugins**, written by hand: `linux.dmcrypt`, `linux.wireguard`, `linux.keyring`, `linux.fscrypt`, `linux.ecryptfs`, `memdiver.ssh`, `memdiver.wireguard_go`, `memdiver.page_sharing`, `memdiver.sibling_diff`, `memdiver.extract`, `memdiver.keyscan`, `memdiver.discover`, `memdiver.ssh_hostkeys`, and the layer and inspection plugins for the Memory Slice format (`msl.*`).
-- **Plugin synthesis**: `memdiver vol3 synthesize` writes a single-file plugin that carries its own oracle and runs under stock Volatility 3 with no MemDiver and no crypto library installed.
+- **Synthesize a plugin from known keys.** [`memdiver vol3 synthesize`](SYNTHESIS.md) learns a locator from captures with known keys and writes a single-file plugin with an embedded oracle. The generated plugin runs under stock Volatility 3 with the Python standard library.
+- **Discover keys from memory.** Run `memdiver vol3 discover` or its Volatility 3 counterpart, [`memdiver.discover`](plugins/memdiver_discover.md), on two or more comparable captures of the same program, including captures taken at different times, or on [sibling processes in one full memory image](SIBLINGS.md). Differential analysis and key scanning propose candidates, and memory-only oracles check them without requiring known key values. A proof can establish that a key is live while its role in the program remains unknown.
 
-The [key hunt pipeline](../user_guide/keyfinders.md#key-hunt-pipeline) can emit a plugin from a verified hit. The synthesis workflow above starts with known keys.
+Discovery can also [generate a plugin](SYNTHESIS.md) from the keys it proves. Use `--synthesize NAME` with `memdiver vol3 discover` or `--synthesize-dir DIR` with the Volatility plugin. This route needs [at least three members with a corresponding proven key](POINTER_PATHS.md#how-many-dumps-you-need). Two members teach the locator and a held-out member tests the plugin.
+
+The [key hunt pipeline](../user_guide/keyfinders.md#key-hunt-pipeline) below shares that progression. It compares captures to find candidate regions, checks candidates with an oracle, and can emit a plugin from a verified hit.
 
 :::{figure} ../_static/figures/architecture/pipeline_funnel.svg
 :alt: Captures of the same program go through positional comparison or heap-block matching. Both paths produce candidate regions for oracle verification. The positional path can also broaden the search, run a sweep, or emit a plugin.
@@ -41,6 +44,7 @@ plugins can examine the evidence.
 |---|---|---|---|
 | Does memory contain key material for a mounted encrypted volume? | A Linux RAM image and its kernel profile | `linux.dmcrypt` | Volume key rows with the checks that support each verdict. |
 | Does a process hold AES or ChaCha20 state? | A process `.msl` or a supported full image | `memdiver.keyscan` | Cipher-state matches. The key's role can remain unknown. |
+| Can I find live keys for a program without a dedicated plugin? | Peer `.msl` slices or sibling processes in a supported full image | [`memdiver.discover`](plugins/memdiver_discover.md) | Keys proven by memory-only oracles and a verdict for each group. |
 | Which regions differ between instances of the same program? | A supported full image with comparable processes | `memdiver.sibling_diff` | Ranked candidate regions for further checks. |
 | Do executable bytes in a process differ from the page-cache copy? | A Linux RAM image and its kernel profile | [`memdiver.page_sharing`](plugins/memdiver_page_sharing.md#investigate-changed-code) with `--patched-code` | Changed address ranges, with the file and process coordinates. |
 
