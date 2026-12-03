@@ -26,6 +26,7 @@ PATHISH = re.compile(
 #: Reviewed names that look path-ish but are NOT server READ paths. Each group
 #: states why. Add here only after checking the handler really never opens it.
 NOT_A_PATH = {
+    "validate_isf": "boolean probe option; the separately supplied isf field is the path",
     # modes / flags / numbers / enums / hashes
     "view": "view mode (raw|vas|...)", "anchor_view": "view mode",
     "main_view": "UI view mode", "anchor": "anchor mode literal (dump|slab)",

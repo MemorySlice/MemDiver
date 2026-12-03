@@ -61,6 +61,10 @@ _DEPRECATED_MARKER = ".. deprecated::"
 #: So they stay out of the registry and stay visible here instead.
 EXEMPT_PRODUCERS: FrozenSet[Tuple[str, str]] = frozenset({
     (
+        "memdiver.app.tools_image.image_banner_result",
+        "Reads the profiled kernel banner and its address for the web image view.",
+    ),
+    (
         "memdiver.app.tools_image.image_capture_folder_result",
         "Web capture-folder inventory. The image worker calls it for the capture wizard.",
     ),
@@ -310,6 +314,14 @@ _ORACLE_LIFECYCLE = (
 )
 
 EXEMPT_ROUTES: FrozenSet[Tuple[str, str]] = frozenset({
+    (
+        "image:GET /banner",
+        "Reads the profiled kernel banner for display and hex navigation in the web image view.",
+    ),
+    (
+        "image:POST /hex-target",
+        "Resolves a result's address to a hex-viewer target in the same capture for the web UI.",
+    ),
     (
         "analysis:POST /verify-key/coverage",
         "Calls verify_coverage to preview readable bytes in the web verification form.",

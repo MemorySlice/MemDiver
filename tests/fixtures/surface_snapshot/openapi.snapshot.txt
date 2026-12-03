@@ -435,6 +435,11 @@ param {"in": "query", "name": "passphrase", "required": false, "schema": {"anyOf
 param {"in": "query", "name": "regions", "required": false, "schema": {"anyOf": [{"items": {"type": "string"}, "type": "array"}, {"type": "null"}]}}
 response 200 {"application/json": {"schema": {}}}
 response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## GET /api/image/banner
+operationId: kernel_banner_api_image_banner_get
+param {"in": "query", "name": "view_path", "required": true, "schema": {"type": "string"}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
 ## POST /api/image/capture-folder
 operationId: capture_folder_api_image_capture_folder_post
 body {"application/json": {"schema": {"$ref": "#/components/schemas/CaptureFolderRequest"}}}
@@ -450,6 +455,11 @@ operationId: extract_process_api_image_extract_process_post
 body {"application/json": {"schema": {"$ref": "#/components/schemas/ExtractRequest"}}}
 response 200 {"application/json": {"schema": {}}}
 response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
+## POST /api/image/hex-target
+operationId: image_hex_target_api_image_hex_target_post
+body {"application/json": {"schema": {"$ref": "#/components/schemas/ImageHexTargetRequest"}}}
+response 200 {"application/json": {"schema": {}}}
+response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
 ## POST /api/image/open-view
 operationId: open_view_api_image_open_view_post
 body {"application/json": {"schema": {"$ref": "#/components/schemas/OpenViewRequest"}}}
@@ -460,6 +470,7 @@ operationId: probe_image_api_image_probe_get
 param {"in": "query", "name": "banners", "required": false, "schema": {"default": false, "type": "boolean"}}
 param {"in": "query", "name": "image_path", "required": true, "schema": {"type": "string"}}
 param {"in": "query", "name": "isf", "required": false, "schema": {"anyOf": [{"type": "string"}, {"type": "null"}]}}
+param {"in": "query", "name": "validate_isf", "required": false, "schema": {"default": false, "type": "boolean"}}
 response 200 {"application/json": {"schema": {}}}
 response 422 {"application/json": {"schema": {"$ref": "#/components/schemas/HTTPValidationError"}}}
 ## GET /api/image/processes
@@ -2087,6 +2098,14 @@ prop threshold: {"maximum": 16256.25, "minimum": 0.0, "type": "number"}
 required: ["kind"]
 prop kind: {"enum": ["preflight", "target_missing", "target_ambiguous", "profile_mismatch", "no_pages", "coverage_unknown", "source_changed", "extraction_failed"], "type": "string"}
 prop message: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+## schema ImageHexTargetRequest
+required: ["address", "space", "view_path"]
+prop address: {"maxLength": 18, "type": "string"}
+prop capture_id: {"anyOf": [{"type": "string"}, {"type": "null"}]}
+prop length: {"default": 1, "maximum": 1024.0, "minimum": 1.0, "type": "integer"}
+prop pid: {"anyOf": [{"exclusiveMaximum": 2147483648.0, "minimum": 0.0, "type": "integer"}, {"type": "null"}]}
+prop space: {"enum": ["physical", "kernel_va", "process_va"], "type": "string"}
+prop view_path: {"type": "string"}
 ## schema ImportPathRequest
 required: ["path"]
 prop decrypt_output: {"default": false, "type": "boolean"}
