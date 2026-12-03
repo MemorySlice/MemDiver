@@ -576,7 +576,9 @@ def _preview_msl(path: Path, fmt: str,
     notes = []
     with MslReader(path, **(key_material or {})) as reader:
         status = reader.tag_status
-        if status is TagStatus.CORRUPTED:
+        if reader.backend_hint:
+            notes.append(f"{reader.backend_hint}; regions unavailable")
+        elif status is TagStatus.CORRUPTED:
             notes.append("encrypted container: decryption failed (wrong key "
                          "material or tampered file); regions unavailable")
         elif status not in (TagStatus.NOT_ENCRYPTED, TagStatus.VALID):

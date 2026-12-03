@@ -604,7 +604,8 @@ def _open_memdiver_slice(path: str, **key_material: Optional[bytes]) -> MslSlice
         source.close()
         error = (MslLockedException if status.tag_status == TagStatus.MISSING_KEY
                  else MslLayerException)
-        raise error(name, f"{name}: {status.hint}; {_LOCKED_REMEDY}")
+        hint = status.hint if status.backend_blocked else f"{status.hint}; {_LOCKED_REMEDY}"
+        raise error(name, f"{name}: {hint}")
     return _serveable(name, source)
 
 

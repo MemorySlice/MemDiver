@@ -492,7 +492,7 @@ export const probeTagStatusWithKey = (
   mslPath: string,
   secret: { passphrase?: string; key_hex?: string; kem_key_hex?: string },
 ) =>
-  request<{ tag_status: TagStatus }>("/api/inspect/tag-status", {
+  request<{ tag_status: TagStatus; backend_hint?: string }>("/api/inspect/tag-status", {
     method: "POST",
     body: JSON.stringify({ msl_path: mslPath, ...secret }),
   });

@@ -443,8 +443,8 @@ def probe_tag_status_with_key(
 ):
     """Read the tag status using the supplied key material.
 
-    Use an uncached reader. Report a cryptographic error as
-    ``corrupted``. Invalid hex returns HTTP 400.
+    Use an uncached reader and include an optional provider diagnostic.
+    Invalid hex returns HTTP 400.
     """
     from memdiver.msl.enums import TagStatus
     from memdiver.msl.reader import MslReader
@@ -462,7 +462,10 @@ def probe_tag_status_with_key(
     try:
         with MslReader(path, key=key, passphrase=passphrase,
                        kem_private_key=kem_private) as reader:
-            return {"tag_status": reader.tag_status.value}
+            result = {"tag_status": reader.tag_status.value}
+            if reader.backend_hint:
+                result["backend_hint"] = reader.backend_hint
+            return result
     except (MslAuthError, MslCryptoError):
         return {"tag_status": TagStatus.CORRUPTED.value}
 

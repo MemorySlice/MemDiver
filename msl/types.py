@@ -35,6 +35,10 @@ class MslAuthError(ValueError):
 class MslCryptoError(ValueError):
     """Raised when a cipher/KDF/KEM is unsupported or its backing library is absent."""
 
+class MslCryptoBackendError(MslCryptoError):
+    """A cryptographic provider is unavailable or failed during an operation."""
+
+
 # -- File and Block Headers --
 
 @dataclass(frozen=True)

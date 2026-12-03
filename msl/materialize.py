@@ -556,6 +556,9 @@ def require_decrypted(reader, name: str) -> None:
     status = reader.tag_status
     if status in (TagStatus.NOT_ENCRYPTED, TagStatus.VALID):
         return
+    if reader.backend_hint:
+        raise ValueError(f"cannot materialize encrypted .msl {name}: decryption failed "
+                         f"({reader.backend_hint}); import without materialize to stage it verbatim")
     if status is TagStatus.CORRUPTED:
         raise ValueError(
             f"cannot materialize encrypted .msl {name}: decryption failed "

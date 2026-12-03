@@ -78,7 +78,7 @@ The base installation includes the web UI, CLI, Python library, MCP server, and 
 
 Install `capture` and `marimo` in separate environments because their WebSocket dependencies conflict. The `all` extra contains Marimo and does not include `capture` or `image`.
 
-Some features also need native tools: the LLDB capture backend requires an operating-system installation of LLDB, and ML-KEM/hybrid `.msl` encryption requires CMake and a C compiler to build liboqs on first use.
+Some features also need native tools: the LLDB capture backend requires an operating-system installation of LLDB, and ML-KEM/hybrid `.msl` encryption requires a compatible native liboqs library. If one is already installed, no first-use build is needed. Otherwise the Python binding can download and build it using Git, CMake, and a C compiler.
 
 [Choose a quickstart →](https://memoryslice.github.io/MemDiver/quickstart/index.html)
 

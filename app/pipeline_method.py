@@ -190,6 +190,8 @@ def _reason_text(code: str, params: Mapping[str, Any]) -> str:
             return _LIST_SEPARATORS.get(name, ", ").join(map(str, value))
         return "unknown" if value is None else str(value)
 
+    if code == REASON_ENCRYPTED and params.get("backend_hint"):
+        return f'{params["dump"]}: {params["backend_hint"]}'
     return _REASON_TEXT[code].format(**{k: word(k, v) for k, v in params.items()})
 
 
@@ -277,6 +279,8 @@ def _probe_dump(path: str, *, full: bool,
             if row["format"] != "msl":
                 return row
             row["tag_status"] = _tag_status(source)
+            if getattr(source, "backend_hint", None):
+                row["backend_hint"] = source.backend_hint
             row["os"] = platform_of(source).os
             if row["os"] == "windows":
                 return _windows_facts(row, source)
@@ -415,6 +419,14 @@ def _scudo(dumps: List[Dict[str, Any]]) -> Dict[str, Any]:
     return _choice(METHOD_SCUDO, REASON_SCUDO, dumps, os=reference["os"])
 
 
+def _encrypted_choice(dump: str, dumps: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
+    reference = dumps[0]
+    params = {"dump": dump, "tag_status": reference["tag_status"]}
+    if reference.get("backend_hint"):
+        params["backend_hint"] = reference["backend_hint"]
+    return _choice(METHOD_POSITIONAL, REASON_ENCRYPTED, dumps, **params)
+
+
 def _heap_method(paths: Sequence[str], reference: Dict[str, Any],
                  key_material: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
     """Go heap, then Scudo, then positional for a non-Windows ``.msl`` reference."""
@@ -422,8 +434,7 @@ def _heap_method(paths: Sequence[str], reference: Dict[str, Any],
                            for p in paths[1:]]
     name = Path(paths[0]).name
     if not _readable(reference):
-        return _choice(METHOD_POSITIONAL, REASON_ENCRYPTED, dumps,
-                       dump=name, tag_status=reference["tag_status"])
+        return _encrypted_choice(name, dumps)
     if reference.get("allocator") == "golang":
         return _go(dumps)
     if reference.get("scudo_primary"):
@@ -451,8 +462,7 @@ def detect_pipeline_method(dump_paths: Sequence[str], *,
         dumps = [reference] + [_dump_probe(p, full=False, key_material=key_material)
                                for p in paths[1:]]
         if not _readable(reference):
-            return _choice(METHOD_POSITIONAL, REASON_ENCRYPTED, dumps,
-                           dump=Path(paths[0]).name, tag_status=reference["tag_status"])
+            return _encrypted_choice(Path(paths[0]).name, dumps)
         return _windows(dumps)
     if reference["format"] != "msl":
         name = Path(paths[0]).name

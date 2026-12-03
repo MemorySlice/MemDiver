@@ -72,7 +72,7 @@ def present_inspect_mcp(result) -> dict:
     """Return the result payload or a locked-capture diagnostic."""
     key = result.status.key
     if not key.decrypted:
-        message = f"{key.hint}; {_KEY_PARAMS_HINT}"
+        message = key.hint if key.backend_blocked else f"{key.hint}; {_KEY_PARAMS_HINT}"
         return {"error": message, "tag_status": key.tag_status.value}
     return result.payload
 

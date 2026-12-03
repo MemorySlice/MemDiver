@@ -1501,7 +1501,9 @@ def import_msl_passthrough(
             )
             regions_written = 0
             key_hints_written = 0
-            if key_material and reader.tag_status is TagStatus.CORRUPTED:
+            if reader.backend_hint:
+                warnings.append(reader.backend_hint)
+            elif key_material and reader.tag_status is TagStatus.CORRUPTED:
                 warnings.append(_WRONG_KEY_WARNING)
         if decrypt_output and reader.file_header.encrypted:
             warnings.append(_DECRYPT_OUTPUT_IGNORED)

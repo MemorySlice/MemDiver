@@ -47,6 +47,9 @@ function paramText(name: string, value: unknown, t: TFunction): string {
 
 export function methodReasonText(reason: MethodReason, t: TFunction): string | null {
   const fallback = reason.fallback || null;
+  if (reason.code === "method.encrypted" && typeof reason.params?.backend_hint === "string") {
+    return fallback ?? reason.params.backend_hint;
+  }
   const sentence = reason.code ? reasonSentence(reason.code, t) : null;
   if (!reason.code || sentence === null) return fallback;
   const params = reason.params ?? {};

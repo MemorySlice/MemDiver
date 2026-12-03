@@ -48,10 +48,11 @@ def _case(name: str):
                 {"passphrase": b"pw"})
     return _kem_case({"x25519": KeyEncap.X25519,
                       "mlkem768": KeyEncap.ML_KEM_768,
+                      "mlkem1024": KeyEncap.ML_KEM_1024,
                       "hybrid": KeyEncap.X25519_ML_KEM_768}[name])
 
 
-CASES = ["raw", "raw-xchacha", "passphrase", "x25519", "mlkem768", "hybrid"]
+CASES = ["raw", "raw-xchacha", "passphrase", "x25519", "mlkem768", "mlkem1024", "hybrid"]
 
 
 def _eoc_hash_ok(reader) -> bool:

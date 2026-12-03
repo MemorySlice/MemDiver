@@ -71,7 +71,7 @@ Use the table to check requirements for native tools and libraries.
 
 | Capability | Needs |
 | --- | --- |
-| ML-KEM / hybrid MSL encryption | the **liboqs C library**. `liboqs-python` builds it into `~/_oqs` on first use, so **cmake + a C compiler** must be present. Without them, ML-KEM reports unavailable and only `KeyEncap=None` and X25519 are offered. |
+| ML-KEM / hybrid MSL encryption | the **liboqs C library**. Use a preinstalled liboqs 0.11.0 or later with the requested mechanism enabled. If no library is found, `liboqs-python` can download and build it into `~/_oqs` using Git, CMake, and a C compiler. |
 | `memdiver experiment` (Frida) | The `capture` extra and permission to attach to the target process. |
 | `memdiver experiment` (LLDB) | **LLDB from your OS** — Xcode Command Line Tools on macOS, `apt install lldb` on Debian/Ubuntu. |
 

@@ -136,3 +136,21 @@ def test_bad_key_encoding_is_400(client, encrypted_msl):
         params={"msl_path": path, "key_hex": "nothex!!"},
     )
     assert resp.status_code == 400
+
+def test_tag_status_distinguishes_kem_provider_failure(client, mlkem_capture, disable_mlkem768):
+    out, key_path = mlkem_capture
+    private = key_path.read_bytes()
+    _, wrong = crypto.kem_generate_keypair(KeyEncap.ML_KEM_768)
+
+    def probe(**kwargs):
+        response = client.post("/api/inspect/tag-status", json={"msl_path": str(out), **kwargs})
+        assert response.status_code == 200
+        return response.json()
+
+    assert probe(kem_key_hex=private.hex()) == {"tag_status": "valid"}
+    assert probe(kem_key_hex=wrong.hex()) == {"tag_status": "corrupted"}
+    disable_mlkem768()
+    assert probe() == {"tag_status": "missing_key"}
+    blocked = probe(kem_key_hex=private.hex())
+    assert blocked["tag_status"] == "missing_key"
+    assert "does not enable 'ML-KEM-768'" in blocked["backend_hint"]

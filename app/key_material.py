@@ -164,6 +164,7 @@ class ProbedKey(NamedTuple):
     """Hold the tag status from a key probe."""
 
     tag_status: object
+    backend_hint: Optional[str] = None
 
 
 def probe_dump_key(path: object, km: dict) -> ProbedKey:
@@ -175,8 +176,9 @@ def probe_dump_key(path: object, km: dict) -> ProbedKey:
     """
     from memdiver.core.dump_source import MslDumpSource, open_dump
     from memdiver.msl.enums import TagStatus
-    from memdiver.msl.reader import probe_key
+    from memdiver.msl.reader import MslReader
 
     if not isinstance(open_dump(Path(str(path)), **km), MslDumpSource):
         return ProbedKey(TagStatus.NOT_ENCRYPTED)
-    return ProbedKey(probe_key(Path(str(path)), **km))
+    reader = MslReader(Path(str(path)), **km)
+    return ProbedKey(reader.probe_key(), reader.backend_hint)

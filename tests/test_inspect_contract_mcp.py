@@ -203,3 +203,14 @@ def test_mcp_search_bytes_invalid_needle_is_an_error_dict_not_a_raise(
         dump_path=token_dump, pattern_hex="4142", pattern_format="utf16"))
     assert "error" in res, res
     assert "utf16le" in res["error"]
+
+
+def test_mcp_inspect_reports_kem_provider_blocker(session, mlkem_capture, disable_mlkem768):
+    path, key_path = mlkem_capture
+    args = (tools_inspect.get_session_info, session, str(path))
+    assert _mcp(*args, kem_key_file=str(key_path))["region_count"] == 1
+    disable_mlkem768()
+    result = _mcp(*args, kem_key_file=str(key_path))
+    assert result["tag_status"] == "missing_key"
+    assert "does not enable 'ML-KEM-768'" in result["error"]
+    assert "supply" not in result["error"]

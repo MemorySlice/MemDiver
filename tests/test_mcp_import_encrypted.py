@@ -144,3 +144,24 @@ def test_preview_import_reports_platform_and_runtime_fields(src, key_file):
                   "runtime_bytes"):
         assert field in result, field
     assert all("name" in region for region in result["regions"])
+
+
+def test_import_preserves_kem_blocker_and_stages_verbatim(
+        tmp_path, mlkem_capture, disable_mlkem768):
+    path, key_path = mlkem_capture
+    session = ToolSession()
+    disable_mlkem768()
+
+    preview = tools.preview_import(session, str(path), kem_key_file=str(key_path))
+    assert preview["encrypted"] and not preview["decrypted"]
+    assert any("does not enable 'ML-KEM-768'" in note for note in preview["notes"])
+
+    out = tmp_path / "staged.msl"
+    result = tools.import_dump(session, str(path), str(out), kem_key_file=str(key_path))
+    assert any("does not enable 'ML-KEM-768'" in warning for warning in result["warnings"])
+    assert out.read_bytes() == path.read_bytes()
+
+    with pytest.raises(CapabilityError, match="does not enable 'ML-KEM-768'") as exc:
+        tools.import_dump(session, str(path), str(tmp_path / "subset.msl"),
+                          selection="heap", materialize=True, kem_key_file=str(key_path))
+    assert exc.value.category is ErrorCategory.PRECONDITION

@@ -306,7 +306,11 @@ def build_case(
         variance=variance.astype(np.float64),
         reference_data=reference_data,
         num_dumps=num_dumps,
-        reduce_kwargs={"entropy_threshold": entropy_threshold},
+        # Pin a positive floor so the benchmark always exercises both passes.
+        reduce_kwargs={
+            "entropy_threshold": entropy_threshold,
+            "min_variance": auto_floor.DEFAULT_FLOOR,
+        },
         key_sizes=(key_size,),
         stride=1,
     )

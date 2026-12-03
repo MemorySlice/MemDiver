@@ -68,12 +68,16 @@ class KeyStatus:
     tag_status: TagStatus = TagStatus.NOT_ENCRYPTED
     decrypted: bool = True
     hint: Optional[str] = None
+    backend_blocked: bool = False
 
     @classmethod
     def from_source(cls, reader_or_source: Any) -> "KeyStatus":
         """Read the tag status, using the unencrypted state when the attribute is absent."""
-        return cls.from_tag_status(
-            getattr(reader_or_source, "tag_status", TagStatus.NOT_ENCRYPTED))
+        status = getattr(reader_or_source, "tag_status", TagStatus.NOT_ENCRYPTED)
+        backend_hint = getattr(reader_or_source, "backend_hint", None)
+        if backend_hint and status == TagStatus.MISSING_KEY:
+            return cls(status, decrypted=False, hint=backend_hint, backend_blocked=True)
+        return cls.from_tag_status(status)
 
     @classmethod
     def from_tag_status(cls, status: TagStatus) -> "KeyStatus":

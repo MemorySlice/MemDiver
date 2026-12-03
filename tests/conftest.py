@@ -11,6 +11,7 @@
 """
 from __future__ import annotations
 
+import os
 import socket
 import subprocess
 import sys
@@ -299,3 +300,53 @@ def _sandbox_without_implicit_temp_root(monkeypatch):
 
     monkeypatch.setattr(path_sandbox, "temp_roots", lambda: [])
     yield
+
+
+@pytest.fixture(scope="session", autouse=True)
+def require_configured_liboqs():
+    expected = os.environ.get("MEMDIVER_TEST_LIBOQS_VERSION")
+    if expected is None:
+        return
+    from memdiver.msl.crypto import kem_is_available, kem_unavailable_hint
+    from memdiver.msl.enums import KeyEncap
+
+    for mech in (KeyEncap.ML_KEM_768, KeyEncap.ML_KEM_1024, KeyEncap.X25519_ML_KEM_768):
+        if not kem_is_available(mech):
+            pytest.fail(f"{mech.name}: {kem_unavailable_hint(mech)}")
+    import oqs
+    assert oqs.oqs_version() == expected
+
+
+@pytest.fixture
+def mlkem_capture(tmp_path):
+    """Build a real encrypted capture before replacing the provider in adapter tests."""
+    from memdiver.msl import crypto
+    from memdiver.msl.enums import KeyEncap
+    from memdiver.msl.writer import MslEncryptionConfig, MslWriter
+
+    mech = KeyEncap.ML_KEM_768
+    if not crypto.kem_is_available(mech):
+        pytest.skip("native ML-KEM-768 unavailable")
+    public, private = crypto.kem_generate_keypair(mech)
+    path = tmp_path / "mlkem.msl"
+    writer = MslWriter(path, pid=7, encryption=MslEncryptionConfig(
+        key_encap=mech, recipient_public=public))
+    writer.add_memory_region(0x1000, b"\xab" * 4096)
+    writer.add_end_of_capture()
+    writer.write()
+    key_path = tmp_path / "private.key"
+    key_path.write_bytes(private)
+    return path, key_path
+
+
+@pytest.fixture
+def disable_mlkem768(monkeypatch):
+    from types import SimpleNamespace
+
+    def disable():
+        monkeypatch.setitem(sys.modules, "oqs", SimpleNamespace(
+            oqs_version=lambda: "0.16.0",
+            get_enabled_kem_mechanisms=lambda: ("ML-KEM-1024",),
+        ))
+
+    return disable

@@ -16,6 +16,7 @@ export interface DumpEntry {
    */
   sameProcess: boolean;
   tagStatus?: TagStatus;
+  backendHint?: string;
   keyMaterial?: KeyMaterial;
   /**
    * The file backing this dump could not be found on disk.
@@ -462,13 +463,14 @@ export const useDumpStore = create<DumpState>((set, get) => ({
   unlockTagStatus: async (id, secret) => {
     const dump = get().dumps.find((d) => d.id === id);
     if (!dump) throw new Error("Dump not found");
-    const { tag_status } = await probeTagStatusWithKey(dump.path, secret);
+    const { tag_status, backend_hint } = await probeTagStatusWithKey(dump.path, secret);
     set((state) => ({
       dumps: state.dumps.map((d) =>
         d.id === id
           ? {
               ...d,
               tagStatus: tag_status,
+              backendHint: backend_hint,
               // Remember the unlocking key only when it actually worked.
               keyMaterial: tag_status === "valid" ? secret : d.keyMaterial,
             }

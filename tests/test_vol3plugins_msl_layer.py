@@ -637,3 +637,12 @@ def test_both_layers_expose_the_shared_reader(plain_slice):
     vas = _vas_layer(ctx, top)
     assert top.reader is vas.reader is msl_layer.reader_for(str(path))
     assert top.reader.file_header.pid == 4242
+
+
+def test_full_volatility_reports_kem_provider_blocker(mlkem_capture, disable_mlkem768):
+    path, key_path = mlkem_capture
+    assert _construct(path, kem_key_file=str(key_path)).read(0x1000, 4) == b"\xab" * 4
+    msl_layer.close_slices()
+    disable_mlkem768()
+    with pytest.raises(msl_layer.MslLayerException, match="does not enable 'ML-KEM-768'"):
+        _construct(path, kem_key_file=str(key_path))

@@ -261,7 +261,8 @@ def _warn_tag_status(source) -> None:
         print("memdiver: ERROR — AEAD verification FAILED (wrong key or tampered file)",
               file=sys.stderr)
     elif status == TagStatus.MISSING_KEY:
-        print(f"memdiver: ERROR — dump is encrypted; {_KEY_FLAGS_HINT}",
+        hint = getattr(source, "backend_hint", None) or f"dump is encrypted; {_KEY_FLAGS_HINT}"
+        print(f"memdiver: ERROR — {hint}",
               file=sys.stderr)
 
 

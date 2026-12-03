@@ -32,7 +32,7 @@ from .enums import (BLOCK_HEADER_SIZE, BLOCK_MAGIC, ENC_EXT_OFFSET,
                     BlockFlag, BlockType, EncAlgo, Endianness, KdfType, KeyEncap,
                     TagStatus)
 from .types import (ExtensionSegment, MslAuthError, MslBlockHeader,
-                    MslConnectionTable, MslConnectivityTable, MslCryptoError,
+                    MslConnectionTable, MslConnectivityTable, MslCryptoBackendError, MslCryptoError,
                     MslEncryptionParams, MslEndOfCapture, MslEndOfExtension,
                     MslFileHeader,
                     MslHandleTable, MslImportProvenance, MslKeyHint,
@@ -220,6 +220,7 @@ class MslReader:
         # tag-verified decrypt; wiped on close. See _rewrap_material().
         self._rewrap: Optional[RewrapMaterial] = None
         self.tag_status: TagStatus = TagStatus.NOT_ENCRYPTED
+        self.backend_hint: Optional[str] = None
         # First byte after the primary AEAD tag (spec 1.1.1 §10.2), set once
         # the tag verifies: where sealed extension segments (§10.8) and then
         # trailing data begin. None for plaintext / unverified files.
@@ -263,6 +264,7 @@ class MslReader:
         For an encrypted capture with key material, verify the authentication
         tag before opening the decrypted stream.
         """
+        self.backend_hint = None
         self._map_file()
         if self._file_header.encrypted:
             self._setup_decryption()  # sets tag_status, _plaintext, _buf
@@ -294,6 +296,7 @@ class MslReader:
         """
         if self._mmap is not None:
             return self.tag_status
+        self.backend_hint = None
         try:
             self._map_file()
             if not self._file_header.encrypted:
@@ -304,7 +307,7 @@ class MslReader:
             try:
                 self._probe_block0(ep, kem_ct)
             except ValueError as exc:
-                return self._failure_status(exc)
+                return self._record_decryption_failure(exc)
             return TagStatus.VALID
         finally:
             self.close()
@@ -512,7 +515,7 @@ class MslReader:
         # _failure_status tells them apart. On any failure path no plaintext
         # is exposed (_buf/_plaintext stay None).
         except ValueError as exc:
-            self.tag_status = self._failure_status(exc)
+            self.tag_status = self._record_decryption_failure(exc)
             self._drop_decryption_state()
 
     def _read_enc_header(self) -> Tuple[MslEncryptionParams, bytes]:
@@ -532,6 +535,11 @@ class MslReader:
         ep = self._parse_enc_extension()
         self._enc_params = ep
         return ep, bytes(self._mmap[hs:hs + ep.kem_ct_len])
+
+    def _record_decryption_failure(self, exc: ValueError) -> TagStatus:
+        if isinstance(exc, MslCryptoBackendError):
+            self.backend_hint = str(exc)
+        return self._failure_status(exc)
 
     @staticmethod
     def _failure_status(exc: ValueError) -> TagStatus:

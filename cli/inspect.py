@@ -62,7 +62,7 @@ def present_inspect_cli(result) -> tuple[dict, int, str | None]:
     """
     key = result.status.key
     if not key.decrypted:
-        message = f"{key.hint}; {_KEY_FLAGS_HINT}"
+        message = key.hint if key.backend_blocked else f"{key.hint}; {_KEY_FLAGS_HINT}"
         return {"error": message, "tag_status": key.tag_status.value}, 1, message
     return result.payload, 0, None
 

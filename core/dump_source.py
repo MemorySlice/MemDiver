@@ -727,6 +727,10 @@ class MslDumpSource:
         self._dense_index_cache = None
 
     @property
+    def backend_hint(self) -> Optional[str]:
+        return getattr(self._reader, "backend_hint", None)
+
+    @property
     def tag_status(self):
         """AEAD tag-verification status of the underlying reader (spec §10).
         TagStatus.NOT_ENCRYPTED for plaintext files."""

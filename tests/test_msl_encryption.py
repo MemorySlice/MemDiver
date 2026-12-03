@@ -232,13 +232,15 @@ def test_encrypt_with_pointer_graph_segment(tmp_path):
 
 # -- ML-KEM / hybrid (skip-gated on liboqs-python) --
 
-@pytest.mark.skipif(not crypto.kem_is_available(KeyEncap.X25519_ML_KEM_768),
-                    reason="hybrid requires cryptography + liboqs-python ([crypto])")
-def test_encrypt_hybrid_kem_roundtrip(tmp_path):
-    pub, priv = crypto.kem_generate_keypair(KeyEncap.X25519_ML_KEM_768)
-    out = tmp_path / "hybrid.msl"
-    cfg = MslEncryptionConfig(key_encap=KeyEncap.X25519_ML_KEM_768,
-                              recipient_public=pub)
+@pytest.mark.parametrize("mech", [
+    KeyEncap.ML_KEM_768, KeyEncap.ML_KEM_1024, KeyEncap.X25519_ML_KEM_768,
+])
+def test_encrypt_post_quantum_roundtrip(tmp_path, mech):
+    if not crypto.kem_is_available(mech):
+        pytest.skip(f"{mech.name} unavailable")
+    pub, priv = crypto.kem_generate_keypair(mech)
+    out = tmp_path / "encrypted.msl"
+    cfg = MslEncryptionConfig(key_encap=mech, recipient_public=pub)
     _write_encrypted(out, cfg)
     with MslReader(out, kem_private_key=priv) as reader:
         assert reader.tag_status == TagStatus.VALID
@@ -380,16 +382,17 @@ def test_cli_gen_kem_key_x25519(tmp_path):
     assert len(priv.read_bytes()) == 32
 
 
-def test_cli_gen_kem_key_parser_accepts_all_mechanisms():
+@pytest.mark.parametrize("mechanism", ["X25519", "ML-KEM-768", "ML-KEM-1024", "X25519+ML-KEM-768"])
+def test_cli_gen_kem_key_parser_accepts_all_mechanisms(mechanism):
     from memdiver.cli import _build_parser
     parser = _build_parser()
-    ns = parser.parse_args(["gen-kem-key", "--mechanism", "X25519+ML-KEM-768",
+    ns = parser.parse_args(["gen-kem-key", "--mechanism", mechanism,
                             "--public-out", "p.bin", "--private-out", "s.bin"])
-    assert ns.mechanism == "X25519+ML-KEM-768"
+    assert ns.mechanism == mechanism
     assert ns.public_out == "p.bin" and ns.private_out == "s.bin"
 
 
-@pytest.mark.parametrize("mechanism", ["ML-KEM-768", "X25519+ML-KEM-768"])
+@pytest.mark.parametrize("mechanism", ["ML-KEM-768", "ML-KEM-1024", "X25519+ML-KEM-768"])
 def test_cli_gen_kem_key_unavailable_mechanism(tmp_path, capsys, monkeypatch, mechanism):
     import argparse
     import sys
@@ -399,20 +402,22 @@ def test_cli_gen_kem_key_unavailable_mechanism(tmp_path, capsys, monkeypatch, me
     if mechanism.startswith("X25519") and not crypto.kem_is_available(KeyEncap.X25519):
         pytest.skip("cryptography unavailable")
     monkeypatch.setitem(sys.modules, "oqs", SimpleNamespace(
-        get_enabled_kem_mechanisms=lambda: ("ML-KEM-1024",),
+        oqs_version=lambda: "0.16.0",
+        get_enabled_kem_mechanisms=lambda: ("Kyber768",),
     ))
     pub, priv = tmp_path / "p", tmp_path / "s"
     rc = _cmd_gen_kem_key(argparse.Namespace(
         mechanism=mechanism, public_out=str(pub), private_out=str(priv), verbose=False))
     assert rc == 1
-    assert "installed liboqs does not enable 'ML-KEM-768'" in capsys.readouterr().err
+    name = mechanism.split("+")[-1]
+    assert f"installed liboqs does not enable {name!r}" in capsys.readouterr().err
     assert not pub.exists()
     assert not priv.exists()
 
 
-@pytest.mark.skipif(not crypto.kem_is_available(KeyEncap.X25519_ML_KEM_768),
-                    reason="hybrid requires cryptography + liboqs-python ([crypto])")
 def test_cli_gen_kem_key_hybrid_roundtrip(tmp_path):
+    if not crypto.kem_is_available(KeyEncap.X25519_ML_KEM_768):
+        pytest.skip("hybrid requires X25519 and compatible native liboqs")
     """Decrypt an MSL capture with the hybrid key pair from the CLI."""
     import argparse
     from memdiver.cli import _cmd_gen_kem_key
@@ -431,3 +436,31 @@ def test_cli_gen_kem_key_hybrid_roundtrip(tmp_path):
         offset = source.va_to_vas_offset(_REGION_BASE)
         assert offset is not None
         assert source.read_range(offset, len(_REGION_DATA), view="vas") == _REGION_DATA
+
+
+def test_cli_and_pipeline_surface_kem_blocker(
+        mlkem_capture, disable_mlkem768, monkeypatch, capsys):
+    import sys
+
+    from memdiver.app.pipeline_method import detect_pipeline_method
+    from memdiver.cli.main import main
+
+    path, key_path = mlkem_capture
+    monkeypatch.setattr(sys, "argv", [
+        "memdiver", "inspect", "session-info", str(path), "--kem-key-file", str(key_path),
+    ])
+    with pytest.raises(SystemExit) as result:
+        main()
+    assert result.value.code == 0
+    capsys.readouterr()
+
+    disable_mlkem768()
+    with pytest.raises(SystemExit) as result:
+        main()
+    assert result.value.code == 1
+    error = capsys.readouterr().err
+    assert "does not enable 'ML-KEM-768'" in error
+    assert "supply --key-file" not in error
+    suggestion = detect_pipeline_method(
+        [str(path), str(path)], key_material={"kem_private_key": key_path.read_bytes()})
+    assert "does not enable 'ML-KEM-768'" in suggestion["reason"]

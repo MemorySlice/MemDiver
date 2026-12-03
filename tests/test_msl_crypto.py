@@ -143,17 +143,19 @@ def test_mlkem_kem_roundtrip(mech, ciphertext_size):
 def test_mlkem_capability_matches_operations(monkeypatch, enabled):
     constructor = MagicMock()
     kem = constructor.return_value.__enter__.return_value
-    kem.generate_keypair.return_value = b"public"
-    kem.export_secret_key.return_value = b"private"
-    kem.encap_secret.return_value = (b"ciphertext", b"secret")
     kem.decap_secret.return_value = b"secret"
     monkeypatch.setitem(sys.modules, "oqs", SimpleNamespace(
-        get_enabled_kem_mechanisms=lambda: enabled, KeyEncapsulation=constructor,
+        oqs_version=lambda: "0.16.0", get_enabled_kem_mechanisms=lambda: enabled, KeyEncapsulation=constructor,
     ))
 
     for mech, name in [(KeyEncap.ML_KEM_768, "ML-KEM-768"),
                        (KeyEncap.ML_KEM_1024, "ML-KEM-1024")]:
         constructor.reset_mock()
+        params = crypto._MLKEM_PARAMS[mech]
+        public, private, ct = (bytes(params[field]) for field in ("pk", "sk", "ct"))
+        kem.generate_keypair.return_value = public
+        kem.export_secret_key.return_value = private
+        kem.encap_secret.return_value = (ct, b"secret")
         assert crypto.kem_is_available(mech) == (name in enabled)
         if name in enabled:
             pub, priv = crypto.kem_generate_keypair(mech)
@@ -163,8 +165,8 @@ def test_mlkem_capability_matches_operations(monkeypatch, enabled):
         else:
             for operation, args in [
                 (crypto.kem_generate_keypair, ()),
-                (crypto.kem_encapsulate, (b"public",)),
-                (crypto.kem_decapsulate, (b"private", b"ciphertext")),
+                (crypto.kem_encapsulate, (public,)),
+                (crypto.kem_decapsulate, (private, ct)),
             ]:
                 with pytest.raises(MslCryptoError, match=f"does not enable '{name}'"):
                     operation(mech, *args)
@@ -206,9 +208,9 @@ def test_mlkem_provider_failure(monkeypatch, failure):
     assert exc.value.__cause__ is error
 
 
-@pytest.mark.skipif(not crypto.kem_is_available(KeyEncap.X25519_ML_KEM_768),
-                    reason="hybrid requires cryptography + liboqs-python")
 def test_hybrid_kem_roundtrip():
+    if not crypto.kem_is_available(KeyEncap.X25519_ML_KEM_768):
+        pytest.skip("hybrid requires X25519 and compatible native liboqs")
     pub, priv = crypto.kem_generate_keypair(KeyEncap.X25519_ML_KEM_768)
     kem_ct, ss_sender = crypto.kem_encapsulate(KeyEncap.X25519_ML_KEM_768, pub)
     ss_recipient = crypto.kem_decapsulate(KeyEncap.X25519_ML_KEM_768, priv, kem_ct)
@@ -271,3 +273,64 @@ def test_cek_x25519_producer_consumer_match():
 def test_unsupported_cipher_raises():
     with pytest.raises(MslCryptoError):
         crypto.aead_encrypt(0x99, b"\x00" * 32, b"\x00" * 12, b"", b"data")
+
+@pytest.mark.parametrize(("mech", "name", "digest"), [
+    (KeyEncap.ML_KEM_768, "ML-KEM-768",
+     "0b7934c83125c788995e2ba6bd761e33046b3e40571be53e023309a29f398cc9"),
+    (KeyEncap.ML_KEM_1024, "ML-KEM-1024",
+     "c7b8fa0aa471d5ae18922d6ccad5b31e1d84f92ae723abfd13747018740a8530"),
+])
+def test_mlkem_final_fips_key_generation(mech, name, digest):
+    from hashlib import sha256
+
+    if not crypto.kem_is_available(mech):
+        pytest.skip(f"{name} unavailable")
+    import oqs
+
+    # Expected public-key digests computed independently with cryptography
+    # 50.0.1 ML-KEM from_seed_bytes(bytes(range(64))).
+    with oqs.KeyEncapsulation(name) as kem:
+        assert sha256(kem.generate_keypair_seed(bytes(range(64)))).hexdigest() == digest
+
+
+@pytest.mark.parametrize("mech", [
+    KeyEncap.ML_KEM_768, KeyEncap.ML_KEM_1024, KeyEncap.X25519_ML_KEM_768,
+])
+@pytest.mark.parametrize("delta", [-1, 1])
+def test_mlkem_rejects_malformed_input_before_provider(monkeypatch, mech, delta):
+    hybrid = mech == KeyEncap.X25519_ML_KEM_768
+    params = crypto._MLKEM_PARAMS[KeyEncap.ML_KEM_768 if hybrid else mech]
+    prefix = 32 if hybrid else 0
+    public, private, ct = (params[name] + prefix for name in ("pk", "sk", "ct"))
+    provider = MagicMock(side_effect=AssertionError("unexpected provider import"))
+    monkeypatch.setattr(crypto, "_import_oqs", provider)
+    with pytest.raises(ValueError, match="public key must be exactly"):
+        crypto.kem_encapsulate(mech, bytes(public + delta))
+    with pytest.raises(ValueError, match="private key must be exactly"):
+        crypto.kem_decapsulate(mech, bytes(private + delta), bytes(ct))
+    with pytest.raises(ValueError, match="ciphertext must be exactly"):
+        crypto.kem_decapsulate(mech, bytes(private), bytes(ct + delta))
+    provider.assert_not_called()
+
+
+def test_mlkem_native_failures_are_sanitized(monkeypatch):
+    constructor = MagicMock(side_effect=RuntimeError("provider internals"))
+    monkeypatch.setitem(sys.modules, "oqs", SimpleNamespace(
+        oqs_version=lambda: "0.16.0",
+        get_enabled_kem_mechanisms=lambda: ("ML-KEM-768",),
+        KeyEncapsulation=constructor,
+    ))
+    mech = KeyEncap.ML_KEM_768
+    assert crypto.kem_is_available(mech)
+    with pytest.raises(crypto.MslCryptoBackendError, match="^liboqs ML-KEM-768 key generation failed$"):
+        crypto.kem_generate_keypair(mech)
+
+
+def test_draft_mlkem_names_do_not_count_as_final_fips(monkeypatch):
+    monkeypatch.setitem(sys.modules, "oqs", SimpleNamespace(
+        oqs_version=lambda: "0.10.1",
+        get_enabled_kem_mechanisms=lambda: ("ML-KEM-768", "ML-KEM-1024"),
+    ))
+    assert not crypto.kem_is_available(KeyEncap.ML_KEM_768)
+    with pytest.raises(crypto.MslCryptoBackendError, match="final FIPS 203"):
+        crypto.kem_generate_keypair(KeyEncap.ML_KEM_768)

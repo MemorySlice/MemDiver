@@ -109,7 +109,7 @@ dependencies = [
     #     library into ~/_oqs on FIRST IMPORT, which needs cmake + a compiler --
     #     so a successful pip install does not by itself guarantee ML-KEM works.
     #     The probe in msl/crypto.py degrades cleanly when the build fails. ---
-    "liboqs-python>=0.10",
+    "liboqs-python>=0.16.0.2",
 ]
 
 [project.optional-dependencies]

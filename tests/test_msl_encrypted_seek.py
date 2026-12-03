@@ -42,6 +42,7 @@ def _keying(kind):
             pytest.skip("argon2-cffi not installed")
         return dict(kdf_type=KdfType.ARGON2ID, passphrase=_PASS), dict(passphrase=_PASS)
     mech = {"x25519": KeyEncap.X25519, "mlkem768": KeyEncap.ML_KEM_768,
+            "mlkem1024": KeyEncap.ML_KEM_1024,
             "hybrid": KeyEncap.X25519_ML_KEM_768}[kind]
     if not crypto.kem_is_available(mech):
         pytest.skip(f"{mech.name} not available")
@@ -102,7 +103,7 @@ def no_oneshot(monkeypatch):
 # ----------------------------------------------------------- equivalence
 
 @pytest.mark.parametrize("algo", _CIPHERS, ids=lambda a: a.name)
-@pytest.mark.parametrize("kind", ["raw", "passphrase", "x25519", "mlkem768", "hybrid"])
+@pytest.mark.parametrize("kind", ["raw", "passphrase", "x25519", "mlkem768", "mlkem1024", "hybrid"])
 def test_seek_path_matches_oneshot(tmp_path, monkeypatch, no_oneshot, algo, kind):
     writer_kw, reader_kw = _keying(kind)
     regions = _regions()

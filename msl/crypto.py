@@ -23,7 +23,7 @@ from .enums import (ARGON2ID_MIN_LANES, ARGON2ID_MIN_MEMORY_KIB,
                     ARGON2ID_MIN_TIME, CIPHER_LEN_OFFSET, CIPHER_LEN_SIZE,
                     CIPHER_NONCE_LEN, KEM_CIPHERTEXT_LEN,
                     MSL_CEK_INFO, EncAlgo, KdfType, KeyEncap)
-from .types import MslAuthError, MslCryptoError
+from .types import MslAuthError, MslCryptoBackendError, MslCryptoError
 
 logger = logging.getLogger("memdiver.msl.crypto")
 
@@ -36,10 +36,12 @@ _ARGON2_MISSING = missing_package_message("argon2-cffi (the Argon2id KDF)")
 _LIBOQS_MISSING = native_runtime_message(
     "liboqs", "ML-KEM / hybrid key encapsulation is unavailable")
 
-# ML-KEM key/ciphertext sizes (FIPS 203). Used to slice hybrid blobs.
+# FIPS 203 sizes for validating standalone and hybrid inputs.
 _MLKEM_PARAMS = {
-    KeyEncap.ML_KEM_768: {"alg": "ML-KEM-768", "pk": 1184, "sk": 2400, "ct": 1088},
-    KeyEncap.ML_KEM_1024: {"alg": "ML-KEM-1024", "pk": 1568, "sk": 3168, "ct": 1568},
+    KeyEncap.ML_KEM_768: {"alg": "ML-KEM-768", "pk": 1184, "sk": 2400,
+                         "ct": KEM_CIPHERTEXT_LEN[KeyEncap.ML_KEM_768]},
+    KeyEncap.ML_KEM_1024: {"alg": "ML-KEM-1024", "pk": 1568, "sk": 3168,
+                          "ct": KEM_CIPHERTEXT_LEN[KeyEncap.ML_KEM_1024]},
 }
 _X25519_KEY_LEN = 32
 
@@ -78,7 +80,11 @@ def kem_is_available(mech: KeyEncap) -> bool:
     if mech == KeyEncap.NONE:
         return True
     if mech == KeyEncap.X25519:
-        return _have("cryptography")
+        try:
+            _require_x25519()
+        except MslCryptoBackendError:
+            return False
+        return True
     if mech in _MLKEM_PARAMS:
         try:
             _require_mlkem_alg(_import_oqs(), _MLKEM_PARAMS[mech]["alg"])
@@ -254,19 +260,34 @@ def derive_key_argon2id(passphrase: bytes, salt: bytes,
 
 # ------------------------------------------------------- key encapsulation
 
+def _require_x25519():
+    try:
+        from cryptography.hazmat.backends.openssl.backend import backend
+        from cryptography.hazmat.primitives.asymmetric.x25519 import (
+            X25519PrivateKey, X25519PublicKey)
+        if backend.x25519_supported():
+            return X25519PrivateKey, X25519PublicKey
+    except Exception as exc:
+        raise MslCryptoBackendError(kem_unavailable_hint(KeyEncap.X25519)) from exc
+    raise MslCryptoBackendError(kem_unavailable_hint(KeyEncap.X25519))
+
+
+def _require_size(data: bytes, size: int, field: str) -> None:
+    if len(data) != size:
+        raise ValueError(f"{field} must be exactly {size} bytes")
+
+
 def _x25519_encapsulate(recipient_public: bytes) -> Tuple[bytes, bytes]:
     """Treat X25519 ECDH as a KEM. Returns (ephemeral_public, shared_secret).
     The ephemeral public key (32 bytes) is the KEM 'ciphertext'."""
-    from cryptography.hazmat.primitives.asymmetric.x25519 import (
-        X25519PrivateKey, X25519PublicKey)
+    X25519PrivateKey, X25519PublicKey = _require_x25519()
     ephemeral = X25519PrivateKey.generate()
     shared = ephemeral.exchange(X25519PublicKey.from_public_bytes(recipient_public))
     return ephemeral.public_key().public_bytes_raw(), shared
 
 
 def _x25519_decapsulate(recipient_private: bytes, kem_ct: bytes) -> bytes:
-    from cryptography.hazmat.primitives.asymmetric.x25519 import (
-        X25519PrivateKey, X25519PublicKey)
+    X25519PrivateKey, X25519PublicKey = _require_x25519()
     sk = X25519PrivateKey.from_private_bytes(recipient_private)
     return sk.exchange(X25519PublicKey.from_public_bytes(kem_ct))
 
@@ -280,7 +301,7 @@ def _import_oqs():
     try:
         import oqs
     except (Exception, SystemExit) as exc:
-        raise MslCryptoError(_LIBOQS_MISSING) from exc
+        raise MslCryptoBackendError(_LIBOQS_MISSING) from exc
     return oqs
 
 
@@ -293,31 +314,44 @@ def _require_mlkem_alg(oqs, alg: str) -> None:
     """
     try:
         enabled = tuple(oqs.get_enabled_kem_mechanisms())
+        version = oqs.oqs_version()
+        major, minor = (int(part) for part in version.split(".")[:2])
     except Exception as exc:
-        raise MslCryptoError(
+        raise MslCryptoBackendError(
             f"could not query enabled liboqs KEM mechanisms for {alg!r}"
         ) from exc
+    if (major, minor) < (0, 11):
+        raise MslCryptoBackendError(
+            "native liboqs 0.11.0 or later is required for final FIPS 203 ML-KEM")
     if alg not in enabled:
-        raise MslCryptoError(
+        raise MslCryptoBackendError(
             f"installed liboqs does not enable {alg!r}; available KEM "
             f"mechanisms: {sorted(enabled)}"
         )
 
 
-def _mlkem_encapsulate(mech: KeyEncap, recipient_public: bytes) -> Tuple[bytes, bytes]:
+def _mlkem_operation(mech: KeyEncap, operation: str, action, private_key=None):
     oqs = _import_oqs()
     alg = _MLKEM_PARAMS[mech]["alg"]
     _require_mlkem_alg(oqs, alg)
-    with oqs.KeyEncapsulation(alg) as kem:
-        return kem.encap_secret(recipient_public)  # (ciphertext, shared_secret)
+    try:
+        keys = () if private_key is None else (private_key,)
+        with oqs.KeyEncapsulation(alg, *keys) as kem:
+            return action(kem)
+    except Exception as exc:
+        raise MslCryptoBackendError(f"liboqs {alg} {operation} failed") from exc
+
+
+def _mlkem_encapsulate(mech: KeyEncap, recipient_public: bytes) -> Tuple[bytes, bytes]:
+    _require_size(recipient_public, _MLKEM_PARAMS[mech]["pk"], "ML-KEM public key")
+    return _mlkem_operation(mech, "encapsulation", lambda kem: kem.encap_secret(recipient_public))
 
 
 def _mlkem_decapsulate(mech: KeyEncap, recipient_private: bytes, kem_ct: bytes) -> bytes:
-    oqs = _import_oqs()
-    alg = _MLKEM_PARAMS[mech]["alg"]
-    _require_mlkem_alg(oqs, alg)
-    with oqs.KeyEncapsulation(alg, recipient_private) as kem:
-        return kem.decap_secret(kem_ct)
+    _require_size(recipient_private, _MLKEM_PARAMS[mech]["sk"], "ML-KEM private key")
+    _require_size(kem_ct, _MLKEM_PARAMS[mech]["ct"], "ML-KEM ciphertext")
+    return _mlkem_operation(mech, "decapsulation", lambda kem: kem.decap_secret(kem_ct),
+                            recipient_private)
 
 
 def kem_encapsulate(mech: KeyEncap, recipient_public: bytes) -> Tuple[bytes, bytes]:
@@ -331,6 +365,8 @@ def kem_encapsulate(mech: KeyEncap, recipient_public: bytes) -> Tuple[bytes, byt
     if mech in (KeyEncap.ML_KEM_768, KeyEncap.ML_KEM_1024):
         return _mlkem_encapsulate(mech, recipient_public)
     if mech == KeyEncap.X25519_ML_KEM_768:
+        _require_size(recipient_public, _X25519_KEY_LEN + _MLKEM_PARAMS[KeyEncap.ML_KEM_768]["pk"],
+                      "hybrid public key")
         x_pub = recipient_public[:_X25519_KEY_LEN]
         m_pub = recipient_public[_X25519_KEY_LEN:]
         x_ct, x_ss = _x25519_encapsulate(x_pub)
@@ -345,6 +381,9 @@ def kem_decapsulate(mech: KeyEncap, recipient_private: bytes, kem_ct: bytes) -> 
     if mech in (KeyEncap.ML_KEM_768, KeyEncap.ML_KEM_1024):
         return _mlkem_decapsulate(mech, recipient_private, kem_ct)
     if mech == KeyEncap.X25519_ML_KEM_768:
+        params = _MLKEM_PARAMS[KeyEncap.ML_KEM_768]
+        _require_size(recipient_private, _X25519_KEY_LEN + params["sk"], "hybrid private key")
+        _require_size(kem_ct, _X25519_KEY_LEN + params["ct"], "hybrid ciphertext")
         x_priv = recipient_private[:_X25519_KEY_LEN]
         m_priv = recipient_private[_X25519_KEY_LEN:]
         x_ct = kem_ct[:_X25519_KEY_LEN]
@@ -359,19 +398,12 @@ def kem_generate_keypair(mech: KeyEncap) -> Tuple[bytes, bytes]:
     """Generate a (public_key, private_key) pair for *mech*. Helper for key
     management and tests; hybrid keys are the concatenation of both halves."""
     if mech == KeyEncap.X25519:
-        try:
-            from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
-        except Exception as exc:
-            raise MslCryptoError(kem_unavailable_hint(KeyEncap.X25519)) from exc
+        X25519PrivateKey, _ = _require_x25519()
         sk = X25519PrivateKey.generate()
         return sk.public_key().public_bytes_raw(), sk.private_bytes_raw()
     if mech in (KeyEncap.ML_KEM_768, KeyEncap.ML_KEM_1024):
-        oqs = _import_oqs()
-        alg = _MLKEM_PARAMS[mech]["alg"]
-        _require_mlkem_alg(oqs, alg)
-        with oqs.KeyEncapsulation(alg) as kem:
-            pub = kem.generate_keypair()
-            return pub, kem.export_secret_key()
+        return _mlkem_operation(mech, "key generation",
+                                lambda kem: (kem.generate_keypair(), kem.export_secret_key()))
     if mech == KeyEncap.X25519_ML_KEM_768:
         x_pub, x_priv = kem_generate_keypair(KeyEncap.X25519)
         m_pub, m_priv = kem_generate_keypair(KeyEncap.ML_KEM_768)

@@ -62,8 +62,8 @@ NATIVE_RUNTIMES: dict[str, str] = {
         "and cmake-builds liboqs into ~/_oqs, so that machine needs cmake, "
         "git and a C compiler (`xcode-select --install` on macOS, "
         "`apt install cmake git build-essential` on Debian/Ubuntu). Prebuild "
-        "it instead with `brew install liboqs` / `apt install liboqs-dev` and "
-        "point OQS_INSTALL_PATH at the result. Only if the Python package "
+        "it using the upstream liboqs build instructions or a compatible "
+        "platform package, and point OQS_INSTALL_PATH at the result. Only if the Python package "
         f"itself is gone is `{BASE_INSTALL_HINT}` the fix."
     ),
     "frida": (

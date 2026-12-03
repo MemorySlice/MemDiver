@@ -257,7 +257,8 @@ export function DumpList() {
                         </span>
                       )}
                     </div>
-                    {d.tagStatus === "missing_key" && (
+                    {d.backendHint && <p role="status">{d.backendHint}</p>}
+                    {d.tagStatus === "missing_key" && !d.backendHint && (
                       <TagStatusUnlock dumpId={d.id} />
                     )}
                   </div>
