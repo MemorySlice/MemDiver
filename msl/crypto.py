@@ -47,19 +47,7 @@ _X25519_KEY_LEN = 32
 # ---------------------------------------------------------------- availability
 
 def _have(module: str) -> bool:
-    """Probe a backend by importing it, treating ANY import failure as absence.
-
-    The catch is deliberately wider than ``ImportError``: liboqs-python (now a
-    base dependency, so every user has the wheel) downloads and cmake-builds
-    the liboqs C library into ``~/_oqs`` on first import, and on a machine
-    without cmake/git/a compiler that build blows up with a build- or
-    link-level exception, not an ``ImportError``. Narrowing this back would
-    turn graceful ML-KEM degradation into a crash in every caller that treats
-    ``kem_is_available()`` as a plain predicate.
-
-    The probe stays lazy — importing ``memdiver`` never reaches here, only an
-    explicit capability check does.
-    """
+    """Probe a backend lazily, treating import failures as absence."""
     try:
         __import__(module)
         return True
@@ -91,24 +79,26 @@ def kem_is_available(mech: KeyEncap) -> bool:
         return True
     if mech == KeyEncap.X25519:
         return _have("cryptography")
-    if mech in (KeyEncap.ML_KEM_768, KeyEncap.ML_KEM_1024):
-        return _have("oqs")
+    if mech in _MLKEM_PARAMS:
+        try:
+            _require_mlkem_alg(_import_oqs(), _MLKEM_PARAMS[mech]["alg"])
+        except MslCryptoError:
+            return False
+        return True
     if mech == KeyEncap.X25519_ML_KEM_768:
-        return _have("cryptography") and _have("oqs")
+        return kem_is_available(KeyEncap.X25519) and kem_is_available(KeyEncap.ML_KEM_768)
     return False
 
 
 def kem_unavailable_hint(mech: KeyEncap) -> str:
-    """Return the actionable message for a mechanism ``kem_is_available`` rejects.
-
-    The two halves fail for different reasons and so need different remedies:
-    X25519 needs only the base ``cryptography`` package, while ML-KEM needs the
-    liboqs *C* library behind the (also base-installed) liboqs-python wheel —
-    an OS-level fix that no pip command can deliver.
-    """
-    if mech in (KeyEncap.ML_KEM_768, KeyEncap.ML_KEM_1024):
-        return _LIBOQS_MISSING
-    if mech == KeyEncap.X25519_ML_KEM_768 and not _have("oqs"):
+    """Return the actionable message for a mechanism the probe rejects."""
+    if mech == KeyEncap.X25519_ML_KEM_768 and kem_is_available(KeyEncap.X25519):
+        mech = KeyEncap.ML_KEM_768
+    if mech in _MLKEM_PARAMS:
+        try:
+            _require_mlkem_alg(_import_oqs(), _MLKEM_PARAMS[mech]["alg"])
+        except MslCryptoError as exc:
+            return str(exc)
         return _LIBOQS_MISSING
     return missing_package_message("cryptography (X25519 key encapsulation)")
 
@@ -284,14 +274,12 @@ def _x25519_decapsulate(recipient_private: bytes, kem_ct: bytes) -> bytes:
 def _import_oqs():
     """Import liboqs-python or raise the actionable install hint.
 
-    Catches every exception for the same reason as :func:`_have`: the failure
-    that actually reaches users is liboqs-python's import-time native build,
-    which does not surface as ``ImportError``. The original error is chained so
-    the build log stays reachable behind the actionable message.
+    The binding can raise SystemExit when its native build or load fails.
+    Chain the original error so callers can inspect the underlying failure.
     """
     try:
         import oqs
-    except Exception as exc:
+    except (Exception, SystemExit) as exc:
         raise MslCryptoError(_LIBOQS_MISSING) from exc
     return oqs
 
@@ -303,7 +291,12 @@ def _require_mlkem_alg(oqs, alg: str) -> None:
     "Kyber*" names. Surface that mismatch as an actionable error instead of a
     cryptic failure from ``KeyEncapsulation`` deeper in the stack.
     """
-    enabled = oqs.get_enabled_kem_mechanisms()
+    try:
+        enabled = tuple(oqs.get_enabled_kem_mechanisms())
+    except Exception as exc:
+        raise MslCryptoError(
+            f"could not query enabled liboqs KEM mechanisms for {alg!r}"
+        ) from exc
     if alg not in enabled:
         raise MslCryptoError(
             f"installed liboqs does not enable {alg!r}; available KEM "
@@ -366,7 +359,10 @@ def kem_generate_keypair(mech: KeyEncap) -> Tuple[bytes, bytes]:
     """Generate a (public_key, private_key) pair for *mech*. Helper for key
     management and tests; hybrid keys are the concatenation of both halves."""
     if mech == KeyEncap.X25519:
-        from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
+        try:
+            from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
+        except Exception as exc:
+            raise MslCryptoError(kem_unavailable_hint(KeyEncap.X25519)) from exc
         sk = X25519PrivateKey.generate()
         return sk.public_key().public_bytes_raw(), sk.private_bytes_raw()
     if mech in (KeyEncap.ML_KEM_768, KeyEncap.ML_KEM_1024):

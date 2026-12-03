@@ -370,27 +370,25 @@ def test_cli_gen_kem_key_parser_accepts_all_mechanisms():
     assert ns.public_out == "p.bin" and ns.private_out == "s.bin"
 
 
-def test_cli_gen_kem_key_unavailable_mechanism(tmp_path, capsys, monkeypatch):
-    """Return exit code 1 and name liboqs when ML-KEM is unavailable.
-
-    The unavailability branch is forced by patching ``kem_is_available`` to
-    report the mechanism as absent, so the test exercises the install-hint path
-    regardless of whether liboqs is actually installed in the environment.
-    ``_cmd_gen_kem_key`` imports ``kem_is_available`` from ``memdiver.msl.crypto``
-    at call time, so patching the module attribute here takes effect.
-    """
-    monkeypatch.setattr(crypto, "kem_is_available", lambda mech: False)
+@pytest.mark.parametrize("mechanism", ["ML-KEM-768", "X25519+ML-KEM-768"])
+def test_cli_gen_kem_key_unavailable_mechanism(tmp_path, capsys, monkeypatch, mechanism):
     import argparse
+    import sys
+    from types import SimpleNamespace
     from memdiver.cli import _cmd_gen_kem_key
+
+    if mechanism.startswith("X25519") and not crypto.kem_is_available(KeyEncap.X25519):
+        pytest.skip("cryptography unavailable")
+    monkeypatch.setitem(sys.modules, "oqs", SimpleNamespace(
+        get_enabled_kem_mechanisms=lambda: ("ML-KEM-1024",),
+    ))
+    pub, priv = tmp_path / "p", tmp_path / "s"
     rc = _cmd_gen_kem_key(argparse.Namespace(
-        mechanism="ML-KEM-768", public_out=str(tmp_path / "p"),
-        private_out=str(tmp_path / "s"), verbose=False))
+        mechanism=mechanism, public_out=str(pub), private_out=str(priv), verbose=False))
     assert rc == 1
-    # ML-KEM's remedy is the NATIVE liboqs library, not a pip extra: assert the
-    # message names the OS-level action and offers no misleading extra.
-    err = capsys.readouterr().err
-    assert "liboqs" in err
-    assert "memdiver[crypto]" not in err
+    assert "installed liboqs does not enable 'ML-KEM-768'" in capsys.readouterr().err
+    assert not pub.exists()
+    assert not priv.exists()
 
 
 @pytest.mark.skipif(not crypto.kem_is_available(KeyEncap.X25519_ML_KEM_768),

@@ -328,11 +328,7 @@ jobs:
           (cd /tmp && python -c "from memdiver.core.dump_driver import DumpOrchestrator; assert DumpOrchestrator(tools=['memslicer']).available_tools")
           python -m pytest -q tests/test_dump_driver.py tests/test_capture_backends.py tests/test_msl_chain_interop.py
 
-  # Exercises the post-quantum KEM paths (ML-KEM / hybrid) which are gated
-  # behind the optional [crypto] extra and skipped in the main `test` job.
-  # liboqs-python builds the native liboqs C library via CMake at install
-  # time, so cmake/ninja are required. Kept separate so a liboqs build
-  # break can't mask core test failures.
+  # Require native post-quantum KEM coverage in this dedicated job.
   test-crypto:
     runs-on: ubuntu-latest
     steps:
@@ -343,8 +339,19 @@ jobs:
           cache: pip
       - name: Install liboqs build dependencies
         run: sudo apt-get update && sudo apt-get install -y cmake ninja-build
-      - name: Install memdiver with dev + crypto extras
-        run: python -m pip install -e '.[dev,crypto]'
+      - name: Install memdiver with dev extra
+        run: python -m pip install -e '.[dev]'
+      - name: Require native post-quantum mechanisms
+        run: |
+          python - <<'PY'
+          from memdiver.msl.crypto import kem_is_available, kem_unavailable_hint
+          from memdiver.msl.enums import KeyEncap
+
+          for mechanism in (KeyEncap.ML_KEM_768, KeyEncap.ML_KEM_1024,
+                            KeyEncap.X25519_ML_KEM_768):
+              if not kem_is_available(mechanism):
+                  raise SystemExit(f"{mechanism.name}: {kem_unavailable_hint(mechanism)}")
+          PY
       - name: Run post-quantum KEM tests
         run: python -m pytest -q tests/test_msl_crypto.py tests/test_msl_encryption.py
 

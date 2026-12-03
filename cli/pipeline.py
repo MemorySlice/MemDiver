@@ -1379,8 +1379,7 @@ def _cmd_gen_kem_key(args: argparse.Namespace) -> int:
     later via ``--kem-key-file`` to decrypt). Hybrid keys are the
     concatenation of the X25519 and ML-KEM-768 halves.
     """
-    from memdiver.msl.crypto import (MslCryptoError, kem_generate_keypair,
-                            kem_is_available, kem_unavailable_hint)
+    from memdiver.msl.crypto import MslCryptoError, kem_generate_keypair
     from memdiver.msl.enums import KeyEncap
 
     mechanisms = {
@@ -1390,16 +1389,10 @@ def _cmd_gen_kem_key(args: argparse.Namespace) -> int:
         "X25519+ML-KEM-768": KeyEncap.X25519_ML_KEM_768,
     }
     mech = mechanisms[args.mechanism]
-    if not kem_is_available(mech):
-        # The remedy is mechanism-specific (base package vs native liboqs), so
-        # let msl.crypto — which owns the probe — also own the wording.
-        print(f"memdiver: {args.mechanism} unavailable; "
-              f"{kem_unavailable_hint(mech)}", file=sys.stderr)
-        return 1
     try:
         public_key, private_key = kem_generate_keypair(mech)
     except MslCryptoError as exc:
-        print(f"memdiver: {exc}", file=sys.stderr)
+        print(f"memdiver: {args.mechanism} unavailable; {exc}", file=sys.stderr)
         return 1
     public_path = Path(args.public_out)
     private_path = Path(args.private_out)

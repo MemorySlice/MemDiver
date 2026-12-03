@@ -1,6 +1,10 @@
 """Tests for msl.crypto — AEAD, KDF, KEM, and CEK orchestration (spec §10)."""
 
+import builtins
 import os
+import sys
+from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -121,14 +125,85 @@ def test_x25519_kem_roundtrip():
 
 # -- ML-KEM / hybrid (gated on liboqs-python) --
 
-@pytest.mark.skipif(not crypto.kem_is_available(KeyEncap.ML_KEM_768),
-                    reason="liboqs-python ([crypto] extra) not installed")
-def test_mlkem768_kem_roundtrip():
-    pub, priv = crypto.kem_generate_keypair(KeyEncap.ML_KEM_768)
-    kem_ct, ss_sender = crypto.kem_encapsulate(KeyEncap.ML_KEM_768, pub)
-    ss_recipient = crypto.kem_decapsulate(KeyEncap.ML_KEM_768, priv, kem_ct)
-    assert len(kem_ct) == 1088
+@pytest.mark.parametrize(("mech", "ciphertext_size"), [
+    (KeyEncap.ML_KEM_768, 1088),
+    (KeyEncap.ML_KEM_1024, 1568),
+])
+def test_mlkem_kem_roundtrip(mech, ciphertext_size):
+    if not crypto.kem_is_available(mech):
+        pytest.skip(f"{mech.name} unavailable")
+    pub, priv = crypto.kem_generate_keypair(mech)
+    kem_ct, ss_sender = crypto.kem_encapsulate(mech, pub)
+    ss_recipient = crypto.kem_decapsulate(mech, priv, kem_ct)
+    assert len(kem_ct) == ciphertext_size
     assert ss_sender == ss_recipient
+
+
+@pytest.mark.parametrize("enabled", [("ML-KEM-768",), ("ML-KEM-1024",), ("Kyber768",)])
+def test_mlkem_capability_matches_operations(monkeypatch, enabled):
+    constructor = MagicMock()
+    kem = constructor.return_value.__enter__.return_value
+    kem.generate_keypair.return_value = b"public"
+    kem.export_secret_key.return_value = b"private"
+    kem.encap_secret.return_value = (b"ciphertext", b"secret")
+    kem.decap_secret.return_value = b"secret"
+    monkeypatch.setitem(sys.modules, "oqs", SimpleNamespace(
+        get_enabled_kem_mechanisms=lambda: enabled, KeyEncapsulation=constructor,
+    ))
+
+    for mech, name in [(KeyEncap.ML_KEM_768, "ML-KEM-768"),
+                       (KeyEncap.ML_KEM_1024, "ML-KEM-1024")]:
+        constructor.reset_mock()
+        assert crypto.kem_is_available(mech) == (name in enabled)
+        if name in enabled:
+            pub, priv = crypto.kem_generate_keypair(mech)
+            ciphertext, secret = crypto.kem_encapsulate(mech, pub)
+            assert crypto.kem_decapsulate(mech, priv, ciphertext) == secret
+            assert constructor.call_count == 3
+        else:
+            for operation, args in [
+                (crypto.kem_generate_keypair, ()),
+                (crypto.kem_encapsulate, (b"public",)),
+                (crypto.kem_decapsulate, (b"private", b"ciphertext")),
+            ]:
+                with pytest.raises(MslCryptoError, match=f"does not enable '{name}'"):
+                    operation(mech, *args)
+            constructor.assert_not_called()
+
+    hybrid = KeyEncap.X25519_ML_KEM_768
+    assert crypto.kem_is_available(hybrid) == (
+        crypto.kem_is_available(KeyEncap.X25519) and "ML-KEM-768" in enabled
+    )
+
+
+@pytest.mark.parametrize("failure", [ImportError, SystemExit, RuntimeError])
+def test_mlkem_provider_failure(monkeypatch, failure):
+    error = failure("provider failed")
+    if failure is RuntimeError:
+        def enabled():
+            raise error
+
+        monkeypatch.setitem(sys.modules, "oqs", SimpleNamespace(
+            get_enabled_kem_mechanisms=enabled,
+        ))
+        message = "could not query"
+    else:
+        original_import = builtins.__import__
+
+        def import_module(name, *args, **kwargs):
+            if name == "oqs":
+                raise error
+            return original_import(name, *args, **kwargs)
+
+        monkeypatch.setattr(builtins, "__import__", import_module)
+        message = "liboqs"
+
+    mech = KeyEncap.ML_KEM_768
+    assert not crypto.kem_is_available(mech)
+    assert message in crypto.kem_unavailable_hint(mech)
+    with pytest.raises(MslCryptoError, match=message) as exc:
+        crypto.kem_generate_keypair(mech)
+    assert exc.value.__cause__ is error
 
 
 @pytest.mark.skipif(not crypto.kem_is_available(KeyEncap.X25519_ML_KEM_768),
