@@ -1,5 +1,6 @@
 """End-to-end AEAD encryption tests: writer -> reader round-trip (spec §10)."""
 
+import hashlib
 import os
 
 import pytest
@@ -14,9 +15,19 @@ from memdiver.msl.types import MslPointerGraphEdge, MslPointerGraphNode
 _CIPHERS = [EncAlgo.AES_256_GCM, EncAlgo.XCHACHA20_POLY1305]
 
 
-def _write_encrypted(path, cfg, *, data=b"\xAB" * 4096):
+_REGION_BASE = 0x1000
+_REGION_DATA = hashlib.shake_256(b"encrypted round-trip fixture").digest(4096)
+
+
+def _assert_region_bytes(reader, expected):
+    run, = reader.captured_run_index().runs
+    assert (run.va_start, run.avail) == (_REGION_BASE, len(expected))
+    assert bytes(reader.run_view(run, 0, len(expected))) == expected
+
+
+def _write_encrypted(path, cfg):
     w = MslWriter(path, pid=7, encryption=cfg)
-    w.add_memory_region(0x1000, data)
+    w.add_memory_region(_REGION_BASE, _REGION_DATA)
     w.add_key_hint(region_uuid=w.dump_uuid, offset=0, key_length=32,
                    key_type=0x0003, protocol=0x0002)  # arbitrary; just another block
     w.add_end_of_capture()
@@ -33,7 +44,7 @@ def test_encrypt_rawkey_roundtrip(tmp_path, algo):
     out = tmp_path / f"raw_{algo.name}.msl"
     cfg = MslEncryptionConfig(enc_algo=algo, kdf_type=KdfType.NONE,
                               key_encap=KeyEncap.NONE, raw_key=key)
-    _write_encrypted(out, cfg, data=b"\xCD" * 4096)
+    _write_encrypted(out, cfg)
 
     # On-disk header: 128 bytes, ENCRYPTED flag set
     raw = out.read_bytes()
@@ -43,6 +54,7 @@ def test_encrypt_rawkey_roundtrip(tmp_path, algo):
 
     with MslReader(out, key=key) as reader:
         assert reader.tag_status == TagStatus.VALID
+        _assert_region_bytes(reader, _REGION_DATA)
         regions = reader.collect_regions()
         assert len(regions) == 1
         assert regions[0].base_addr == 0x1000
@@ -62,6 +74,7 @@ def test_encrypt_passphrase_roundtrip(tmp_path):
     _write_encrypted(out, cfg)
     with MslReader(out, passphrase=b"correct horse") as reader:
         assert reader.tag_status == TagStatus.VALID
+        _assert_region_bytes(reader, _REGION_DATA)
         assert len(reader.collect_regions()) == 1
 
 
@@ -74,6 +87,7 @@ def test_encrypt_x25519_roundtrip(tmp_path):
     _write_encrypted(out, cfg)
     with MslReader(out, kem_private_key=priv) as reader:
         assert reader.tag_status == TagStatus.VALID
+        _assert_region_bytes(reader, _REGION_DATA)
         assert len(reader.collect_regions()) == 1
 
 
@@ -182,7 +196,7 @@ def test_encrypt_with_pointer_graph_segment(tmp_path):
     nodes = [MslPointerGraphNode(node_kind=NodeKind.ADDRESS, value=0xDEAD, label="x")]
     edges = [MslPointerGraphEdge(src_idx=0, dst_idx=0, edge_kind=1, metadata="self")]
     w = MslWriter(out, pid=7, encryption=MslEncryptionConfig(raw_key=key))
-    w.add_memory_region(0x1000, b"\x11" * 4096)
+    w.add_memory_region(_REGION_BASE, _REGION_DATA)
     w.add_pointer_graph(nodes, edges)
     w.add_end_of_capture()
     w.write()
@@ -193,6 +207,7 @@ def test_encrypt_with_pointer_graph_segment(tmp_path):
 
     with MslReader(out, key=key) as reader:
         assert reader.tag_status == TagStatus.VALID
+        _assert_region_bytes(reader, _REGION_DATA)
         graphs = reader.collect_pointer_graphs()
         assert len(graphs) == 1
         assert tuple(graphs[0].nodes) == tuple(nodes)
@@ -227,6 +242,7 @@ def test_encrypt_hybrid_kem_roundtrip(tmp_path):
     _write_encrypted(out, cfg)
     with MslReader(out, kem_private_key=priv) as reader:
         assert reader.tag_status == TagStatus.VALID
+        _assert_region_bytes(reader, _REGION_DATA)
         assert len(reader.collect_regions()) == 1
 
 
@@ -241,6 +257,9 @@ def test_open_dump_decrypts_with_key(tmp_path):
     _write_encrypted(out, MslEncryptionConfig(raw_key=key))
     with open_dump(out, key=key) as source:
         assert source.tag_status == TagStatus.VALID
+        offset = source.va_to_vas_offset(_REGION_BASE)
+        assert offset is not None
+        assert source.read_range(offset, len(_REGION_DATA), view="vas") == _REGION_DATA
         assert len(source.get_reader().collect_regions()) == 1
 
 
@@ -409,3 +428,6 @@ def test_cli_gen_kem_key_hybrid_roundtrip(tmp_path):
         key_encap=KeyEncap.X25519_ML_KEM_768, recipient_public=pub.read_bytes()))
     with open_dump(out, kem_private_key=priv.read_bytes()) as source:
         assert source.tag_status == TagStatus.VALID
+        offset = source.va_to_vas_offset(_REGION_BASE)
+        assert offset is not None
+        assert source.read_range(offset, len(_REGION_DATA), view="vas") == _REGION_DATA
