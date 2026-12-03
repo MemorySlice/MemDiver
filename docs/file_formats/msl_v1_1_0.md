@@ -228,7 +228,7 @@ Source: `msl/enums.py:27-51`, plus the 1.1 additions marked **new**.
 | `0x0FFE` | `END_OF_EXTENSION` | **new** — terminates an extension segment: `SegmentHash`, `WrittenAt`, `BlockCount`, `Producer` (spec §4.6). See "Extension segments" below |
 | `0x0FFF` | `END_OF_CAPTURE` | ends the capture segment: `FileHash`, `AcqEnd`, and (1.1) the exact capture-segment `BlockCount` at `+0x28` (spec §4.5). See "End-of-Capture" below |
 | `0x1001` | `VAS_MAP` | virtual-address-space map: one entry per enumerated range, with `NameSource` (spec §5.8, payload defined in 1.1). See "Layout and mapping names in VAS_MAP" below |
-| `0x1003` | `POINTER_GRAPH` | producer-defined Structural payload (MemDiver's pointer graph). Spec 1.1 permits it **only in extension segments**. See "POINTER_GRAPH extension segment" below |
+| `0x1003` | `POINTER_GRAPH` | producer-defined Structural payload (MemDiver's pointer graph). Spec 1.1 permits it **only in extension segments**. See [POINTER_GRAPH extension segment](#pointer_graph-extension-segment-0x1003) |
 
 Unknown block-type codes are preserved verbatim as `GenericBlock` so future spec revisions remain readable by older readers. `0x0012`–`0x0015` remain reserved evidence types without a payload definition: producers MUST NOT emit them anywhere, and they are excluded from extension segments.
 

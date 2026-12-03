@@ -882,14 +882,6 @@ def claim(request):
 # --------------------------------------------------------------------------- vol runner
 
 
-def _with_flat_view(plugin_args) -> list:
-    """``[plugin, *args]`` with the plugin's flat-view arguments (``engine.vol3_subproc``'s map)."""
-    from memdiver.engine.vol3_subproc import with_flat_view
-
-    args = list(plugin_args)
-    return args[:1] + with_flat_view(args[0], args[1:]) if args else args
-
-
 class Vol:
     """One vol tree with a fresh cache per image; runs are memoised for the session."""
 
@@ -907,10 +899,7 @@ class Vol:
     def run(self, image: Path, plugin_args: list, plugin_dirs=(PLUGINS,), symbols: Path = None,
             env: dict = None, renderer: str = "json", check: bool = True, fresh: bool = False):
         """``(rows or text, output dir, completed process)`` of one vol run (memoised; ``fresh`` runs it
-        again, e.g. to see what a second run into the same output paths does, and replaces the memo).
-        A plugin with a non-flat default view (SSHKeys' session tree) runs its flat view, the
-        table the claims read by column name, unless *plugin_args* choose ``--view``."""
-        plugin_args = _with_flat_view(plugin_args)
+        again, e.g. to see what a second run into the same output paths does, and replaces the memo)."""
         key = (str(image), tuple(plugin_args), tuple(map(str, plugin_dirs)), str(symbols),
                tuple(sorted((env or {}).items())), renderer)
         if key in self._done and not fresh:
@@ -2029,7 +2018,7 @@ def _fake_dmcrypt_capture(tmp_path: Path, name: str, key: str, status: str = "pr
     out = tmp_path / name
     out.mkdir()
     table = "0 2048 crypt aes-xts-plain64 %s 0 7:0 0" % key
-    (out / "dmcrypt.dmsetup.txt").write_text("gt_luks2: %s\n" % table)
+    (out / "dmcrypt_dmsetup.txt").write_text("gt_luks2: %s\n" % table)
     rows = [{"Name": "gt_luks2", "Key": key, "Status": status, "Oracle": "O1+O2:luks-digest",
              "Cipher": "aes-xts-plain64", "KeySize": 64}]
     truth = {"dmcrypt": [{"name": "gt_luks2", "volume_key_hex": key, "dm_table_showkeys": table}]}
@@ -2421,7 +2410,7 @@ def _single_executable_vol(argv: list, where: Path) -> str:
 #: mount_proof.sh's step 2 (``run_plugins``): ``(--plugins subdir, plugin dirs, vol args)``. The
 #: gate runs them through its memoised ``Vol`` so a run another claim already made on the v2b
 #: capture is reused: the dmsetup run is C-KR2's (``--verbose`` only adds table columns, the
-#: ``dmcrypt.dmsetup.txt`` export is the same) and the fscrypt run is C-FS4's.
+#: ``dmcrypt_dmsetup.txt`` export is the same) and the fscrypt run is C-FS4's.
 MOUNT_PROOF_RUNS = (
     ("dm_dmsetup", (PLUGINS,), DMCRYPT_ARGS),
     ("dm_cryptsetup", (PLUGINS,), ["linux.dmcrypt", "--export", "cryptsetup"]),
@@ -2954,7 +2943,7 @@ def test_mount_proof_prerun_mirrors_the_scripts_plugin_runs(tmp_path, monkeypatc
                     for a in args]
         assert [a for a in mine if not (name == "dm_dmsetup" and a == "--verbose")] == expected, name
     assert gate["dm_dmsetup"][1] == DMCRYPT_ARGS
-    assert '"reusing $PLUGINS"' in MOUNT_PROOF.read_text() and "dm_dmsetup/dmcrypt.dmsetup.txt" in MOUNT_PROOF.read_text()
+    assert '"reusing $PLUGINS"' in MOUNT_PROOF.read_text() and "dm_dmsetup/dmcrypt_dmsetup.txt" in MOUNT_PROOF.read_text()
 
 
 def test_extract_vault_takes_only_the_gocryptfs_cipher_directory(tmp_path):

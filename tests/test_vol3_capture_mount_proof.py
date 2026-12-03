@@ -312,7 +312,7 @@ def test_proven_key_and_daemon_pid():
 
 
 def test_cli_dm_line_proven_key_and_daemon_pid(tmp_path, capsys):
-    export = tmp_path / "dmcrypt.dmsetup.txt"
+    export = tmp_path / "dmcrypt_dmsetup.txt"
     export.write_text("\n".join([LUKS1, LUKS2, VERA]) + "\n")
     assert mp.main(["dm-line", "--dmsetup", str(export), "--name", "gt_veracrypt", "--device", "7:9"]) == 0
     assert mp.main(["dm-line", "--dmsetup", str(export), "--name", "gt_luks2", "--keyref"]) == 0

@@ -1,6 +1,7 @@
 """Phase lifecycle view - key presence across ALL phases for one library."""
 
 import logging
+from html import escape
 from typing import Any, Dict, List
 
 from memdiver.ui.locales import _
@@ -42,7 +43,7 @@ def render_phase_lifecycle(
     header_cells = "".join(
         f'<th style="padding:4px 8px;color:{cs.TEXT_SECONDARY};font-size:11px;'
         f'text-align:center;writing-mode:vertical-lr;transform:rotate(180deg);'
-        f'min-width:40px;height:80px;">{p}</th>'
+        f'min-width:40px;height:80px;">{escape(p)}</th>'
         for p in phases
     )
     header = f'<tr><th style="padding:4px 8px;"></th>{header_cells}</tr>'
@@ -69,7 +70,7 @@ def render_phase_lifecycle(
     html = (
         f'{cs.BASE_CSS}'
         f'<div class="memdiver-panel">'
-        f'<div class="memdiver-header">{_("Phase Lifecycle: {library}").format(library=library)}</div>'
+        f'<div class="memdiver-header">{_("Phase Lifecycle: {library}").format(library=escape(library))}</div>'
         f'<div style="overflow-x:auto;">'
         f'<table style="border-collapse:collapse;">'
         f'<thead>{header}</thead>'

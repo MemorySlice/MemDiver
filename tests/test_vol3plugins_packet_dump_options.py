@@ -179,7 +179,7 @@ class _BareSsh(ssh_plugin.SSHKeys):
 
 def _ssh_plugin(config):
     plugin = object.__new__(_BareSsh)
-    plugin.config = {"view": "rows", **config}  # the flat table these tests index (default: sessions tree)
+    plugin.config = dict(config)  # library use: always the flat table these tests index
     plugin._kernel_clock_cache = None                      # a .msl slice: no kernel clock
     plugin._packet_records, plugin._session_times = [], []  # as run() starts them
     return plugin

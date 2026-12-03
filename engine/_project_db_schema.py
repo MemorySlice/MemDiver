@@ -494,6 +494,11 @@ def _all_columns(table: str) -> Tuple[str, ...]:
 
 
 _SCHEMA_SQL = [_create_table_sql(t) for t in _TABLE_COLUMNS]
+_SCHEMA_SQL.append(
+    "CREATE TABLE IF NOT EXISTS notebook_results ("
+    "id VARCHAR PRIMARY KEY, name VARCHAR NOT NULL, "
+    "created_at TIMESTAMPTZ NOT NULL, payload JSON NOT NULL)"
+)
 
 #: Uniqueness that is NOT expressible as a single-column PRIMARY KEY, declared
 #: as an index rather than a ``UNIQUE(...)`` table constraint on purpose: a

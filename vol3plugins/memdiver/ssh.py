@@ -62,14 +62,22 @@ encoded K is gone) get no line; the
 ``wireshark-secret`` rows and the ``wireshark-export`` summary row count them. Rows carry K
 fingerprints, never K.
 
-``--view sessions`` (the default) groups the key rows per SSH session (``ssh_view``: session ->
-endpoint -> key, short fingerprints; ``--full-keys`` prints the full hex) and ends with a
-``summary`` node carrying one short note per export file (``wireshark: 10 lines, 9 proven K ->
-ssh_keys.wireshark.log``) and, last, ``full keys + proof details: <path>``: the sessions view also
-writes ``ssh_keys.report.txt`` (``ssh_report``: full keys, full Proven/Detail text, the verbose
-export notes and the tier legend) unless ``--no-report``, which keeps the verbose notes and the
-legend in the table instead. ``--view rows`` prints the flat table described above, one row per
-key, and writes no report. Both views write the same export files.
+The output depends on who renders it (``cli_epilogue.text_output_wanted``):
+
+* Text output -- ``vol`` with its default ``quick`` renderer: one column of plain text, the
+  overview (``ssh_summary.overview_lines``: process and session counts, a session table,
+  material records, the checks used, the Wireshark export and the files written) and, with
+  ``--details``, one block per session with its records (``ssh_text.detail_lines``: short
+  fingerprints, ``--full-keys`` for the full hex). It also writes ``ssh_keys.report.txt``
+  (``ssh_report``: the overview, full keys, full Proven/Detail text, the verbose export notes
+  and the tier legend) unless ``--no-report``; the overview's ``Files`` lists it last.
+* Machine output -- ``-r json`` / ``csv`` / ``pretty`` and library use (MemDiver's runner):
+  the flat table described above, one row per key plus the export rows, and no report. The
+  overview goes to stderr after the table through ``cli_epilogue``: ``--summary auto`` (the
+  default) prints it when run from ``vol`` with stderr on a terminal, ``always`` / ``never``
+  force it; stdout stays the table alone.
+
+Both outputs write the same export files.
 
 It needs neither MemDiver nor a crypto library: ``hashlib`` does the KDF.
 """
@@ -83,17 +91,16 @@ from volatility3.framework import interfaces, renderers
 from volatility3.framework.configuration import requirements
 from volatility3.framework.renderers import format_hints
 
+from . import cli_epilogue
 from . import process_scope
 from . import sibling_diff
 from . import ssh_engine
 from . import ssh_packets
 from . import ssh_report
+from . import ssh_summary
+from . import ssh_text
 from . import ssh_view
 from ..linux import packet_dump
-
-#: The ``--view sessions`` cell of a column that does not apply to a row (one shared
-#: instance: vol3's absent values compare by identity).
-NOT_APPLICABLE = renderers.NotApplicableValue()
 
 vollog = logging.getLogger(__name__)
 
@@ -102,13 +109,16 @@ SSH_PROCESS_NAMES = frozenset(ssh_engine.SERVER_NAMES + ssh_engine.CLIENT_NAMES)
 WIRESHARK_KEYLOG = "ssh_keys.wireshark.log"
 JSON_EXPORT = "ssh_keys.json"
 NEWKEYS_KEYLOG = "ssh_keys.newkeys.log"
-#: The last ``--view sessions`` footer note, followed by the report's written path.
+#: The log line of the written report, followed by its path.
 REPORT_NOTE = "full keys + proof details: "
+#: The ``Files`` detail of the report in the end-of-run summary.
+REPORT_DETAIL = "full keys and proof details"
 
 
 KEY_EXPORTS = ("keylog", "wireshark")
-VIEWS = ["sessions", "rows"]
-#: The flat view's columns (``--view rows``).
+#: The one column of the text output: the plugin name as its header, a line of text per row.
+TEXT_COLUMN = "memdiver.ssh.SSHKeys"
+#: The flat table's columns (machine output).
 ROW_COLUMNS = [("PID", int), ("Process", str), ("Implementation", str), ("Tier", str),
                ("Direction", str), ("Kind", str), ("Cipher", str), ("KeyHex", str),
                ("Length", int), ("Address", format_hints.Hex), ("Copies", int),
@@ -181,18 +191,23 @@ class SSHKeys(packet_dump.PacketDumpMixin, interfaces.plugins.PluginInterface):
             requirements.BooleanRequirement(
                 name="export_unverified", optional=True, default=False,
                 description="Also export keys that are not proven"),
-            requirements.ChoiceRequirement(
-                name="view", choices=VIEWS, optional=True, default="sessions",
-                description="sessions: keys grouped per SSH session (a tree, short fingerprints); "
-                            "rows: one flat row per key with full hex and detail"),
+            requirements.BooleanRequirement(
+                name="details", optional=True, default=False,
+                description="After the overview, print one block per session with its records"),
             requirements.BooleanRequirement(
                 name="full_keys", optional=True, default=False,
-                description="Sessions view: print full key hex instead of fingerprints"),
+                description="--details: print full key hex instead of fingerprints"),
             requirements.BooleanRequirement(
                 name="no_report", optional=True, default=False,
-                description="Sessions view: do not write %s (full keys, proof details, "
-                            "legend); the table keeps the verbose notes instead"
+                description="Do not write %s (overview, full keys, proof details, legend); "
+                            "the report is written only for the text output"
                             % ssh_report.REPORT_FILENAME),
+            requirements.ChoiceRequirement(
+                name="summary", choices=list(cli_epilogue.MODES), optional=True,
+                default="auto",
+                description="The overview on stderr when a machine renderer (-r json/csv/"
+                            "pretty) is used: auto|always|never (auto: when run from vol with "
+                            "stderr on a terminal)"),
         ] + packet_dump.export_requirements()
 
     # ------------------------------------------------------------------ output
@@ -283,6 +298,7 @@ class SSHKeys(packet_dump.PacketDumpMixin, interfaces.plugins.PluginInterface):
         if skipped:
             vollog.info("memdiver.ssh: %d of %d process(es) hold no SSH identification string or "
                         "KEX name; not analysed", skipped, len(targets))
+        self._process_counts = (len(targets), len(results))
         self._bind_peers(results)
         return results
 
@@ -336,6 +352,17 @@ class SSHKeys(packet_dump.PacketDumpMixin, interfaces.plugins.PluginInterface):
     def _written_path(self, name: str) -> str:
         return display_path(self._written_paths().get(name, name))
 
+    def _export_files(self) -> List[ssh_summary.ExportFile]:
+        """The files of this run for the summary's ``Files``, in write order."""
+        if getattr(self, "_files", None) is None:
+            self._files = []
+        return self._files
+
+    def _record_file(self, label: str, name: str, detail: str) -> None:
+        """Remember the written file *name* (at its written path) for the summary."""
+        self._export_files().append(ssh_summary.ExportFile(label, self._written_path(name),
+                                                           detail))
+
     def _export(self, results) -> None:
         mode = self.config.get("export")
         if mode == "json":
@@ -343,8 +370,8 @@ class SSHKeys(packet_dump.PacketDumpMixin, interfaces.plugins.PluginInterface):
                          "rows": [r.as_dict() for r in a.rows if self._exportable(r)]}
                         for t, a in results]
             self._write(JSON_EXPORT, json.dumps(document, indent=1, sort_keys=True))
-            self._export_note = "json: %d key(s) -> %s" % (
-                sum(len(d["rows"]) for d in document), self._written_path(JSON_EXPORT))
+            keys = sum(len(d["rows"]) for d in document)
+            self._record_file("json", JSON_EXPORT, ssh_summary.counted(keys, "key"))
         elif mode == "keylog":
             lines = ["# memdiver.ssh NEWKEYS keylog (OpenSSH keylog-patch format)"]
             stamp, count = int(time.time()), 0
@@ -355,11 +382,12 @@ class SSHKeys(packet_dump.PacketDumpMixin, interfaces.plugins.PluginInterface):
                 lines.extend(body)
                 count += len(body)
             self._write(NEWKEYS_KEYLOG, "\n".join(lines) + "\n")
-            self._export_note = "keylog: %d line(s) -> %s" % (count,
-                                                               self._written_path(NEWKEYS_KEYLOG))
+            self._record_file("keylog", NEWKEYS_KEYLOG, ssh_summary.counted(count, "line"))
         elif mode == "wireshark":
             self._write(WIRESHARK_KEYLOG, "\n".join(self._wireshark_lines()) + "\n")
-            self._export_note = self._wireshark_note()
+            lines, _detail = self._wireshark_summary()
+            self._record_file("wireshark", WIRESHARK_KEYLOG,
+                              ssh_summary.counted(lines, "SHARED_SECRET line"))
 
     # ------------------------------------------------------------------ --export wireshark
 
@@ -412,17 +440,21 @@ class SSHKeys(packet_dump.PacketDumpMixin, interfaces.plugins.PluginInterface):
                              for name, pids in sorted(no_k.items()))))
         return lines, detail
 
-    def _wireshark_note(self) -> str:
-        """The short sessions-view footer line of ``--export wireshark``:
-        ``wireshark: 10 lines, 9 proven K -> <written path>`` (``; n K: no line`` when some
-        proven K has no located cookie)."""
-        secrets = [s for _t, _a, found in self._wireshark for s in found]
-        lines, _detail = self._wireshark_summary()
-        exported = sum(1 for s in secrets if s.exportable())
-        missing = len(secrets) - exported
-        return "wireshark: %d lines, %d proven K%s -> %s" % (
-            lines, exported, "; %d K: no line" % missing if missing else "",
-            self._written_path(WIRESHARK_KEYLOG))
+    def _wireshark_pids(self):
+        """``(exported_pids, no_cookie_pids)`` for the summary: the pids with a key-log line
+        for their proven K, and those with a proven K but no located KEXINIT cookie (None, empty
+        without ``--export wireshark``)."""
+        if self.config.get("export") != "wireshark":
+            return None, frozenset()
+        exported, no_cookie = set(), set()
+        for target, _analysis, secrets in self._wireshark:
+            pid = int(target.pid) if target.pid is not None else -1
+            for secret in secrets:
+                if secret.exportable():
+                    exported.add(pid)
+                elif not secret.cookies:
+                    no_cookie.add(pid)
+        return exported, frozenset(no_cookie - exported)
 
     def _wireshark_rows(self):
         """``--export wireshark`` only: a ``wireshark-secret`` row per proven K (Length = K bytes,
@@ -443,16 +475,11 @@ class SSHKeys(packet_dump.PacketDumpMixin, interfaces.plugins.PluginInterface):
                   0, "written", WIRESHARK_KEYLOG, detail)
 
     def _generator(self, results):
-        """The rows of the selected ``--view``."""
-        if self._view() == "rows":
-            return self._flat_rows(results)
-        return self._session_rows(results)
-
-    def _view(self) -> str:
-        return self.config.get("view") or "sessions"
+        """The machine output's rows (:meth:`_flat_rows`)."""
+        return self._flat_rows(results)
 
     def _flat_rows(self, results):
-        """``--view rows``: one row per key, then the wireshark and packet-export rows."""
+        """The machine output: one row per key, then the wireshark and packet-export rows."""
         for target, analysis in results:
             for row in analysis.rows:
                 address = row.addresses[0] if row.addresses else 0
@@ -475,7 +502,7 @@ class SSHKeys(packet_dump.PacketDumpMixin, interfaces.plugins.PluginInterface):
         yield from self._wireshark_rows()
         yield from self._dump_rows()
 
-    # ------------------------------------------------------------------ --view sessions
+    # ------------------------------------------------------------------ text output / overview
 
     @staticmethod
     def _sessions(results):
@@ -484,39 +511,57 @@ class SSHKeys(packet_dump.PacketDumpMixin, interfaces.plugins.PluginInterface):
                    for target, analysis in results for row in analysis.rows]
         return ssh_view.group_sessions(entries)
 
-    def _session_rows(self, results):
-        """``--view sessions``: :func:`ssh_view.session_tree` of every key row. With the report
-        written (:meth:`_write_report`) the footer is short (:meth:`_short_footer_lines`) and the
-        legend lives in the report; with ``--no-report`` it keeps the flat view's wireshark and
-        packet-export rows as verbose lines and the legend."""
-        report = self._report_path()
-        footer = self._short_footer_lines() if report else self._footer_lines()
-        return ssh_view.session_tree(self._sessions(results), footer,
-                                     bool(self.config.get("full_keys")), format_hints.Hex,
-                                     NOT_APPLICABLE, legend=not report)
+    @staticmethod
+    def _dump_file(summary):
+        """The summary's ``Files`` entry of a ``--dump-packets``/``--dump-pcap`` export:
+        ``pcap  <path>  12 packets`` when written; ``pcap  not written  refused: <reason>``
+        (:func:`ssh_summary.refused_file`) when refused or failed, so its reason is shown even
+        with ``--no-report``."""
+        name = summary["option"].lstrip("-").replace("dump-", "")
+        if summary["status"] != "written":
+            return ssh_summary.refused_file(name, summary.get("reason") or "")
+        return ssh_summary.ExportFile(name, display_path(summary["path"]),
+                                      ssh_summary.counted(summary["packets"], "packet"))
 
-    def _report_path(self):
-        """Where :meth:`_write_report` wrote the report; None when it was not written."""
-        path = self._written_paths().get(ssh_report.REPORT_FILENAME)
-        return display_path(path) if path else None
+    def _record_dump_files(self) -> None:
+        """Append every dump export (written or refused) to the summary files, in write
+        order."""
+        self._export_files().extend(self._dump_file(summary)
+                                    for summary in self._dump_summaries)
 
-    def _short_footer_lines(self) -> List[str]:
-        """One line per export file (``wireshark: 10 lines, 9 proven K -> <path>``, one per
-        ``--dump-packets``/``--dump-pcap``), then ``full keys + proof details: <report path>``."""
-        lines = [self._export_note] if getattr(self, "_export_note", None) else []
-        lines += [self._dump_note(summary) for summary in self._dump_summaries]
-        report = self._report_path()
-        if report:
-            lines.append(REPORT_NOTE + report)
+    def _summary_input(self, results) -> ssh_summary.SummaryInput:
+        """The overview input of *results*: the grouped sessions, the process
+        counts of :meth:`_analyse`, the key-log pids and the files written so far."""
+        scanned, analysed = getattr(self, "_process_counts", None) or (len(results),
+                                                                         len(results))
+        exported, no_cookie = self._wireshark_pids()
+        return ssh_summary.SummaryInput(self._sessions(results), scanned, analysed, exported,
+                                        no_cookie, tuple(self._export_files()))
+
+    def _schedule_summary(self, results) -> None:
+        """Machine output: queue the titled overview for stderr after the table
+        (``--summary``)."""
+        lines = ["", TEXT_COLUMN, ""] + ssh_summary.overview_lines(self._summary_input(results))
+        cli_epilogue.schedule("\n".join(lines) + "\n", self.config.get("summary") or "auto")
+
+    def _text_lines(self, results) -> List[str]:
+        """The text output: the overview, then the session blocks under ``--details``. No
+        leading empty line: the quick renderer already writes one after the title column."""
+        data = self._summary_input(results)
+        lines = ssh_summary.overview_lines(data)
+        if self.config.get("details"):
+            lines += ssh_text.detail_lines(data.sessions, data, bool(self.config.get("full_keys")))
         return lines
 
-    @staticmethod
-    def _dump_note(summary) -> str:
-        """``pcap: 12 packets -> <path>``, or ``pcap refused: <reason>``."""
-        name = summary["option"].lstrip("-").replace("dump-", "")
-        if summary["status"] == "written":
-            return "%s: %d packets -> %s" % (name, summary["packets"], summary["path"])
-        return "%s %s: %s" % (name, summary["status"], summary["reason"])
+    def _text_grid(self, results):
+        """The text output as a one-column grid (one row per line)."""
+        rows = ((0, (line,)) for line in self._text_lines(results))
+        return renderers.TreeGrid([(TEXT_COLUMN, str)], rows)
+
+    def _rows_grid(self, results):
+        """The machine output: the flat table, with the overview queued for stderr."""
+        self._schedule_summary(results)
+        return renderers.TreeGrid(ROW_COLUMNS, self._generator(results))
 
     def _image_name(self):
         """The basename of the image file beneath the plugin's layer; None when unknown."""
@@ -528,15 +573,20 @@ class SSHKeys(packet_dump.PacketDumpMixin, interfaces.plugins.PluginInterface):
         return os.path.basename(location) if location else None
 
     def _write_report(self, results) -> None:
-        """``--view sessions`` without ``--no-report``: write ``ssh_keys.report.txt``
-        (:func:`ssh_report.render_report`: full keys, proof details, the verbose export notes
-        of :meth:`_footer_lines` and the legend) through vol3's file handler."""
-        if self._view() != "sessions" or self.config.get("no_report"):
+        """Text output without ``--no-report``: write ``ssh_keys.report.txt``
+        (:func:`ssh_report.render_report`: under its title the overview of the files written
+        before it, then full keys, proof details, the verbose export notes of
+        :meth:`_footer_lines` and the legend) through vol3's file handler, then list it last
+        among the overview's files."""
+        if self.config.get("no_report"):
             return
         scopes = {int(t.pid) if t.pid is not None else -1: t.scope for t, _a in results}
+        overview = [""] + ssh_summary.overview_lines(self._summary_input(results))
         text = ssh_report.render_report(self._sessions(results), self._footer_lines(),
-                                        image_name=self._image_name(), scopes=scopes)
+                                        image_name=self._image_name(), scopes=scopes,
+                                        summary_lines=overview)
         path = self._write(ssh_report.REPORT_FILENAME, text)
+        self._record_file("report", ssh_report.REPORT_FILENAME, REPORT_DETAIL)
         vollog.info("memdiver.ssh: %s%s", REPORT_NOTE, path)
 
     def _footer_lines(self) -> List[str]:
@@ -571,12 +621,14 @@ class SSHKeys(packet_dump.PacketDumpMixin, interfaces.plugins.PluginInterface):
     def run(self):
         self._packet_records, self._session_times = [], []  # --dump-packets/--dump-pcap
         self._wireshark = []  # --export wireshark: (target, analysis, [SharedSecret])
-        self._written, self._export_note = {}, None   # output file -> written path; footer note
+        self._written, self._files = {}, []   # output file -> written path; summary files
+        self._process_counts = None   # (in scope, analysed), set by _analyse
         results = self._analyse()
         if self.config.get("export"):
             self._export(results)
         self._write_packet_exports(results)
+        self._record_dump_files()
+        if not cli_epilogue.text_output_wanted():
+            return self._rows_grid(results)
         self._write_report(results)   # after the exports: its Exports section lists them
-        columns = (ROW_COLUMNS if self._view() == "rows"
-                   else ssh_view.session_columns(format_hints.Hex))
-        return renderers.TreeGrid(columns, self._generator(results))
+        return self._text_grid(results)   # its Files section lists the report last

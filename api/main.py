@@ -420,6 +420,7 @@ def create_app() -> FastAPI:
 
     # Mount Marimo notebook at /notebook (before static files catch-all)
     _notebook_available = False
+    _notebook_reason = "mount_failed"
     _notebook_error: str | None = None
     try:
         import marimo
@@ -453,6 +454,7 @@ def create_app() -> FastAPI:
                 return RedirectResponse("/notebook/")
 
             _notebook_available = True
+            _notebook_reason = None
             logger.info("Marimo notebook mounted at /notebook/")
         else:
             _notebook_error = f"Notebook file not found: {notebook_path}"
@@ -469,6 +471,7 @@ def create_app() -> FastAPI:
         else:
             # Marimo is the one interface that is still opt-in, so this is the
             # only place a genuine "install the extra" hint is still correct.
+            _notebook_reason = "missing_dependency"
             _notebook_error = missing_package_message("Marimo", extra="marimo")
             logger.info("Marimo not installed, /notebook not available")
     except Exception as exc:
@@ -477,7 +480,7 @@ def create_app() -> FastAPI:
 
     @app.get("/api/notebook/status")
     def notebook_status():
-        return {"available": _notebook_available, "error": _notebook_error}
+        return {"available": _notebook_available, "error": _notebook_error, "reason": _notebook_reason}
 
     # Serve the built React frontend if it exists. Resolution (including the
     # MEMDIVER_FRONTEND_DIST override for packaged/relocated deployments) lives

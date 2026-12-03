@@ -49,7 +49,7 @@ from volatility3.framework import interfaces, renderers
 from volatility3.framework.configuration import requirements
 from volatility3.framework.renderers import format_hints
 
-from . import process_scope
+from . import cli_epilogue, process_scope, wireguard_go_text
 from . import wireguard_go_engine as engine
 from . import wireguard_go_packets
 from ..linux import packet_dump
@@ -72,6 +72,9 @@ class WireGuardGo(packet_dump.PacketDumpMixin, interfaces.plugins.PluginInterfac
         return process_scope.target_requirements(
             "Process IDs (default on an image: wireguard-go, tailscaled, "
             "com.wireguard*)") + process_scope.read_requirements() + [
+            requirements.BooleanRequirement(
+                name="details", optional=True, default=False,
+                description="Show full recovered material and verification evidence in text output"),
             requirements.BooleanRequirement(
                 name="no_fallback", optional=True, default=False,
                 description="Skip the layout-free adjacency search for handshakes that no "
@@ -232,21 +235,25 @@ class WireGuardGo(packet_dump.PacketDumpMixin, interfaces.plugins.PluginInterfac
                  "rows": [r.as_dict(self._exportable(r)) for r in a.rows]}
                 for t, a in results]
 
-    def _export(self, results) -> None:
+    def _export(self, results):
         mode = self.config.get("export")
+        files = []
         if mode == "json":
-            process_scope.write_text(self, "wireguard_go.json",
-                                     json.dumps(self._json(results), indent=1, sort_keys=True))
+            files.append(("json", "wireguard_go.json",
+                          json.dumps(self._json(results), indent=1, sort_keys=True)))
         elif mode == "keylog":
-            process_scope.write_text(self, "wireguard_go.keylog",
-                                     "\n".join(self._keylog(results)) + "\n")
-            process_scope.write_text(self, "wireguard_go.wg-transport.json",
-                                     json.dumps(self._transport(results), indent=1))
+            files.extend([
+                ("keylog", "wireguard_go.keylog", "\n".join(self._keylog(results)) + "\n"),
+                ("transport JSON", "wireguard_go.wg-transport.json",
+                 json.dumps(self._transport(results), indent=1)),
+            ])
         elif mode == "showconf":
             for target, analysis in results:
                 for index, iface in enumerate(self._interfaces(target, analysis)):
-                    process_scope.write_text(self, "wireguard_go.%s.%d.conf" % (target.pid, index),
-                                             kernel_wg.showconf(iface, self._include))
+                    files.append(("showconf", "wireguard_go.%s.%d.conf" % (target.pid, index),
+                                  kernel_wg.showconf(iface, self._include)))
+        return [(label, process_scope.write_text(self, name, content))
+                for label, name, content in files]
 
     # ------------------------------------------------------------------ output
 
@@ -283,9 +290,19 @@ class WireGuardGo(packet_dump.PacketDumpMixin, interfaces.plugins.PluginInterfac
     def run(self):
         self._packet_records, self._handshake_times = [], []  # --dump-packets/--dump-pcap
         results = self._analyse()
-        if self.config.get("export"):
-            self._export(results)
+        exports = self._export(results)
         self._write_packet_exports(results)
+        if cli_epilogue.text_output_wanted():
+            lines = wireguard_go_text.report(results, bool(self.config.get("details")))
+            if exports or self._dump_summaries or self.config.get("export"):
+                lines.append("")
+            lines.extend(packet_dump.detail(summary) for summary in self._dump_summaries)
+            lines.extend("Exported: %s (%s)" % (label, wireguard_go_text.display_path(path))
+                         for label, path in exports)
+            if self.config.get("export") and not exports:
+                lines.append("No %s files written" % self.config["export"])
+            return renderers.TreeGrid([("memdiver.wireguard_go", str)],
+                                      ((0, (line,)) for line in lines))
         columns = [("PID", int), ("Process", str), ("Kind", str), ("Key", str), ("Peer", str),
                    ("Slot", str), ("LocalIndex", format_hints.Hex),
                    ("RemoteIndex", format_hints.Hex), ("Address", format_hints.Hex),

@@ -631,7 +631,7 @@ export interface PreviewImportOptions {
 
 // Notebook
 export const getNotebookStatus = () =>
-  request<{ available: boolean; error: string | null }>("/api/notebook/status");
+  request<{ available: boolean; error: string | null; reason?: string | null }>("/api/notebook/status");
 
 // Convergence
 export const runConvergence = (body: {

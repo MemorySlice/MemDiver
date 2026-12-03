@@ -83,7 +83,8 @@ from volatility3.framework.configuration import requirements
 from volatility3.framework.layers import scanners
 from volatility3.framework.renderers import format_hints
 
-from . import btf_layouts
+from ..memdiver import cli_epilogue
+from . import btf_layouts, dmcrypt_text
 from .kernel_common import (IsfLayout, SafeReader, align_up, arch_of, find_module, isf_offset, isf_size,
                             iter_rb_nodes as _iter_rb, kernel_reader, kernel_release, module_symbol, nonzero,
                             symbol_address)
@@ -2207,20 +2208,21 @@ class DmCrypt(interfaces.plugins.PluginInterface):
             columns += [("Status", str), ("Driver", str), ("Detail", str), ("O2", str), ("O3", str)]
         return columns
 
-    def _export(self, records: List[Dict[str, Any]]) -> None:
+    def _export(self, records: List[Dict[str, Any]]) -> Optional[str]:
         mode = self.config.get("export")
         if mode == "masterkey":
             self._export_masterkeys(records)
         elif mode == "dmsetup":
-            self._export_dmsetup(records)
+            return self._export_dmsetup(records)
         elif mode == "json":
             with self.open("dmcrypt.json") as handle:
                 handle.write(json.dumps(self._json_report(records), indent=1).encode("utf-8"))
         elif mode == "cryptsetup":
             self._export_cryptsetup(records)
+        return None
 
-    def _export_dmsetup(self, records: List[Dict[str, Any]]) -> None:
-        """``dmcrypt.dmsetup.txt``: one ``name: table`` line per proven target; with
+    def _export_dmsetup(self, records: List[Dict[str, Any]]) -> str:
+        """``dmcrypt_dmsetup.txt``: one ``name: table`` line per proven target; with
         ``--export-unverified`` the others too, each after a ``# status: ...`` comment."""
         unverified, lines = self.config.get("export_unverified"), []
         for record in records:
@@ -2235,8 +2237,10 @@ class DmCrypt(interfaces.plugins.PluginInterface):
                 lines.append("# status: %s %s (%s)" % (_comment_text(name), verdict.status,
                                                         _comment_text(verdict.oracle)))
             lines.append("%s: %s" % (name, record["line"](verdict.key.hex() if verdict.key else None)))
-        with self.open("dmcrypt.dmsetup.txt") as handle:
+        filename = "dmcrypt_dmsetup.txt"
+        with self.open(filename) as handle:
             handle.write(("\n".join(lines) + "\n").encode("ascii"))
+        return getattr(handle, "preferred_filename", filename)
 
     def _export_cryptsetup(self, records: List[Dict[str, Any]]) -> None:
         """Per proven target: ``dmcrypt.<name>.volume-key`` (raw) + ``dmcrypt.<name>.open.sh``."""
@@ -2318,6 +2322,9 @@ class DmCrypt(interfaces.plugins.PluginInterface):
                     len(records), sum(1 for r in records if r["verdict"].key),
                     statuses.count(PROVEN), len(statuses) - statuses.count(PROVEN),
                     self.arch, self.kver)
-        if self.config.get("export"):
-            self._export(records)
+        filename = self._export(records)
+        if (self.config.get("verbose") and cli_epilogue.text_output_wanted()
+                and dmcrypt_text.report_wanted()):
+            report = dmcrypt_text.render(records, filename)
+            return renderers.TreeGrid([("linux.dmcrypt", str)], ((0, (line,)) for line in report))
         return renderers.TreeGrid(self._columns(), self._generator(records))

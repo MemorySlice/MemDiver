@@ -1,6 +1,7 @@
 """Differential diff view - two-run XOR comparison."""
 
 import logging
+from html import escape
 from typing import Any, Optional
 
 from memdiver.ui.locales import _
@@ -16,6 +17,7 @@ def render_differential_diff(
     label_b: str = _("Run 2"),
     max_rows: int = 64,
     bytes_per_row: int = 16,
+    start_offset: int = 0,
 ) -> Any:
     """Render a two-run XOR diff with color-coded changed bytes.
 
@@ -37,7 +39,7 @@ def render_differential_diff(
     if not dump_a or not dump_b:
         return mo.md(_("*Need two dumps for differential comparison.*"))
 
-    min_len = min(len(dump_a), len(dump_b))
+    min_len = min(len(dump_a), len(dump_b), max_rows * bytes_per_row)
     max_bytes = max_rows * bytes_per_row
 
     # Compute XOR diff
@@ -45,7 +47,7 @@ def render_differential_diff(
     lines = []
     for row_start in range(0, min(min_len, max_bytes), bytes_per_row):
         row_end = min(row_start + bytes_per_row, min_len)
-        parts = [render_offset_column(row_start)]
+        parts = [render_offset_column(start_offset + row_start)]
 
         for i in range(row_start, row_end):
             a, b = dump_a[i], dump_b[i]
@@ -86,7 +88,7 @@ def render_differential_diff(
         f'<div style="font-size:11px;color:{cs.TEXT_SECONDARY};margin-bottom:6px;">'
         + _("{label_a} vs {label_b} | {diff_count} bytes differ ({pct:.1f}%) | "
             "{min_len} bytes compared").format(
-                label_a=label_a, label_b=label_b, diff_count=diff_count,
+                label_a=escape(label_a), label_b=escape(label_b), diff_count=diff_count,
                 pct=pct, min_len=min_len)
         + '</div>'
         f'<pre style="font-family:monospace;font-size:12px;line-height:1.4;'

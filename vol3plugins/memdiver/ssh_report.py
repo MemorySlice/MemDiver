@@ -4,7 +4,9 @@ vol3's terminal renderers cannot indent or align a tree well, so the plugin also
 plain-text report next to its other exports. It renders the sessions of
 :func:`ssh_view.group_sessions` as fixed-width blocks:
 
-* a header (image name, session/process counts, sessions per best tier);
+* a header: the title (with the image name), then either the caller's *summary_lines* (the
+  plugin's ``ssh_summary`` block) or one line of session/process counts and sessions per best
+  tier;
 * per session one ``Session #n`` line (ciphers, best tier and proof);
 * per endpoint (process) one line (label, pid, tier, locator, ``no resident K``, scope) and its
   key rows, aligned column-wise within the endpoint: direction, kind/letter, cipher, length,
@@ -83,8 +85,12 @@ def _tier_counts(sessions: Sequence[Session]) -> str:
     return " ".join("%s=%d" % (t, counts[t]) for t in sorted(counts)) or "-"
 
 
-def _header(sessions: Sequence[Session], image_name: Optional[str]) -> List[str]:
+def _header(sessions: Sequence[Session], image_name: Optional[str],
+            summary_lines: Optional[Sequence[str]] = None) -> List[str]:
+    """The title, then *summary_lines* verbatim when given, else the one-line counts."""
     title = "%s — %s" % (TITLE, image_name) if image_name else TITLE
+    if summary_lines is not None:
+        return [title] + list(summary_lines)
     summary = "%d session(s), %d process(es); tiers: %s" % (
         len(sessions), _process_count(sessions), _tier_counts(sessions))
     return [title, summary]
@@ -234,13 +240,16 @@ def _section(title: str, texts: Iterable[str]) -> List[str]:
 
 def render_report(sessions: Iterable[Session], footer_lines: Iterable[str],
                   image_name: Optional[str] = None,
-                  scopes: Optional[Mapping[int, str]] = None) -> str:
+                  scopes: Optional[Mapping[int, str]] = None,
+                  summary_lines: Optional[Sequence[str]] = None) -> str:
     """The plain-text report of *sessions* (from :func:`ssh_view.group_sessions`).
 
     *footer_lines* (the plugin's export/summary notes) are reproduced verbatim (wrapped) under
-    ``Exports``; *scopes* optionally maps a pid to its capture scope (the flat Scope column)."""
+    ``Exports``; *scopes* optionally maps a pid to its capture scope (the flat Scope column);
+    *summary_lines* (the plugin's ``ssh_summary`` block), when given, follow the title verbatim
+    in place of the one-line session/process/tier counts."""
     sessions = list(sessions)
-    blocks = [_header(sessions, image_name)]
+    blocks = [_header(sessions, image_name, summary_lines)]
     blocks += [session_block(s, scopes or {}) for s in sessions]
     blocks.append(_section("Exports", list(footer_lines) or ["(none)"]))
     blocks.append(_section("Legend", LEGEND_LINES))

@@ -168,15 +168,16 @@ def test_every_registry_arg_is_one_plugin_argument():
         ("--module", "wireguard"), ("--module", "dm_crypt")}
 
 
-def test_every_sshkeys_check_asks_for_the_flat_rows_view():
-    """SSHKeys defaults to ``--view sessions`` (a tree); the checkers read the flat columns."""
+def test_no_sshkeys_check_passes_a_view():
+    """``-r json`` always gives SSHKeys' flat columns; ``--view`` is gone from the plugin."""
     ssh = {name: check for name, check in bridge.CHECKS.items() if check.plugin == "memdiver.ssh.SSHKeys"}
     assert set(ssh) == {"ssh_structural", "ssh_traffic", "ssh_tier_a_by_pid", "ssh_msl_slice"}
     for name, check in ssh.items():
-        at = check.args.index("--view")
-        assert check.args[at + 1] == "rows", name
-    assert bridge.CHECKS["ssh_traffic"].args == ("--export", "wireshark", "--view", "rows")
-    assert bridge.CHECKS["ssh_tier_a_by_pid"].args == ("--pid", "<ssh_tier_a[0].pid>", "--view", "rows")
+        assert not any(str(arg).startswith("--view") for arg in check.args), name
+    assert bridge.CHECKS["ssh_structural"].args == ()
+    assert bridge.CHECKS["ssh_msl_slice"].args == ()
+    assert bridge.CHECKS["ssh_traffic"].args == ("--export", "wireshark")
+    assert bridge.CHECKS["ssh_tier_a_by_pid"].args == ("--pid", "<ssh_tier_a[0].pid>")
 
 
 def test_gate_module_still_exposes_the_moved_names():
@@ -225,7 +226,7 @@ def write_sidecar(corpus, **extra):
 
 def test_dmsetup_export_must_equal_the_sidecar_table(corpus, tmp_path):
     write_sidecar(corpus, dmcrypt=[dict(d, dm_table_showkeys="0 8 crypt %s" % d["name"]) for d in sidecar()["dmcrypt"]])
-    export = tmp_path / "dmcrypt.dmsetup.txt"
+    export = tmp_path / "dmcrypt_dmsetup.txt"
     export.write_text("".join("%s: 0 8 crypt %s\n" % (n, n) for n in "abc"))
     code, verdict = run_with_export("dmcrypt_keys", corpus, "4level", dm_rows(), export, tmp_path)
     assert (code, verdict["ok"]) == (0, True) and "dmsetup" in verdict["detail"], verdict

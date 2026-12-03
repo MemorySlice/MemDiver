@@ -1,6 +1,7 @@
 """Cross-library comparison view - side-by-side hex panels."""
 
 import logging
+from html import escape
 from typing import Any, Dict, List, Optional
 
 from memdiver.ui.locales import _
@@ -15,6 +16,8 @@ def render_cross_library(
     offset: int,
     length: int = 32,
     context: int = 64,
+    *,
+    windows: Optional[list[dict]] = None,
 ) -> Any:
     """Render side-by-side hex panels for the same region across libraries.
 
@@ -36,10 +39,19 @@ def render_cross_library(
         return mo.md(_("*No library data for comparison.*"))
 
     panels = []
-    for lib_name, data in sorted(library_data.items()):
-        start = max(0, offset - context)
-        end = min(len(data), offset + length + context)
-        region = data[start:end]
+    if windows is None:
+        windows = []
+        for name, data in sorted(library_data.items()):
+            start = max(0, offset - context)
+            end = min(len(data), offset + length + context)
+            windows.append(dict(label=name, start=start, offset=offset,
+                                length=length, data=data[start:end].hex()))
+    for window in windows:
+        lib_name = escape(window["label"])
+        start = window["start"]
+        offset = window["offset"]
+        length = window["length"]
+        region = bytes.fromhex(window["data"])
 
         # Classify bytes: key region highlighted
         classes = []
@@ -63,7 +75,7 @@ def render_cross_library(
     html = (
         f'{cs.BASE_CSS}'
         f'<div class="memdiver-panel">'
-        f'<div class="memdiver-header">{_("Cross-Library Comparison: {secret_type}").format(secret_type=secret_type)}</div>'
+        f'<div class="memdiver-header">{_("Cross-Library Comparison: {secret_type}").format(secret_type=escape(secret_type))}</div>'
         f'<div style="display:flex;gap:12px;overflow-x:auto;">'
         + "".join(panels)
         + '</div></div>'

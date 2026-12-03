@@ -2,7 +2,7 @@
 
 :::{admonition} Available in
 :class: tip
-**SPA** (bottom tab `variance`, exploration mode) · Marimo: component exists (`ui/views/variance_map.py`), not wired in `run.py`
+**SPA** (bottom tab `variance`, exploration mode) · **Marimo** (Research Mode → Dataset → Research views)
 :::
 
 Select a hit or a neighborhood overlay in the hex viewer. Open the `variance`
@@ -23,4 +23,5 @@ during search reduction.
 For whole-dump classes, use the [consensus view](consensus.md) and its
 [hex overlay](consensus.md#hex-overlay).
 
-To render it in Marimo today, import the view directly into a custom cell.
+
+Select Cross-run variance map after running dataset analysis. Choose a library and file offset with at least two raw captures from the selected phase.

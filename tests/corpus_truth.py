@@ -17,7 +17,7 @@ from pathlib import Path
 
 
 def _assert_dmsetup(out: Path, devices: dict) -> None:
-    lines = (out / "dmcrypt.dmsetup.txt").read_text().splitlines()
+    lines = (out / "dmcrypt_dmsetup.txt").read_text().splitlines()
     assert sorted(lines) == sorted("%s: %s" % (n, d["dm_table_showkeys"]) for n, d in devices.items())
 
 

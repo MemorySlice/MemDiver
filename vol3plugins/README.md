@@ -158,15 +158,22 @@ vol -p "$(memdiver vol3 plugin-dir)" -s symbols --offline -f memory.lime memdive
 vol -p "$(memdiver vol3 plugin-dir)" -f samples/ssh_libssh_client.msl memdiver.ssh.SSHKeys
 ```
 
-```
-Volatility 3 Framework 2.27.0
-PID	Process	Implementation	Tier	Direction	Kind	Cipher	KeyHex	Length	Address	Copies	Proven	Scope	Detail
-15	-	libssh	A	c2s	iv/A	aes256-ctr	ed3d7bca...	16	0xaaaae3dbf8f0	3	oracle:ssh-kdf-consistency	msl:15	tier A: keys ABCDEF re-derived (RFC 4253, sha256, ...
-15	-	libssh	A	s2c	iv/B	aes256-ctr	6ede34f9...	16	0xaaaae3dbf920	3	oracle:ssh-kdf-consistency	msl:15	tier A: keys ABCDEF re-derived (RFC 4253, sha256, ...
-15	-	libssh	A	c2s	key/C	aes256-ctr	58e02233...	32	0xaaaae3dbf950	2	oracle:ssh-kdf-consistency	msl:15	tier A: keys ABCDEF re-derived (RFC 4253, sha256, ...
-15	-	libssh	A	s2c	key/D	aes256-ctr	7a2e7c9f...	32	0xaaaae3dbf980	2	oracle:ssh-kdf-consistency	msl:15	tier A: keys ABCDEF re-derived (RFC 4253, sha256, ...
-15	-	libssh	A	c2s	mac/E	hmac-sha2-256	1b50e0a2...	32	0xaaaae3dbf9b0	1	oracle:ssh-kdf-consistency	msl:15	tier A: keys ABCDEF re-derived (RFC 4253, sha256, ...
-15	-	libssh	A	s2c	mac/F	hmac-sha2-256	dae13607...	32	0xaaaae3dbf9e0	1	oracle:ssh-kdf-consistency	msl:15	tier A: keys ABCDEF re-derived (RFC 4253, sha256, ...
+The default output is a short overview (an excerpt; `--details` adds one block per session with its key records, and `-r json` gives the flat rows of one row per key):
+
+```text
+memdiver.ssh.SSHKeys
+
+Processes: 1 read, 1 analysed, 1 with recovered material
+Sessions:  1
+
+ID  Processes  Cipher      Best check  Unverified  Key log
+1   libssh:15  aes256-ctr  KDF         0           -
+
+Material records: 6
+  Cipher keys:     2
+  MAC keys:        2
+  IVs:             2
+...
 ```
 
 Tier A means all six RFC 4253 keys were re-derived from the shared secret `K`, the exchange hash `H` and the session ID found in the same memory.
@@ -304,6 +311,10 @@ Every plugin accepts its name with or without the class suffix (`linux.dmcrypt` 
 | `--export {json,keylog,wireshark}` | `ssh_keys.json`, OpenSSH NEWKEYS keylog, or Wireshark SSH key log |
 | `--export-unverified` | Also export unproven keys |
 | `--dump-packets DIR`, `--dump-pcap FILE` | Write packets whose tag verified under a proven key |
+| `--details` | After the overview, print one block per session (key records, fingerprints, addresses, verification, provenance, export status) |
+| `--full-keys` | Print the full key hex in the details |
+| `--no-report` | Do not write `ssh_keys.report.txt` |
+| `--summary {auto,always,never}` | The overview on stderr when a machine renderer (`-r json`, `-r csv`, `-r pretty`) is used. Default `auto`: only from `vol` with stderr on a terminal |
 
 ### memdiver.wireguard_go.WireGuardGo
 

@@ -308,8 +308,10 @@ Example: open the SSH key log in Wireshark.
 3. In Wireshark, open **Edit**, **Preferences**, **Protocols**, **SSH**.
 4. Set the key log file to the file you downloaded.
 
-In the default view the plugin output ends with a `summary` node. Its note
-`wireshark: N proven K exported (pids …)` names the processes whose `K` is in the file.
+On the `vol` command line, the overview marks each session that is in the file
+as `Exported` in its `Key log` column. MemDiver runs `vol` with `-r json`, so the
+vol3 tab shows the flat rows: the `wireshark-secret` rows name the processes whose
+`K` is in the file.
 
 Wireshark then decrypts the SSH connections of the capture. For the
 capture, the result and the Wireshark screenshots, see
@@ -323,18 +325,17 @@ vol -p vol3plugins -f image.lime memdiver.ssh.SSHKeys --pid 9929 --export json
 ```
 
 It runs on a `.msl` process slice (no MemDiver needed) or, with `--pid`, on a Linux
-image (default: every `ssh`, `sshd`, `dropbear` process). The default output is a tree
-grouped by SSH session: the session, then each process that holds its keys (client and
-server of one connection are one session), then the keys with short fingerprints and a
-short proof (`kdf`, `state`, `residue`, `peer:<pid>`, `unverified`). A trailing `summary`
-node has one short note per export file and names the report file. Each such run also writes
-`ssh_keys.report.txt` to the `-o` directory: the full key hex, every address, the copy count
-and the full proof text per process, the export results and the tier legend (`--no-report`
-skips it and puts the long notes and the legend back in the table). `--full-keys` prints the
-full key hex in the table. The default renderer separates cells with tabs and does not align
-them, and the `*`, `**`, `***` in front of the rows are the tree depth; `-r pretty` aligns
-the columns. `--view rows` prints the flat table of one row per key (full hex, `Proven`,
-`Detail`) and writes no report; use it for `-r json` and `-r csv` (see the
+image (default: every `ssh`, `sshd`, `dropbear` process). Under the `vol` command line the
+default output is a text overview: the processes read and analysed, one line per SSH
+session (client and server of one connection are one session) with its cipher, best check
+and key-log status, the material records per kind, the verification legend, the Wireshark
+export and the files written. `--details` adds one block per session with its key records,
+value fingerprints, addresses, verification, provenance and export status; `--full-keys`
+prints the full hex there. The text mode also writes `ssh_keys.report.txt` to the `-o`
+directory (the overview, then the full key hex, every address and the full proof text per
+process; `--no-report` skips it). With `-r json`, `-r csv` or `-r pretty` the plugin gives
+the flat rows of one row per key (full hex, `Proven`, `Detail`), and MemDiver always runs
+it that way. `--summary` prints the overview on stderr in that case (see the
 [plugin reference](../vol3/plugins/memdiver_ssh.md#output)).
 Each key names its proof tier:
 

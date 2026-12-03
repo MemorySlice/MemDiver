@@ -1,10 +1,11 @@
 # Cross-library comparison
 
-:::{admonition} Availability
-:class: warning
-Component files exist (`ui/views/cross_library.py`, `frontend/src/components/charts/CrossLibraryHex.tsx`) but neither is currently wired into the active SPA layout or the `run.py` Marimo notebook. The SPA does ship `HexComparison` / `HexOverlay` for dump-vs-dump comparison inside a single library.
+:::{admonition} Available in
+:class: tip
+**Marimo** (Research Mode → Dataset → Research views)
 :::
 
 Side-by-side hex panels for the same secret type across two or more libraries. Reveals how different implementations serialize the same cryptographic primitive.
 
-To render it today, import the component into a custom Marimo cell or extend the SPA workspace.
+
+Select Cross-library comparison after running dataset analysis. Choose a secret type found in at least two libraries.

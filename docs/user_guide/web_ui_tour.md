@@ -289,7 +289,7 @@ After an Android cold boot Scudo has placed every heap chunk somewhere else, so 
 - **Key sizes**: the window sizes brute-force tries, for example `48` for a SHA-384 TLS 1.3 traffic secret.
 - **Scudo chunk verdicts** replaces the funnel: every chunk of the reference gets one verdict and counts as kept, dropped or *not judged*. A chunk whose signature is absent from another run was never compared, so it is not judged rather than ruled out. Warnings about the scan appear below the table.
 
-The method stops at brute-force. **Volatility 3 plugin generation is not supported yet with it**, because a plugin is built from the per-byte variance around a hit. This method compares whole chunks across runs instead of byte positions. The N-sweep, escalation and Refine need the positional consensus for the same reason. See also [Scudo allocator](../heap/scudo_allocator.md).
+The method stops at brute-force. **The Scudo method does not yet support Volatility 3 plugin generation**, because a plugin is built from the per-byte variance around a hit. This method compares whole chunks across runs instead of byte positions. The N-sweep, escalation and Refine need the positional consensus for the same reason. See also [Scudo allocator](../heap/scudo_allocator.md).
 
 ### Windows heap across processes
 

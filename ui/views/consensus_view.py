@@ -23,14 +23,18 @@ def render_consensus_view(
     Returns:
         mo.Html with consensus summary and classification chart.
     """
+    if not consensus or consensus.size == 0:
+        return mo.md(_("*No consensus data. Need >= 2 dumps at the same phase.*"))
+    return render_consensus_counts(mo, consensus.classification_counts(), consensus.num_dumps, title)
+
+
+def render_consensus_counts(mo, counts, num_dumps, title):
+    """Render a summary directly from recorded counts."""
+    from html import escape
     from memdiver.ui.components import color_scheme as cs
     from memdiver.ui.components.html_builder import stat_row
 
-    if not consensus or consensus.size == 0:
-        return mo.md(_("*No consensus data. Need >= 2 dumps at the same phase.*"))
-
-    counts = consensus.classification_counts()
-    total = consensus.size
+    total = sum(counts.values())
 
     # Classification bars
     bars = []
@@ -59,13 +63,13 @@ def render_consensus_view(
 
     stats = (
         stat_row(_("Total bytes"), f"{total:,}")
-        + stat_row(_("Dumps analyzed"), str(consensus.num_dumps))
+        + stat_row(_("Dumps analyzed"), str(num_dumps))
     )
 
     html = (
         f'{cs.BASE_CSS}'
         f'<div class="memdiver-panel">'
-        f'<div class="memdiver-header">{title}</div>'
+        f'<div class="memdiver-header">{escape(title)}</div>'
         f'{stats}'
         f'<div style="margin-top:12px;">{"".join(bars)}</div>'
         f'</div>'

@@ -233,6 +233,36 @@ class ProjectDB(_GroundTruthMixin, _SurvivalMixin, _ConsensusMixin,
         self._ibis = ibis.duckdb.from_connection(self._conn)
         self._available = True
 
+    def save_notebook_result(self, name, payload):
+        """Append one complete notebook save to the project database."""
+        import json
+        from uuid import uuid4
+
+        result_id = str(uuid4())
+        self._conn.execute(
+            "INSERT INTO notebook_results VALUES (?, ?, current_timestamp, ?)",
+            [result_id, name, json.dumps(payload, allow_nan=False)],
+        )
+        return result_id
+
+    def list_notebook_results(self):
+        return self._conn.execute(
+            "SELECT id, name, CAST(created_at AS VARCHAR) FROM notebook_results ORDER BY created_at DESC"
+        ).fetchall()
+
+    def load_notebook_result(self, result_id):
+        import json
+
+        row = self._conn.execute(
+            "SELECT payload FROM notebook_results WHERE id = ?", [result_id]
+        ).fetchone()
+        if row is None:
+            raise ValueError("Saved notebook result no longer exists.")
+        payload = json.loads(row[0])
+        if payload.get("version") != 1:
+            raise ValueError("Unsupported notebook save version.")
+        return payload
+
     def close(self) -> None:
         if self._conn is not None: self._conn.close(); self._conn = None
         self._ibis = None; self._available = False

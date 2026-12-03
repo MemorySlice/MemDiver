@@ -576,7 +576,7 @@ export function logSmoke(stem: string, run: PluginRun): void {
  * lines, `/proc/keys` text, transport JSON, a Wireshark key log. The run keeps them for download (`exportedFiles`).
  */
 const EXPORT_FILES: Record<string, string> = {
-  "linux.dmcrypt dmsetup": "dmcrypt.dmsetup.txt", "linux.wireguard json": "wireguard.json",
+  "linux.dmcrypt dmsetup": "dmcrypt_dmsetup.txt", "linux.wireguard json": "wireguard.json",
   "linux.keyring keyctl": "keyring.proc_keys.txt", "linux.fscrypt json": "fscrypt.json",
   "linux.ecryptfs json": "ecryptfs.json", "memdiver.ssh.SSHKeys wireshark": "ssh_keys.wireshark.log",
   "memdiver.wireguard_go.WireGuardGo keylog": "wireguard_go.wg-transport.json",

@@ -98,7 +98,7 @@ Traffic decryption requires the tools named in each example. Example 3's mount d
 | What you need to know | Details |
 |---|---|
 | **Question** | Can recovered SSH material enable authenticated decryption of the recorded connections? |
-| **Required files** | v2f image, shared Linux ISF, `secrets.json` for comparison, and v2f `traffic.tar`; the ChaCha demonstration additionally uses `ssh_wireshark_demo.tar.gz`. |
+| **Required files** | v2f image (`ubuntu-24.04-secrets-x86-4level-v2f-traffic_6.8.0-136-generic.lime`), shared Linux ISF, `secrets.json` for comparison, and v2f `traffic.tar`; the ChaCha demonstration additionally uses `ssh_wireshark_demo.tar.gz`. |
 | **Reference** | Logged session material for nine AES connections; authenticated decryption for the two ChaCha connections, whose keys were not logged. |
 | **Recorded result** | All 63 logged session values are present in the plugin output or key log. Stock Wireshark decrypts the nine AES connections; the two ChaCha connections use the separate demo helper. |
 | **Boundary** | Availability of SSH session keys does not guarantee that the shared secret required by the stock Wireshark key-log format is still resident. |
@@ -152,12 +152,12 @@ When `linux.pslist` lists processes such as `systemd`, Volatility has identified
 
 ```bash
 vol -q --offline -p "$(memdiver vol3 plugin-dir)" \
-    -s symbols -f "$image" -o out memdiver.ssh.SSHKeys --export wireshark --view rows
+    -s symbols -f "$image" -r json -o out memdiver.ssh.SSHKeys --export wireshark > rows.json
 ```
 
-The all-process warning is expected when you omit `--pid` and `--comm`. The plugin checks each process for an SSH identification string or key exchange name before analysing it. This command writes `out/ssh_keys.wireshark.log`. A repeat run with Volatility 3 Framework 2.28.2 exported 10 `SHARED_SECRET` entries. TShark 4.6.7 verified good MACs on 59 frames across nine streams using that log.
+The all-process warning is expected when you omit `--pid` and `--comm`. The plugin checks each process for an SSH identification string or key exchange name before analysing it. This command writes `out/ssh_keys.wireshark.log`, and `-r json` gives the flat rows in `rows.json`. Without `-r json` the plugin prints a short session overview instead. A repeat run with Volatility 3 Framework 2.28.2 exported 10 `SHARED_SECRET` entries. TShark 4.6.7 verified good MACs on 59 frames across nine streams using that log.
 
-The run took 190 s and reported 117 rows over 23 processes. The excerpt shows the OpenSSH and Dropbear chacha20-poly1305 sessions, the libssh client and its Paramiko peer, and one session each of the Dropbear and OpenSSH groups (columns `Address`, `Copies`, `Scope` and `Detail` omitted):
+The run took 190 s and reported 117 rows over 23 processes. The excerpt shows `rows.json` as a table: the OpenSSH and Dropbear chacha20-poly1305 sessions, the libssh client and its Paramiko peer, and one session each of the Dropbear and OpenSSH groups (columns `Address`, `Copies`, `Scope` and `Detail` omitted):
 
 ```
 WARNING  volatility3.plugins.memdiver.ssh: memdiver.ssh: --export wireshark without --pid/--comm: scanning all 69 processes (those holding an SSH identification string or KEX name are analysed); use --comm to narrow
@@ -253,7 +253,7 @@ tshark -r ssh_lo.pcap -o ssh.keylog_file:out/ssh_keys.wireshark.log -Y 'ssh.mac.
 
 59 packets on streams 2 to 10 report `[MAC Status: Good]`. Without the key log the same filter matches nothing. Figures 3 and 4 show the decrypted libssh connection and the command output the server sent back.
 
-[check: TShark MAC verification (C-SSH8)](../tests/test_vol3plugins_corpus_gate.py#L6384 "test_C_SSH8_wireshark_key_log_decrypts_the_wire_capture")
+[check: TShark MAC verification (C-SSH8)](../tests/test_vol3plugins_corpus_gate.py#L6373 "test_C_SSH8_wireshark_key_log_decrypts_the_wire_capture")
 
 ![Figure 3: Decrypted SSH connection](figures/03_ssh_decrypted_overview.png)
 
@@ -305,7 +305,7 @@ The demo decrypts 57 messages of the OpenSSH connection and 55 of the Dropbear c
 | What you need to know | Details |
 |---|---|
 | **Question** | Which recorded WireGuard traffic can be decrypted with material recovered from the userspace implementation? |
-| **Required files** | v2g image, shared Linux ISF, its `.secrets.json` reference file, and the traffic archive containing `wggo_gtgvA.pcap`. |
+| **Required files** | v2g image (`ubuntu-24.04-secrets-x86-4level-v2g-wggo-traffic_6.8.0-136-generic.lime`), shared Linux ISF, its `.secrets.json` reference file, and the traffic archive containing `wggo_gtgvA.pcap`. |
 | **Reference** | The guest's `wg show` output and valid tags on the separately recorded traffic. |
 | **Recorded result** | The supplied transport-decryption helper authenticates 490 of 1661 transport messages. Two are keepalives, leaving 488 inner packets in the output. |
 | **Boundary** | Only retained keypairs cover those packets. The steps distinguish stock Wireshark handshake decryption from the separate transport-key helper. |
@@ -327,25 +327,11 @@ vol -q -p "$(memdiver vol3 plugin-dir)" -s symbols -f ubuntu-24.04-secrets-x86-4
     -o out memdiver.wireguard_go --export keylog
 ```
 
-The run took 114 s. Each process reports its static private key, its peer, the preshared key, and the send and receive keys of the current and previous keypair (columns `Address` to `Scope` trimmed, `Detail` shortened):
-
-```
-PID	Process	Kind	Key	Peer	Slot	LocalIndex	RemoteIndex	...	Proven	Detail
-8068	wireguard-go	static-private	sha256:e0bd2e666f33ae86	-	-	0x0	0x0	...	oracle:x25519-pubkey	X25519(private)*G == the public key stored right after it; ...
-8068	wireguard-go	peer-public	sha256:4936f31781d0abda	sha256:4936f31781d0abda	-	0x0	0x8e004c63	...	oracle:x25519-dh-consistency	X25519(static_private, remoteStatic) == precomputedStaticStatic; ...
-8068	wireguard-go	preshared	sha256:a485c14789f23889	sha256:4936f31781d0abda	-	0x0	0x8e004c63	...	bound:peer-handshake	no PSK oracle exists: bound to the proven peer of this trusted handshake
-8068	wireguard-go	send	sha256:d540d32a73740767	sha256:4936f31781d0abda	current	0x78af4428	0x8e004c63	...	oracle:packet-residue	O_pkt(recv+send); send: ciphertext counter=45 ...
-8068	wireguard-go	receive	sha256:87c6040b6c07bc20	sha256:4936f31781d0abda	current	0x78af4428	0x8e004c63	...	oracle:packet-residue	O_pkt(recv+send); recv: ciphertext counter=44 ...
-8068	wireguard-go	send	sha256:6898724fcc1b58ac	sha256:4936f31781d0abda	previous	0x44a10e5e	0x535fb2fb	...	oracle:packet-residue	...
-8068	wireguard-go	receive	sha256:b17dfff0a0948cf8	sha256:4936f31781d0abda	previous	0x44a10e5e	0x535fb2fb	...	oracle:packet-residue	...
-8080	wireguard-go	static-private	sha256:1098bd99e33f3c6b	-	-	0x0	0x0	...	oracle:x25519-pubkey	...
-8080	wireguard-go	peer-public	sha256:f9f259126219213c	sha256:f9f259126219213c	-	0x0	0x78af4428	...	oracle:x25519-dh-consistency	...
-8080	wireguard-go	preshared	sha256:a485c14789f23889	sha256:f9f259126219213c	-	0x0	0x78af4428	...	bound:peer-handshake	...
-8080	wireguard-go	send	sha256:87c6040b6c07bc20	sha256:f9f259126219213c	current	0x8e004c63	0x78af4428	...	oracle:packet-residue	...
-8080	wireguard-go	receive	sha256:d540d32a73740767	sha256:f9f259126219213c	current	0x8e004c63	0x78af4428	...	oracle:packet-residue	...
-8080	wireguard-go	send	sha256:b17dfff0a0948cf8	sha256:f9f259126219213c	previous	0x535fb2fb	0x44a10e5e	...	oracle:packet-residue	...
-8080	wireguard-go	receive	sha256:6898724fcc1b58ac	sha256:f9f259126219213c	previous	0x535fb2fb	0x44a10e5e	...	oracle:packet-residue	...
-```
+The default summary reports two processes, one reciprocal peer pair, and 14 material
+records. The current and previous generations each have four packet-verified transport
+records. The footer lists the WireGuard keylog and transport JSON paths. Append
+`--details` to see individual values, packet evidence, and provenance. Use `-r json`
+before the plugin name for the flat rows.
 
 The send key in one process matches the receive key in the other, with the indices reversed. A `packet-residue` result means the key authenticated a ChaCha20-Poly1305 packet still in the process's buffers.
 
@@ -464,7 +450,7 @@ wrote 488 decrypted packet(s) to out/wggo_gtgvA_decrypted.pcap
 
 490 of 1661 transport packets decrypt with a valid tag: every packet of the four keypairs still in memory (receiver indices 0x535fb2fb, 0x44a10e5e, 0x8e004c63, 0x78af4428). The other ten indices belong to keypairs replaced by earlier rekeys. The two keepalives carry no inner packet, so the output holds 488 packets. Opened in Wireshark, it shows the encapsulated protocol (Figure 9).
 
-[check: image and packets (C-WGGO3)](../tests/test_vol3plugins_corpus_gate.py#L6461 "test_C_WGGO3_wireguard_go_image_proven_and_wire_decrypted")
+[check: image and packets (C-WGGO3)](../tests/test_vol3plugins_corpus_gate.py#L6450 "test_C_WGGO3_wireguard_go_image_proven_and_wire_decrypted")
 
 ![Figure 9: WireGuard transport packets decrypted with keys from memory](figures/09_wggo_decrypted_transport.png)
 
@@ -479,7 +465,7 @@ wrote 488 decrypted packet(s) to out/wggo_gtgvA_decrypted.pcap
 | What you need to know | Details |
 |---|---|
 | **Question** | Can the recovered volume key open the encrypted container and recover the original files? |
-| **Required files** | v2b image, shared Linux ISF, its `.secrets.json` reference file, and `containers.tar` containing `veracrypt.hc` and `samples.sha256`. |
+| **Required files** | v2b image (`ubuntu-24.04-secrets-x86-4level-v2b_6.8.0-136-generic.lime`), shared Linux ISF, its `.secrets.json` reference file, and `containers.tar` containing `veracrypt.hc` and `samples.sha256`. |
 | **Reference** | The guest-recorded volume key and the hashes of four planted files. |
 | **Recorded result** | The exported dm-crypt configuration opens the VeraCrypt container read-only; all four file hashes match. |
 | **Boundary** | This example uses the mounted container's dm-crypt state and page-cache evidence. The no-symbols scan does not provide the same VeraCrypt verification. |
@@ -514,7 +500,7 @@ gt_luks2	dm-0	crypt:0+98304	aes-xts-plain64	plain64	4096	7:0 (loop0)	64	sha256:1
 gt_veracrypt	dm-2	crypt:0+130560	aes-xts-plain64	plain64	512	7:2 (loop2)	64	sha256:d9c158feff10f3b2	crypt_config.key	O1+O3:pagecache-pair	proven	n/a: not a LUKS device	pass: loop-backing unit at dm sector 0 decrypts to the resident dm page (512 bytes)
 ```
 
-`out/dmcrypt.dmsetup.txt` holds one line per device in `dmsetup table --showkeys` format (key shown as fingerprint):
+`out/dmcrypt_dmsetup.txt` holds one line per device in `dmsetup table --showkeys` format (key shown as fingerprint):
 
 ```
 gt_luks1: 0 651264 crypt aes-cbc-essiv:sha256 <a6064c51dfc3a142> 0 7:1 4096
@@ -534,7 +520,7 @@ A VeraCrypt volume has no LUKS header to check a key against, so the key is prov
 | Start / length (sectors) | 0 / 130560 | 0 / 130560 | Yes |
 | IV offset / data offset (sectors) | 256 / 256 | 256 / 256 | Yes |
 | Backing device | 7:2 (`/dev/loop2`) | 7:2 (loop2) | Yes |
-| Whole `dmsetup` line | `dm_table_showkeys` | `gt_veracrypt:` line of `dmcrypt.dmsetup.txt` | Yes, string-equal |
+| Whole `dmsetup` line | `dm_table_showkeys` | `gt_veracrypt:` line of `dmcrypt_dmsetup.txt` | Yes, string-equal |
 
 The lines of the two LUKS devices are string-equal to their ground truth as well.
 
@@ -547,7 +533,7 @@ The practical recovery check opens the real container using the exported line an
 LOOP=$(losetup -r -f --show /work/containers/veracrypt.hc)
 MM=$(lsblk -dno MAJ:MIN $LOOP)
 # The plugin's dmsetup line with the backing device replaced
-TABLE=$(python3 /tools/mount_proof_userspace.py dm-line --dmsetup dmcrypt.dmsetup.txt --name gt_veracrypt --device $MM)
+TABLE=$(python3 /tools/mount_proof_userspace.py dm-line --dmsetup dmcrypt_dmsetup.txt --name gt_veracrypt --device $MM)
 dmsetup create --noudevsync --readonly mp_veracrypt --table "$TABLE"
 dmsetup mknodes mp_veracrypt
 # Mount read-only and read a planted file
@@ -574,7 +560,7 @@ veracrypt dmsetup 4/4 MATCH
 
 The recovered key opens a readable FAT filesystem. The four file hashes match the guest’s capture-time record in `samples.sha256`, confirming that the recovered plaintext is correct. Unmount and release the device afterwards (`umount`, `dmsetup remove`, `losetup -d`): loop and device-mapper devices belong to the Docker VM and are shared by every container. [`tools/vol3_capture/mount_proof.sh`](../tools/vol3_capture/mount_proof.sh) runs the same steps for all containers of v2b (LUKS1, LUKS2, VeraCrypt, fscrypt, eCryptfs, gocryptfs) and also opens the VeraCrypt volume without device-mapper, in Python, from the dmsetup line alone.
 
-[check: containers and files (C-MOUNT1)](../tests/test_vol3plugins_corpus_gate.py#L2476 "test_C_MOUNT1_recovered_keys_open_the_real_containers") · [Mount verification script](../tools/vol3_capture/mount_proof.sh)
+[check: containers and files (C-MOUNT1)](../tests/test_vol3plugins_corpus_gate.py#L2465 "test_C_MOUNT1_recovered_keys_open_the_real_containers") · [Mount verification script](../tools/vol3_capture/mount_proof.sh)
 
 ---
 
@@ -585,7 +571,7 @@ The recovered key opens a readable FAT filesystem. The four file hashes match th
 | What you need to know | Details |
 |---|---|
 | **Question** | Which traffic is accessible with keys recovered from kernel WireGuard? |
-| **Required files** | v2f image, shared Linux ISF, its `.secrets.json` reference file, and the traffic archive containing `wg_gtvethA.pcap`. |
+| **Required files** | v2f image (`ubuntu-24.04-secrets-x86-4level-v2f-traffic_6.8.0-136-generic.lime`), shared Linux ISF, its `.secrets.json` reference file, and the traffic archive containing `wg_gtvethA.pcap`. |
 | **Reference** | Guest configuration records and authenticated decryption of the separately recorded traffic. |
 | **Recorded result** | The transport-decryption helper decrypts 482 of 1661 transport messages using the retained current and previous keypairs. |
 | **Boundary** | Earlier keypairs are no longer available. A preshared key bound to a verified peer is not itself oracle-proven. |
@@ -741,7 +727,7 @@ wrote 480 decrypted packet(s) to out/wg_gtvethA_decrypted.pcap
 
 482 of 1661 transport packets decrypt and pass ChaCha20-Poly1305 tag verification: every packet of the current and previous keypair (receiver indices 0x56897525, 0xbd8abfdd, 0x47de1faf, 0x672a2492). Older keypairs were wiped by the kernel after rekeying. Figure 13 shows the output in Wireshark.
 
-[check: traffic packets (C-WG5)](../tests/test_vol3plugins_corpus_gate.py#L6433 "test_C_WG5_kernel_transport_keys_decrypt_the_wire_capture")
+[check: traffic packets (C-WG5)](../tests/test_vol3plugins_corpus_gate.py#L6422 "test_C_WG5_kernel_transport_keys_decrypt_the_wire_capture")
 
 ![Figure 13: Kernel WireGuard transport packets decrypted with keys from memory](figures/13_kwg_decrypted_transport.png)
 
@@ -809,7 +795,7 @@ Each process contributes two proven 64-byte ChaCha20-Poly1305 keys (`ks:chacha20
 
 ### Validation of Extracted Keys
 
-[check: image-only synthesis and held-out verification (C-XOS3)](../tests/test_vol3plugins_corpus_gate.py#L6530 "test_C_XOS3_image_only_discover_synthesizes_and_proves_the_held_out_pid")
+[check: image-only synthesis and held-out verification (C-XOS3)](../tests/test_vol3plugins_corpus_gate.py#L6519 "test_C_XOS3_image_only_discover_synthesizes_and_proves_the_held_out_pid")
 
 | Field | Reference | Plugin | Match |
 |-------|--------------|--------|-------|
@@ -887,7 +873,7 @@ The run took 38 s. The last target is the held-out `.msl`. Blind discovery witho
 
 ### Validation of Extracted Keys
 
-[check: held-out minidump (C-XOS2)](../tests/test_vol3plugins_corpus_gate.py#L5881 "test_C_XOS2_x64_plugin_learned_on_three_proves_the_held_out_dump") · [check: same plugin on the image (C-XOS2)](../tests/test_vol3plugins_corpus_gate.py#L5941 "test_C_XOS2_image_held_out_plugin_proves_the_keys_by_pid")
+[check: held-out minidump (C-XOS2)](../tests/test_vol3plugins_corpus_gate.py#L5870 "test_C_XOS2_x64_plugin_learned_on_three_proves_the_held_out_dump") · [check: same plugin on the image (C-XOS2)](../tests/test_vol3plugins_corpus_gate.py#L5930 "test_C_XOS2_image_held_out_plugin_proves_the_keys_by_pid")
 
 | Field | Reference | Plugin | Match |
 |-------|--------------|--------|-------|
@@ -919,7 +905,7 @@ On the minidump the plugin returns two rows (Scope `msl:5996`, 36 s), on the ima
 | What you need to know | Details |
 |---|---|
 | **Question** | Can a plugin learned from one Linux image recover verified session keys in an excluded process and a separate capture? |
-| **Required files** | v2b and v2c images, the shared Linux ISF, and the `.secrets.json` reference files. |
+| **Required files** | v2b image (`ubuntu-24.04-secrets-x86-4level-v2b_6.8.0-136-generic.lime`) and v2c image (`ubuntu-24.04-secrets-x86-la57-v2c_6.8.0-136-generic.lime`), the shared Linux ISF, and the `.secrets.json` reference files. |
 | **Learning and evaluation** | Learn on three v2b OpenSSH sessions; test the fourth v2b session and all four v2c sessions. |
 | **Reference** | Keys logged by the Paramiko peers. The blind discovery command receives a process name, not those key values. |
 | **Recorded result** | The held-out v2b session yields its four expected key slots. On v2c the same plugin verifies all 16 expected key slots across four sessions. |
@@ -992,7 +978,7 @@ The run on v2c took 10 s and returned 24 rows. It found each AES key at two addr
 
 ### Validation of Extracted Keys
 
-[check: held-out process and second image (C-DISC1)](../tests/test_vol3plugins_corpus_gate.py#L5418 "test_C_DISC1_plugin_from_blind_keys_proves_the_held_out_and_another_image")
+[check: held-out process and second image (C-DISC1)](../tests/test_vol3plugins_corpus_gate.py#L5407 "test_C_DISC1_plugin_from_blind_keys_proves_the_held_out_and_another_image")
 
 | Field | Reference | Plugin | Match |
 |-------|--------------|--------|-------|
@@ -1086,7 +1072,7 @@ KeyOffset     Key               KeyLength Proven                Detail          
 
 #### Validation of Extracted Keys
 
-[check: discovery (C-WGGO4)](../tests/test_vol3plugins_corpus_gate.py#L6805 "test_C_WGGO4_blind_discover_over_five_runs_synthesizes_a_plugin") · [check: held-out run (C-WGGO4)](../tests/test_vol3plugins_corpus_gate.py#L6839 "test_C_WGGO4_synthesized_plugin_proves_the_held_out_run")
+[check: discovery (C-WGGO4)](../tests/test_vol3plugins_corpus_gate.py#L6794 "test_C_WGGO4_blind_discover_over_five_runs_synthesizes_a_plugin") · [check: held-out run (C-WGGO4)](../tests/test_vol3plugins_corpus_gate.py#L6828 "test_C_WGGO4_synthesized_plugin_proves_the_held_out_run")
 
 | Field | Reference | Plugin | Match |
 |-------|--------------|--------|-------|
@@ -1158,7 +1144,7 @@ The other nine rows represent four further 32-byte AES values with matching key 
 
 #### Validation of Extracted Keys
 
-[check: discovery (C-DISC2)](../tests/test_vol3plugins_corpus_gate.py#L6699 "test_C_DISC2_blind_discover_over_five_libssh_slices_synthesizes_a_plugin") · [check: held-out slice (C-DISC2)](../tests/test_vol3plugins_corpus_gate.py#L6727 "test_C_DISC2_synthesized_plugin_proves_cdef_on_the_held_out_slice")
+[check: discovery (C-DISC2)](../tests/test_vol3plugins_corpus_gate.py#L6688 "test_C_DISC2_blind_discover_over_five_libssh_slices_synthesizes_a_plugin") · [check: held-out slice (C-DISC2)](../tests/test_vol3plugins_corpus_gate.py#L6716 "test_C_DISC2_synthesized_plugin_proves_cdef_on_the_held_out_slice")
 
 | Field | Reference | Plugin | Match |
 |-------|--------------|--------|-------|
@@ -1298,7 +1284,7 @@ The recorded browser walkthrough took 17.2 s.
 
 This inventory supports the example selector above. Sizes refer to uncompressed files; download sizes are smaller. The short hashes identify files, while the records' complete `SHA256SUMS` files are used for integrity verification.
 
-The Linux captures (v2b, v2f, v2g) are LiME images of a 4 GiB QEMU guest, acquired with [LEMON](https://github.com/eurecom-s3/lemon). They share one kernel and one symbol file, generated with [dwarf2json](https://github.com/volatilityfoundation/dwarf2json) from the kernel's debug `vmlinux`. The Windows set is a full physical image of a Windows 10 22H2 x64 system, acquired with [WinPmem](https://github.com/Velocidex/WinPmem), plus minidumps of four `ssh.exe` processes taken from the same running system.
+The Linux captures (v2b, v2c, v2f, v2g) are LiME images of a 4 GiB QEMU guest, acquired with [LEMON](https://github.com/eurecom-s3/lemon). They share one kernel and one symbol file, generated with [dwarf2json](https://github.com/volatilityfoundation/dwarf2json) from the kernel's debug `vmlinux`. The Windows set is a full physical image of a Windows 10 22H2 x64 system, acquired with [WinPmem](https://github.com/Velocidex/WinPmem), plus minidumps of four `ssh.exe` processes taken from the same running system.
 
 | Entry | Artifact | Filename | Size | SHA-256 (short) |
 |-------|----------|----------|------|-----------------|

@@ -1,10 +1,11 @@
 # Differential diff
 
-:::{admonition} Availability
-:class: warning
-Component files exist (`ui/views/differential_diff.py`, `frontend/src/components/charts/DifferentialDiff.tsx`) but neither is currently wired into the active SPA layout or the `run.py` Marimo notebook. The SPA's `HexOverlay` covers the two-dump case from a different angle.
+:::{admonition} Available in
+:class: tip
+**Marimo** (Research Mode → Dataset → Research views)
 :::
 
 Two-run XOR diff with color-coded changed bytes. Shows exactly which bytes differ between two snapshots of the same process — the raw material for the [`differential`](../algorithms/differential.md) algorithm.
 
-To render it today, import the component into a custom Marimo cell or extend the SPA workspace.
+
+Select Differential diff after running dataset analysis. Choose two raw dumps from the same library and phase and enter a shared file offset.

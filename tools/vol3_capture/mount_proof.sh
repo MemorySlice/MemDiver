@@ -68,7 +68,7 @@ run_vol() {   # run_vol NAME PLUGIN_DIR PLUGIN ARGS...   (fresh cache, own outpu
 
 run_plugins() {
     step "2. plugins on $(basename "$STEM").lime ($VOL)"
-    if [ -f "$PLUGINS/dm_dmsetup/dmcrypt.dmsetup.txt" ]; then echo "reusing $PLUGINS"; return; fi
+    if [ -f "$PLUGINS/dm_dmsetup/dmcrypt_dmsetup.txt" ]; then echo "reusing $PLUGINS"; return; fi
     mkdir -p "$WORK/sym/linux"
     ln -sf "$STEM.isf.json" "$WORK/sym/linux/$(basename "$STEM").json"
     local pid pids=()
@@ -102,7 +102,7 @@ userspace_proof() {
     local common=(--samples /work/containers/samples.sha256 --results /work/results.jsonl)
     docker run --rm -v "$WORK:/work" -v "$PLUGINS:/work/plugins" -v "$HERE:/tools:ro" "$IMAGE" bash -c '
         set -u; rc=0; P=/work/plugins; C=/work/containers; U=/work/userspace
-        dm() { "$@" --dmsetup $P/dm_dmsetup/dmcrypt.dmsetup.txt --work $U || rc=1; }
+        dm() { "$@" --dmsetup $P/dm_dmsetup/dmcrypt_dmsetup.txt --work $U || rc=1; }
         dm '"${USERSPACE[*]}"' dm-fallback '"${common[*]}"' --target luks2 --method userspace-dm \
            --name gt_luks2 --image $C/luks2.img --key-file $P/dm_masterkey/dmcrypt.gt_luks2.masterkey --fs ext4
         dm '"${USERSPACE[*]}"' dm-fallback '"${common[*]}"' --target veracrypt --method userspace-dm \

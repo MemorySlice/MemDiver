@@ -506,7 +506,7 @@ def _run_capture(tmp_path, stem, vol_command, other_oracle=O3_ORACLE):
         assert rows[name]["Status"] == "proven", name
         expected = LUKS_ORACLE if device["type"].startswith("luks") else other_oracle
         assert re.fullmatch(expected, rows[name]["Oracle"]), (name, rows[name]["Oracle"])
-    lines = (tmp_path / "dmcrypt.dmsetup.txt").read_text().splitlines()
+    lines = (tmp_path / "dmcrypt_dmsetup.txt").read_text().splitlines()
     assert sorted(lines) == sorted("%s: %s" % (n, d["dm_table_showkeys"]) for n, d in truth.items())
 
 

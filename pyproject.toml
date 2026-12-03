@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "memdiver"
-version = "1.3.2"
+version = "1.3.3"
 description = "Interactive platform for identifying and analyzing data structures in memory dumps"
 readme = "README.md"
 license = "Apache-2.0"
@@ -727,6 +727,8 @@ exclude_dirs = ["tests", "docs", "scripts", "tools", "frontend", "build", "misc"
 [tool.setuptools.package-data]
 memdiver = [
     "config.json",
+    "ui/locales/*.json",
+    "misc/memdiver_icon_final.svg",
     "algorithms/patterns/*.json",
     # The in-app documentation panel (GET /api/docs/{path}) reads these at
     # runtime, so a `pip install memdiver` that omitted them would serve the

@@ -22,6 +22,7 @@ A peer counts as trusted only with the device back-pointer and the mac1-key adja
 |---|---|
 | `--pid PID [PID ...]` | process IDs (default on an image: `wireguard-go`, `tailscaled`, `com.wireguard*`) |
 | `--all-regions`, `--max-mb N` | as for `memdiver.ssh` |
+| `--details` | show Base64 values, keypair state, packet evidence, and recovery provenance in the text report |
 | `--no-fallback` | skip the layout-free adjacency search for handshakes that no `Peer.device` back-pointer reaches |
 | `--export {json,showconf,keylog}` | `wireguard_go.json`, `wireguard_go.<pid>.<n>.conf`, or `wireguard_go.keylog` plus `wireguard_go.wg-transport.json` (per keypair `send_status`, `recv_status`, `send_evidence`, `recv_evidence`, `status`, `verified`). Key bytes are written only for proven directions, or for all of them with `--export-unverified` |
 | `--no-packet-residue` | skip `O_pkt`, the search for data messages that prove transport keys (every transport key is then `unverified`) |
@@ -37,7 +38,14 @@ vol -p "$P" -f samples/wireguard_go_psk.msl -o out memdiver.wireguard_go.WireGua
 vol -p "$P" -f wg.msl memdiver.wireguard_go.WireGuardGo --dump-packets wg_packets --dump-pcap wg.pcapng
 ```
 
-## Output Columns (Table Format)
+## Output
+
+The default `quick` renderer summarizes the recovered material and verification. Add
+`--details` to see the individual records. Both views list the actual paths of
+completed exports. Select `-r json`, `-r csv`, or `-r pretty` before the plugin name
+to get the flat table.
+
+### Flat table columns
 
 `PID`, `Process`, `Kind`, `Key`, `Peer`, `Slot`, `LocalIndex`, `RemoteIndex`, `Address`, `Copies`, `Proven`, `Locator`, `Scope`, `Detail`.
 

@@ -143,7 +143,7 @@ def test_symbol_dir_override_replaces_the_view_profile(tmp_path, fake_vol):
 def test_process_view_adds_pid_only_for_a_plugin_that_declares_it(tmp_path, fake_vol):
     view = _view(tmp_path / "case", view=ViewKind.PROCESS, pid=42)
     ssh = _run(view, fake_vol, plugin="memdiver.ssh.SSHKeys")
-    assert _argv(ssh)[-5:] == ["memdiver.ssh.SSHKeys", "--pid", "42", "--view", "rows"]
+    assert _argv(ssh)[-3:] == ["memdiver.ssh.SSHKeys", "--pid", "42"]
     assert ssh["view"]["pid"] == 42 and ssh["view"]["pid_flag"] == "--pid"
     dmcrypt = _run(view, fake_vol, plugin="linux.dmcrypt")
     assert _argv(dmcrypt)[-1] == "linux.dmcrypt" and dmcrypt["view"]["pid_flag"] is None
@@ -152,22 +152,20 @@ def test_process_view_adds_pid_only_for_a_plugin_that_declares_it(tmp_path, fake
 def test_pid_is_not_added_twice_or_to_a_kernel_view(tmp_path, fake_vol):
     process = _view(tmp_path / "p", view=ViewKind.PROCESS, pid=42)
     own = _run(process, fake_vol, plugin="memdiver.ssh.SSHKeys", args=["--pid", "7"])
-    assert _argv(own)[-5:] == ["memdiver.ssh.SSHKeys", "--pid", "7", "--view", "rows"]
+    assert _argv(own)[-3:] == ["memdiver.ssh.SSHKeys", "--pid", "7"]
     assert own["view"]["pid_flag"] is None
     kernel = _run(_view(tmp_path / "k"), fake_vol, plugin="memdiver.ssh.SSHKeys")
     assert "--pid" not in _argv(kernel)
 
 
-def test_sshkeys_runs_its_flat_view_unless_the_user_chose_one(tmp_path, fake_vol):
-    """The table (and synth/verify) read SSHKeys' ``KeyHex``/``Proven`` columns, which only
-    ``--view rows`` has; an explicit ``--view sessions`` is the user's and is kept."""
+def test_sshkeys_runs_without_an_added_view(tmp_path, fake_vol):
+    """The table (and synth/verify) read SSHKeys' ``KeyHex``/``Proven`` columns, which
+    ``-r json`` always gives: MemDiver adds no ``--view`` (SSHKeys no longer has one)."""
     view = _view(tmp_path / "k")
     flat = _run(view, fake_vol, plugin="memdiver.ssh.SSHKeys")
-    assert _argv(flat)[-3:] == ["memdiver.ssh.SSHKeys", "--view", "rows"]
-    assert flat["args"] == ["--view", "rows"] and flat["vol_command"].endswith("--view rows")
-    tree = _run(view, fake_vol, plugin="memdiver.ssh.SSHKeys", args=["--view", "sessions"])
-    assert _argv(tree)[-3:] == ["memdiver.ssh.SSHKeys", "--view", "sessions"]
-    assert _argv(tree).count("--view") == 1
+    assert _argv(flat)[-1] == "memdiver.ssh.SSHKeys" and "--view" not in _argv(flat)
+    assert _option(_argv(flat), "-r") == "json"
+    assert flat["args"] == [] and "--view" not in flat["vol_command"]
     other = _run(view, fake_vol, plugin="linux.dmcrypt")
     assert "--view" not in _argv(other)
 

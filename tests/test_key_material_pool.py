@@ -149,12 +149,12 @@ def test_unkeyed_opener_is_plain_open_dump(tmp_path, opens):
 
 def test_probe_dump_key_probes_only_an_msl(tmp_path, monkeypatch):
     probed = []
-    real = reader_mod.probe_key
+    real = reader_mod.MslReader.probe_key
 
-    def spy(path, **kwargs):
-        probed.append(Path(path).name)
-        return real(path, **kwargs)
-    monkeypatch.setattr(reader_mod, "probe_key", spy)
+    def spy(self):
+        probed.append(self.path.name)
+        return real(self)
+    monkeypatch.setattr(reader_mod.MslReader, "probe_key", spy)
     raw = tmp_path / "proc.bin"
     raw.write_bytes(os.urandom(256))
     plain = _msl(tmp_path / "plain.msl")

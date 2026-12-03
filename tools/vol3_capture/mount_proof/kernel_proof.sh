@@ -14,7 +14,7 @@ P=$W/plugins
 R=$W/results.jsonl
 SAMPLES=$C/samples.sha256
 PY=(python3 /tools/mount_proof_userspace.py)
-DMSETUP_TXT=$P/dm_dmsetup/dmcrypt.dmsetup.txt
+DMSETUP_TXT=$P/dm_dmsetup/dmcrypt_dmsetup.txt
 
 LOOPS=() MAPS=() CRYPTS=() MNTS=() KEYS=()
 FAILED=0

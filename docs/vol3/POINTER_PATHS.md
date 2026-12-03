@@ -33,7 +33,7 @@ The plugin shows the label in the Detail column (`path <label>`), so the role of
 ## The graph MemDiver searches
 
 MemDiver keeps no stored pointer graph. It builds an index of one dump, then searches that index backward from the key.
-The learner does not use the MSL `POINTER_GRAPH` block (type 0x1003).
+The learner does not yet support the MSL `POINTER_GRAPH` block ([type `0x1003`](../file_formats/msl_v1_1_0.md#pointer_graph-extension-segment-0x1003)).
 
 The search works on one dump at a time, as the figure below shows:
 

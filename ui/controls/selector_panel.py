@@ -8,7 +8,7 @@ from memdiver.ui.locales import _
 logger = logging.getLogger("memdiver.ui.controls.selector")
 
 
-def create_protocol_dropdown(mo, dataset_info) -> Any:
+def create_protocol_dropdown(mo, dataset_info, *, selected=None) -> Any:
     """Create protocol name dropdown from discovered protocols."""
     if dataset_info and dataset_info.protocols_info:
         protocols = sorted(dataset_info.protocols_info.keys())
@@ -16,7 +16,7 @@ def create_protocol_dropdown(mo, dataset_info) -> Any:
         protocols = ["TLS"]
     return mo.ui.dropdown(
         options=protocols,
-        value=protocols[0] if protocols else "TLS",
+        value=selected if selected in protocols else protocols[0],
         label=_("Protocol"),
     )
 
@@ -26,6 +26,8 @@ def create_selector_controls(
     dataset_info,
     protocol_versions: List[str] = None,
     protocol_name: str = None,
+    *,
+    selected=None,
 ) -> Tuple:
     """Create the protocol version selector dropdown.
 
@@ -50,13 +52,13 @@ def create_selector_controls(
 
     version_dropdown = mo.ui.dropdown(
         options=versions or ["13"],
-        value=versions[0] if versions else "13",
+        value=selected if selected in versions else (versions[0] if versions else "13"),
         label=_("Protocol Version"),
     )
     return (version_dropdown,)
 
 
-def create_scenario_dropdown(mo, dataset_info, protocol_version: str):
+def create_scenario_dropdown(mo, dataset_info, protocol_version: str, *, selected=None):
     """Create scenario dropdown for a specific protocol version.
 
     Args:
@@ -74,7 +76,7 @@ def create_scenario_dropdown(mo, dataset_info, protocol_version: str):
     )
     return mo.ui.dropdown(
         options=scenarios or ["default"],
-        value=scenarios[0] if scenarios else "default",
+        value=selected if selected in scenarios else (scenarios[0] if scenarios else "default"),
         label=_("Scenario"),
     )
 
@@ -84,6 +86,10 @@ def create_library_controls(
     dataset_info,
     protocol_version: str,
     scenario: str,
+    *,
+    selected_libraries=None,
+    normalize=False,
+    run_limit=10,
 ) -> Tuple:
     """Create library and phase selection controls.
 
@@ -106,7 +112,7 @@ def create_library_controls(
     library_select = mo.ui.multiselect(
         options=libs,
         label=_("Libraries"),
-        value=libs[:1] if libs else [],
+        value=[lib for lib in (selected_libraries or []) if lib in libs] or libs[:1],
     )
 
     # Resolve phases from the first available library
@@ -117,11 +123,11 @@ def create_library_controls(
         value=phases[0] if phases else "pre_abort",
         label=_("Phase"),
     )
-    normalize_cb = mo.ui.checkbox(value=False, label=_("Normalize phases"))
+    normalize_cb = mo.ui.checkbox(value=normalize, label=_("Normalize phases"))
     max_runs = mo.ui.slider(
         start=1,
         stop=20,
-        value=10,
+        value=min(20, max(1, run_limit)),
         step=1,
         label=_("Max runs"),
     )

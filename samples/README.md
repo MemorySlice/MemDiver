@@ -361,18 +361,23 @@ ERROR    volatility3.plugins.msl_layer: gocryptfs_aes_encrypted.msl: dump is enc
 vol -p "$P" -f samples/ssh_libssh_client.msl memdiver.ssh.SSHKeys
 ```
 
-```
-Volatility 3 Framework 2.27.0
+```text
+memdiver.ssh.SSHKeys
 
-PID	Process	Implementation	Tier	Direction	Kind	Cipher	KeyHex	Length	Address	Copies	Proven	Scope	Detail
+Processes: 1 read, 1 analysed, 1 with recovered material
+Sessions:  1
 
-15	-	libssh	A	c2s	iv/A	aes256-ctr	ed3d7bcaa6e9e3cb2c558315beddf4b5	16	0xaaaae3dbf8f0	3	oracle:ssh-kdf-consistency	msl:15	tier A: keys ABCDEF re-derived (RFC 4253, sha256, encoded K 36 bytes) from K/H/session_id at H 0xaaaae3db7a00, ...
-15	-	libssh	A	s2c	iv/B	aes256-ctr	6ede34f9bb3d315df8473d5eb4cd94cd	16	0xaaaae3dbf920	3	oracle:ssh-kdf-consistency	msl:15	tier A: keys ABCDEF re-derived ...
-15	-	libssh	A	c2s	key/C	aes256-ctr	58e02233f5c510ff659932c0e01318211e18b3e590b3ea75af49999258e740ad	32	0xaaaae3dbf950	2	oracle:ssh-kdf-consistency	msl:15	tier A: keys ABCDEF re-derived ...
-15	-	libssh	A	s2c	key/D	aes256-ctr	7a2e7c9fe4bf17c4fbdffa05fe0b884a330aa17dab82a2a8d97983b8c11a7bde	32	0xaaaae3dbf980	2	oracle:ssh-kdf-consistency	msl:15	tier A: keys ABCDEF re-derived ...
-15	-	libssh	A	c2s	mac/E	hmac-sha2-256	1b50e0a2d1b59a35dce6c6d0356281e9ba3b89d778f814a882699889c6f1d249	32	0xaaaae3dbf9b0	1	oracle:ssh-kdf-consistency	msl:15	tier A: keys ABCDEF re-derived ...
-15	-	libssh	A	s2c	mac/F	hmac-sha2-256	dae136078a6fa3d18e09e649f1f282e22787ef46c3b7ef9603bcc11e71d8aea2	32	0xaaaae3dbf9e0	1	oracle:ssh-kdf-consistency	msl:15	tier A: keys ABCDEF re-derived ...
+ID  Processes  Cipher      Best check  Unverified  Key log
+1   libssh:15  aes256-ctr  KDF         0           -
+
+Material records: 6
+  Cipher keys:     2
+  MAC keys:        2
+  IVs:             2
+...
 ```
+
+`--details` adds the session's six records (direction, `key/C`, fingerprint, address, `KDF match`). `-r json` gives the flat rows with the full key hex and the full proof text.
 
 The wolfSSH client gives the same six Tier A rows. `--export keylog` also writes `ssh_keys.newkeys.log` (OpenSSH keylog-patch `NEWKEYS` format) to the directory given with vol's `-o`:
 
@@ -382,17 +387,19 @@ mkdir -p out
 vol -p "$P" -o out -f samples/ssh_wolfssh_client.msl memdiver.ssh.SSHKeys --export keylog
 ```
 
-```
-Volatility 3 Framework 2.27.0
+```text
+memdiver.ssh.SSHKeys
 
-PID	Process	Implementation	Tier	Direction	Kind	Cipher	KeyHex	Length	Address	Copies	Proven	Scope	Detail
+Processes: 1 read, 1 analysed, 1 with recovered material
+Sessions:  1
 
-15	-	wolfssh	A	c2s	iv/A	aes256-ctr|cbc	83ab92f6f3187314ae4e367ab0db236a	16	0xaaaae9bcb610	2	oracle:ssh-kdf-consistency	msl:15	tier A: keys ABCDEF re-derived (RFC 4253, sha256, encoded K 37 bytes) from K/H/session_id at h 0xaaaae9bcccd8, ...
-15	-	wolfssh	A	s2c	iv/B	aes256-ctr|cbc	858a21be622554d0912513982aefde53	16	0xaaaae9bcb960	2	oracle:ssh-kdf-consistency	msl:15	tier A: keys ABCDEF re-derived ...
-15	-	wolfssh	A	c2s	key/C	aes256-ctr|cbc	45326aac82f0cc0e4afffab91421bf00f4bd545075c0a1c6320329a0257928f2	32	0xaaaae9bcb510	2	oracle:ssh-kdf-consistency	msl:15	tier A: keys ABCDEF re-derived ...
-15	-	wolfssh	A	s2c	key/D	aes256-ctr|cbc	f075684991d7ba8b4ade986b754cc1797ea8e8bd4555a28ff451f62f829c81e2	32	0xaaaae9bcb860	2	oracle:ssh-kdf-consistency	msl:15	tier A: keys ABCDEF re-derived ...
-15	-	wolfssh	A	c2s	mac/E	hmac-sha2-256	540eedec65b5d1acf117f847fba06af9ce089b1fc9a5f80213b29143858d1fff	32	0xaaaae9bcd19a	1	oracle:ssh-kdf-consistency	msl:15	tier A: keys ABCDEF re-derived ...
-15	-	wolfssh	A	s2c	mac/F	hmac-sha2-256	b8603228c21f3f35508a5c39ab8df16e96dd915f049aaba84391384a14c1d57a	32	0xaaaae9bcd20d	1	oracle:ssh-kdf-consistency	msl:15	tier A: keys ABCDEF re-derived ...
+ID  Processes   Cipher          Best check  Unverified  Key log
+1   wolfssh:15  aes256-ctr|cbc  KDF         0           -
+...
+
+Files:
+  NEWKEYS log:  out/ssh_keys.newkeys.log
+  Report:       out/ssh_keys.report.txt
 ```
 
 ```
@@ -783,12 +790,18 @@ vol -p "$P" -o out -f samples/ssh_libssh_client.msl memdiver.ssh.SSHKeys \
     --export wireshark --dump-pcap out/ssh_residue.pcapng
 ```
 
-```
+```text
 ...
-15	-	libssh	A	-	wireshark-secret	-	-	32	0xaaaae3d6d3c0	2	exported	msl:15	libssh K sha256:b5e9a6a0dbb6d124 (32 bytes) proven; cookie(s) located: server af76ff18f76788cf730da7b19e70fcd8 at 0xaaaae3d6d3c0, ...
--1	-	-	-	-	wireshark-export	-	-	2	0x0	0	written	ssh_keys.wireshark.log	2 SHARED_SECRET line(s) for 1 proven K with a located cookie; ...
--1	-	-	-	-	pcap-export	-	-	4	0x0	0	written	out/ssh_residue.pcapng	--dump-pcap written: 4 tag-verified packet(s) -> out/ssh_residue.pcapng; 6 pcapng block(s) incl. 2 synthetic SSH banner(s), 0 skipped; ...
+Wireshark:
+  Exported:  1 session, 2 SHARED_SECRET entries
+
+Files:
+  Key log:   out/ssh_keys.wireshark.log
+  PCAP:      out/ssh_residue.pcapng
+  Report:    out/ssh_keys.report.txt
 ```
+
+With `-r json` the same run gives the flat rows, which end with a `wireshark-secret` row (the K fingerprint and the located cookies), a `wireshark-export` row and a `pcap-export` row.
 
 ```
 # memdiver.ssh Wireshark SSH key log (tshark -o ssh.keylog_file:<this file>)

@@ -695,11 +695,7 @@ def vol3_exec_result(plugin: str, image_path: str, *, plugin_dirs: Any = (),
         package_dir = Path(vol3_plugin_dir()["path"])
         dirs = [package_dir] + [d for d in dirs if d != package_dir]
     symbols = _exec_dirs(symbol_dirs, "symbol directory", plugin_dirs=False)
-    # The table is read by column name, so a plugin with a non-flat default view
-    # (SSHKeys' session tree) runs its flat view unless the caller chose ``--view``;
-    # applied here too so the echoed ``args`` match the ``vol_command`` that ran.
-    from memdiver.engine.vol3_subproc import with_flat_view
-    plugin_args = with_flat_view(plugin, _exec_args(args))
+    plugin_args = _exec_args(args)
     launcher = require_launcher(vol_bin, vol_python, purpose="vol3 exec",
                                 code="vol3.exec.no_launcher")
     started = time.monotonic()

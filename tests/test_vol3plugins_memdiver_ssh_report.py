@@ -88,6 +88,19 @@ def test_header_counts_and_title():
     assert R.render_report([], [], None).splitlines()[0] == "MemDiver SSH session keys"
 
 
+def test_summary_lines_replace_the_counts_line():
+    entries, _keys, _chacha = _scenario()
+    block = ["=" * 10, " summary", "=" * 10, "", "   body", "=" * 10]
+    text = R.render_report(V.group_sessions(entries), FOOTER, "dump.lime", summary_lines=block)
+    lines = text.splitlines()
+    assert lines[0] == "MemDiver SSH session keys — dump.lime"
+    assert lines[1:1 + len(block)] == block
+    assert lines[1 + len(block)] == "" and lines[2 + len(block)].startswith("Session #1")
+    assert "session(s)" not in text
+    assert text.replace("\n".join(block) + "\n", "", 1).count("Session #") == \
+        _render().count("Session #")
+
+
 def test_full_key_hex_present_and_chacha_split():
     text = _render()
     _entries, keys, (chacha_c, chacha_s) = _scenario()

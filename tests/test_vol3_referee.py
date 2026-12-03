@@ -225,14 +225,15 @@ def test_vol_is_run_per_tree_with_private_cache_symbols_pid_and_gt_args(corpus, 
     assert len(caches) == 2  # one private cache per tree
 
 
-def test_builtin_ssh_spec_runs_sshkeys_flat_rows_view(corpus, tmp_path):
-    """The ``memdiver.ssh`` spec reads ``KeyHex`` by name: SSHKeys must print ``--view rows``."""
+def test_builtin_ssh_spec_runs_sshkeys_json_without_a_view(corpus, tmp_path):
+    """The ``memdiver.ssh`` spec reads ``KeyHex`` by name: ``-r json`` gives the flat rows, no ``--view``."""
     runner = FakeRunner()
     parsed = ref.parse_spec(BUILTIN_SPECS["memdiver.ssh"])
     target = ref.PluginTarget("memdiver.ssh.SSHKeys", (tmp_path,))
     ref.referee_corpus(target, parsed, corpus, [ref.Tree("stock", "L1")], tmp_path / "work", runner=runner)
     (_launcher, vol, _t), = runner.specs
-    assert list(vol.plugin_args)[-2:] == ["--view", "rows"]
+    assert "--view" not in list(vol.plugin_args)
+    assert vol.renderer == "json"
 
 
 def test_gt_args_that_expand_to_nothing_drop_their_flag():

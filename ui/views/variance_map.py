@@ -14,6 +14,7 @@ def render_variance_map(
     classifications: Optional[List[str]] = None,
     title: str = _("Cross-Run Variance Map"),
     step: int = 1,
+    start_offset: int = 0,
 ) -> Any:
     """Render variance map using Plotly.
 
@@ -41,7 +42,7 @@ def render_variance_map(
 
     # Color by classification
     from memdiver.ui.components import color_scheme as cs
-    from memdiver.core.variance import ByteClass
+    from memdiver.core.variance import ByteClass, STRUCTURAL_MAX, POINTER_MAX
     class_colors = {
         ByteClass.INVARIANT: cs.VARIANCE_INVARIANT,
         ByteClass.STRUCTURAL: cs.VARIANCE_STRUCTURAL,
@@ -55,15 +56,15 @@ def render_variance_map(
 
     fig = go.Figure()
     fig.add_trace(go.Bar(
-        x=offsets, y=values,
+        x=[start_offset + offset for offset in offsets], y=values,
         marker_color=colors or "#569cd6",
         name=_("Variance"),
     ))
 
     # Classification threshold lines
-    fig.add_hline(y=100, line_dash="dot", line_color=cs.VARIANCE_STRUCTURAL,
+    fig.add_hline(y=STRUCTURAL_MAX, line_dash="dot", line_color=cs.VARIANCE_STRUCTURAL,
                   annotation_text=_("Structural"))
-    fig.add_hline(y=3000, line_dash="dot", line_color=cs.VARIANCE_POINTER,
+    fig.add_hline(y=POINTER_MAX, line_dash="dot", line_color=cs.VARIANCE_POINTER,
                   annotation_text=_("Pointer"))
 
     fig.update_layout(

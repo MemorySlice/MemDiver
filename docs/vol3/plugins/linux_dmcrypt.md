@@ -52,12 +52,14 @@ vol -p "$P" -s symbols --offline -f ubuntu.lime linux.dmcrypt
 # No usable symbols: keys from the physical layer, LUKS keys proven by their header digest
 vol -p "$P" -f ubuntu.lime linux.dmcrypt --nosymbols --verbose
 
-# Lines byte-compatible with `dmsetup table --showkeys`
-vol -p "$P" -s symbols --offline -f ubuntu.lime -o out linux.dmcrypt --export dmsetup
+# Verification report and lines byte-compatible with `dmsetup table --showkeys`
+vol -p "$P" -s symbols --offline -f ubuntu.lime -o out linux.dmcrypt --export dmsetup --verbose
 
 # Per device: a raw key file and a cryptsetup open script
 vol -p "$P" -s symbols --offline -f ubuntu.lime -o out linux.dmcrypt --export cryptsetup
 ```
+
+With symbols, `--verbose` in the default `vol` renderer shows a verification summary, mapping parameters, and a detailed block for each mapping with its recovered key. Structured renderers such as `-r json` and `-r csv` expose the columns below.
 
 ## Output Columns (Table Format)
 
@@ -102,7 +104,7 @@ dirty plaintext page has a stale backing page.
 | Mode | File | Content |
 |---|---|---|
 | `masterkey` | `dmcrypt.<name>.masterkey` | raw key, proven keys only |
-| `dmsetup` | `dmcrypt.dmsetup.txt` | one `dmsetup table --showkeys` line per proven device (`--export-unverified`: every device, unproven ones after a `# status:` comment) |
+| `dmsetup` | `dmcrypt_dmsetup.txt` | one `dmsetup table --showkeys` line per proven device (`--export-unverified`: every device, unproven ones after a `# status:` comment) |
 | `json` | `dmcrypt.json` | full report including the `o3` field |
 | `cryptsetup` | `<stem>.volume-key`, `<stem>.open.sh` | LUKS: `cryptsetup open --type luksN --volume-key-file`. Plain: `--type plain`. VeraCrypt: a `dmsetup create` replay, because tcrypt needs the header password |
 

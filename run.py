@@ -62,8 +62,8 @@ def boot():
 def wizard_header(get_wizard_done, mo):
     """Render the setup wizard header before launch."""
     mo.stop(get_wizard_done())
-    from memdiver.ui.components.header import render_header as _render_header
-    wiz_header = _render_header(mo)
+    from memdiver.ui.components.header import render_header as _render_wizard_header
+    wiz_header = _render_wizard_header(mo)
     return (wiz_header,)
 
 
@@ -86,9 +86,9 @@ def wizard_step1(get_wizard_done, mo):
     mo.stop(get_wizard_done())
     input_type_radio = mo.ui.radio(
         options={
-            "single_file": "Single File (.dump / .msl)",
-            "run_directory": "Run Directory (dumps from one process)",
-            "dataset": "Research Dataset (multi-library protocol tree)",
+            "Single File (.dump / .msl)": "single_file",
+            "Run Directory (dumps from one process)": "run_directory",
+            "Research Dataset (multi-library protocol tree)": "dataset",
         },
         label="What are you analyzing?",
     )
@@ -99,21 +99,23 @@ def wizard_step1(get_wizard_done, mo):
 def wizard_step2(Path, get_wizard_done, input_type_radio, mo, state):
     """Show the file or directory picker for the selected input type."""
     mo.stop(get_wizard_done())
-    mo.stop(not input_type_radio.value)
-    itype = input_type_radio.value
-    if itype == "single_file":
-        data_picker = mo.ui.file_browser(
-            initial_path=str(Path.home()),
-            selection_mode="file", multiple=False,
-            label="Select dump file (.dump or .msl)",
-        )
+    if not input_type_radio.value:
+        data_picker = None
     else:
-        _init = state.dataset_root or str(Path.home())
-        data_picker = mo.ui.file_browser(
-            initial_path=_init,
-            selection_mode="directory", multiple=False,
-            label="Select directory",
-        )
+        itype = input_type_radio.value
+        if itype == "single_file":
+            data_picker = mo.ui.file_browser(
+                initial_path=str(Path.home()),
+                selection_mode="file", multiple=False,
+                label="Select dump file (.dump or .msl)",
+            )
+        else:
+            _init = state.dataset_root or str(Path.home())
+            data_picker = mo.ui.file_browser(
+                initial_path=_init,
+                selection_mode="directory", multiple=False,
+                label="Select directory",
+            )
     return (data_picker,)
 
 
@@ -121,36 +123,38 @@ def wizard_step2(Path, get_wizard_done, input_type_radio, mo, state):
 def wizard_step3(Path, data_picker, get_wizard_done, mo):
     """Show ground-truth options and hints for the selected input."""
     mo.stop(get_wizard_done())
-    mo.stop(not data_picker.value)
+    if data_picker is None or not data_picker.value:
+        gt_hints_md = gt_keylog_input = gt_radio = gt_template_dd = None
+    else:
 
-    _path = Path(data_picker.value[0].path) if data_picker.value else None
-    auto_hints = []
-    if _path and _path.suffix == ".msl":
-        auto_hints.append("MSL key hints detected in file")
-    if _path:
-        _parent = _path if _path.is_dir() else _path.parent
-        if (_parent / "keylog.csv").exists():
-            auto_hints.append("keylog.csv found nearby")
+        _path = Path(data_picker.value[0].path) if data_picker.value else None
+        auto_hints = []
+        if _path and _path.suffix == ".msl":
+            auto_hints.append("MSL key hints detected in file")
+        if _path:
+            _parent = _path if _path.is_dir() else _path.parent
+            if (_parent / "keylog.csv").exists():
+                auto_hints.append("keylog.csv found nearby")
 
-    gt_radio = mo.ui.radio(
-        options={
-            "auto": "Auto-detect (recommended)",
-            "keylog": "Specify keylog file",
-            "none": "Skip ground truth",
-        },
-        value="auto",
-        label="Ground truth",
-    )
-    from memdiver.core.keylog_templates import list_template_names
-    gt_template_dd = mo.ui.dropdown(
-        options=list_template_names(), value="Auto-detect",
-        label="Keylog Template",
-    )
-    gt_keylog_input = mo.ui.text(
-        value="keylog.csv", label="Keylog Filename (optional)",
-        placeholder="Leave empty to skip",
-    )
-    gt_hints_md = mo.md("\n".join(f"- {h}" for h in auto_hints)) if auto_hints else None
+        gt_radio = mo.ui.radio(
+            options={
+                "Auto-detect (recommended)": "auto",
+                "Specify keylog file": "keylog",
+                "Skip ground truth": "none",
+            },
+            value="Auto-detect (recommended)",
+            label="Ground truth",
+        )
+        from memdiver.core.keylog_templates import list_template_names
+        gt_template_dd = mo.ui.dropdown(
+            options=list_template_names(), value="Auto-detect",
+            label="Keylog Template",
+        )
+        gt_keylog_input = mo.ui.text(
+            value="keylog.csv", label="Keylog Filename (optional)",
+            placeholder="Leave empty to skip",
+        )
+        gt_hints_md = mo.md("\n".join(f"- {h}" for h in auto_hints)) if auto_hints else None
     return gt_hints_md, gt_keylog_input, gt_radio, gt_template_dd
 
 
@@ -158,15 +162,17 @@ def wizard_step3(Path, data_picker, get_wizard_done, mo):
 def wizard_step4(data_picker, get_wizard_done, mo):
     """Select testing or research mode."""
     mo.stop(get_wizard_done())
-    mo.stop(not data_picker.value)
-    mode_radio = mo.ui.radio(
-        options={
-            "testing": "Testing -- validate known patterns against dumps",
-            "research": "Research -- discover unknown key patterns (full suite)",
-        },
-        value="testing",
-        label="Analysis mode",
-    )
+    if data_picker is None or not data_picker.value:
+        mode_radio = None
+    else:
+        mode_radio = mo.ui.radio(
+            options={
+                "Testing -- validate known patterns against dumps": "testing",
+                "Research -- discover unknown key patterns (full suite)": "research",
+            },
+            value="Testing -- validate known patterns against dumps",
+            label="Analysis mode",
+        )
     return (mode_radio,)
 
 
@@ -174,12 +180,13 @@ def wizard_step4(data_picker, get_wizard_done, mo):
 def wizard_launch(data_picker, get_wizard_done, mo, mode_radio):
     """Show the launch button once the input and mode are selected."""
     mo.stop(get_wizard_done())
-    mo.stop(not data_picker.value)
-    mo.stop(not mode_radio.value)
-    launch_btn = mo.ui.button(
-        label="Launch Analysis", kind="success",
-        value=0, on_click=lambda v: v + 1,
-    )
+    if mode_radio is None or not mode_radio.value:
+        launch_btn = None
+    else:
+        launch_btn = mo.ui.button(
+            label="Launch Analysis", kind="success",
+            value=0, on_click=lambda v: v + 1,
+        )
     return (launch_btn,)
 
 
@@ -216,7 +223,7 @@ def wizard_finalize(
             logger.warning("Session load failed: %s", e)
 
     if not _session_loaded:
-        mo.stop(launch_btn.value == 0)
+        mo.stop(launch_btn is None or launch_btn.value == 0)
         _path = Path(data_picker.value[0].path)
         state.input_mode = input_type_radio.value
         state.input_path = str(_path)
@@ -265,7 +272,7 @@ def wizard_layout(
         steps.append(mo.md("### Step 2: Select Data"))
         steps.append(data_picker)
     # Step 3 (conditional)
-    if data_picker.value:
+    if data_picker is not None and data_picker.value:
         steps.append(mo.md("### Step 3: Ground Truth (optional)"))
         if gt_hints_md:
             steps.append(gt_hints_md)
@@ -273,59 +280,60 @@ def wizard_layout(
         if gt_radio.value == "keylog":
             steps.append(mo.hstack([gt_keylog_input, gt_template_dd], gap=1))
     # Step 4 + launch (conditional)
-    if data_picker.value:
+    if data_picker is not None and data_picker.value:
         steps.append(mo.md("### Step 4: Analysis Mode"))
         steps.append(mode_radio)
         steps.append(mo.md("---"))
         steps.append(launch_btn)
 
-    return mo.vstack(steps)
+    mo.vstack(steps)
+    return
 
 
 @app.cell
 def workspace_toolbar(get_wizard_done, mo, mode_mgr):
     """Build the workspace header and mode, reset, and save controls."""
-    from types import SimpleNamespace as _NS
+    from types import SimpleNamespace as _ToolbarOptions
     mo.stop(not get_wizard_done())
-    from memdiver.ui.components.header import render_header as _render_header
-    ws_header = _render_header(mo)
+    from memdiver.ui.components.header import render_header as _render_workspace_header
+    ws_header = _render_workspace_header(mo)
     mode_toggle = mo.ui.switch(value=mode_mgr.is_research, label="Research Mode")
     new_btn = mo.ui.button(label="New Analysis", value=0, on_click=lambda v: v + 1)
-    save_btn = mo.ui.button(label="Save Session", value=0, on_click=lambda v: v + 1)
-    ws_toolbar = _NS(
+    save_btn = mo.ui.button(label="Save Session File", value=0, on_click=lambda v: v + 1)
+    ws_toolbar = _ToolbarOptions(
         header=ws_header, mode_toggle=mode_toggle,
         new_btn=new_btn, save_btn=save_btn,
     )
-    return (ws_toolbar,)
+    return ws_toolbar, mode_toggle, new_btn, save_btn
 
 
 @app.cell
-def handle_mode_toggle(get_wizard_done, mode_mgr, state, ws_toolbar):
+def handle_mode_toggle(get_wizard_done, mode_mgr, state, mode_toggle):
     """Apply the workspace mode switch to the mode manager and saved state."""
     if not get_wizard_done():
         ws_mode_state = mode_mgr.mode
     else:
         from memdiver.core.constants import RESEARCH, TESTING
-        mode_mgr.mode = RESEARCH if ws_toolbar.mode_toggle.value else TESTING
+        mode_mgr.mode = RESEARCH if mode_toggle.value else TESTING
         state.mode = mode_mgr.mode
         ws_mode_state = mode_mgr.mode
-    return
+    return (ws_mode_state,)
 
 
 @app.cell
-def handle_new_analysis(get_wizard_done, set_wizard_done, state, ws_toolbar):
+def handle_new_analysis(get_wizard_done, set_wizard_done, state, new_btn):
     """Reset analysis state and show the setup wizard."""
-    if get_wizard_done() and ws_toolbar.new_btn.value > 0:
+    if get_wizard_done() and new_btn.value > 0:
         state.reset_analysis()
         set_wizard_done(False)
     return
 
 
 @app.cell
-def handle_save_session(get_wizard_done, logger, mo, state, ws_toolbar):
+def handle_save_session(get_wizard_done, logger, mo, state, save_btn):
     """Save a workspace snapshot and display its result."""
     save_toast = None
-    if get_wizard_done() and ws_toolbar.save_btn.value > 0:
+    if get_wizard_done() and save_btn.value > 0:
         try:
             from memdiver.engine.session_store import SessionStore as _SS, snapshot_from_state as _snap_from
             _snap = _snap_from(state)
@@ -379,7 +387,7 @@ def run_import_tool(Path, get_wizard_done, import_widgets, logger, mo):
     from memdiver.ui.controls.import_panel import (
         output_path_for, result_markdown, selection_spec,
     )
-    from memdiver.ui.locales import _ as _t
+    from memdiver.ui.locales import _ as _translate_import
     import_result_el = None
     if import_widgets.btn.value > 0 and import_widgets.file_browser.value:
         # Single-source: route through the shared app/ producer (same
@@ -391,7 +399,7 @@ def run_import_tool(Path, get_wizard_done, import_widgets, logger, mo):
         out = output_path_for(raw)
         try:
             _selection = selection_spec(import_widgets.categories.value)
-            with mo.status.spinner(title=_t("Importing to MSL...")):
+            with mo.status.spinner(title=_translate_import("Importing to MSL...")):
                 res = _import_to_msl(
                     build_tool_session(), str(raw), str(out),
                     selection=_selection,
@@ -404,7 +412,7 @@ def run_import_tool(Path, get_wizard_done, import_widgets, logger, mo):
             logger.info("Imported %s -> %s", raw, out)
         except Exception as e:
             import_result_el = mo.callout(
-                mo.md(_t("Import failed: {error}").format(error=e)),
+                mo.md(_translate_import("Import failed: {error}").format(error=e)),
                 kind="danger",
             )
     return (import_result_el,)
@@ -435,37 +443,62 @@ def dataset_scan(Path, get_wizard_done, logger, mo, state):
 
 
 @app.cell
-def dataset_selectors(dataset_info, get_wizard_done, mo, state):
-    """Build the protocol, version, scenario, library, and phase controls."""
+def dataset_protocol(dataset_info, get_wizard_done, mo, state):
     mo.stop(not get_wizard_done())
-    if state.input_mode != "dataset" or dataset_info is None:
-        ds_proto_dd = mo.ui.dropdown(options=["TLS"], value="TLS", label="Protocol")
-        ds_tls_dd = mo.ui.dropdown(options=["13"], value="13", label="Version")
-        ds_scenario_dd = mo.ui.dropdown(options=["default"], value="default", label="Scenario")
-        ds_lib_select = mo.ui.multiselect(options=[], label="Libraries")
-        ds_phase_dd = mo.ui.dropdown(options=["pre_abort"], value="pre_abort", label="Phase")
-        ds_normalize_cb = mo.ui.checkbox(value=False, label="Normalize phases")
-        ds_max_runs = mo.ui.slider(start=1, stop=20, value=10, step=1, label="Max runs")
-    else:
-        from memdiver.ui.controls.selector_panel import (
-            create_protocol_dropdown, create_selector_controls,
-            create_scenario_dropdown, create_library_controls, resolve_phases,
-        )
-        ds_proto_dd = create_protocol_dropdown(mo, dataset_info)
-        (ds_tls_dd,) = create_selector_controls(mo, dataset_info, protocol_name=ds_proto_dd.value)
-        ds_scenario_dd = create_scenario_dropdown(mo, dataset_info, ds_tls_dd.value)
-        ds_lib_select, _pd, ds_normalize_cb, ds_max_runs = create_library_controls(
-            mo, dataset_info, ds_tls_dd.value, ds_scenario_dd.value,
-        )
-        libs = sorted(dataset_info.libraries.get(f"{ds_tls_dd.value}/{ds_scenario_dd.value}", set()))
-        _phases = resolve_phases(dataset_info, ds_tls_dd.value, ds_scenario_dd.value, libs,
-                                 normalize=ds_normalize_cb.value)
-        ds_phase_dd = mo.ui.dropdown(
-            options=_phases or ["pre_abort"],
-            value=_phases[0] if _phases else "pre_abort", label="Phase",
-        )
-    from types import SimpleNamespace as _NS
-    ds_widgets = _NS(
+    from memdiver.ui.controls.selector_panel import create_protocol_dropdown
+
+    ds_proto_dd = create_protocol_dropdown(mo, dataset_info, selected=state.protocol_name)
+    return (ds_proto_dd,)
+
+
+@app.cell
+def dataset_version(dataset_info, ds_proto_dd, mo, state):
+    from memdiver.ui.controls.selector_panel import create_selector_controls
+
+    (ds_tls_dd,) = create_selector_controls(
+        mo, dataset_info, protocol_name=ds_proto_dd.value, selected=state.protocol_version,
+    )
+    return (ds_tls_dd,)
+
+
+@app.cell
+def dataset_scenario(dataset_info, ds_tls_dd, mo, state):
+    from memdiver.ui.controls.selector_panel import create_scenario_dropdown
+
+    ds_scenario_dd = create_scenario_dropdown(
+        mo, dataset_info, ds_tls_dd.value, selected=state.scenario,
+    )
+    return (ds_scenario_dd,)
+
+
+@app.cell
+def dataset_libraries(dataset_info, ds_scenario_dd, ds_tls_dd, mo, state):
+    from memdiver.ui.controls.selector_panel import create_library_controls
+
+    ds_lib_select, _phase, ds_normalize_cb, ds_max_runs = create_library_controls(
+        mo, dataset_info, ds_tls_dd.value, ds_scenario_dd.value,
+        selected_libraries=state.selected_libraries, normalize=state.normalize_phases,
+        run_limit=state.max_runs,
+    )
+    return ds_lib_select, ds_max_runs, ds_normalize_cb
+
+
+@app.cell
+def dataset_selectors(dataset_info, ds_lib_select, ds_max_runs, ds_normalize_cb,
+                      ds_proto_dd, ds_scenario_dd, ds_tls_dd, mo, state):
+    from types import SimpleNamespace as _DatasetOptions
+    from memdiver.ui.controls.selector_panel import resolve_phases
+
+    _phases = resolve_phases(
+        dataset_info, ds_tls_dd.value, ds_scenario_dd.value, ds_lib_select.value,
+        normalize=ds_normalize_cb.value,
+    ) if dataset_info is not None else []
+    ds_phase_dd = mo.ui.dropdown(
+        options=_phases or ["pre_abort"],
+        value=state.selected_phase if state.selected_phase in _phases else (_phases or ["pre_abort"])[0],
+        label="Phase",
+    )
+    ds_widgets = _DatasetOptions(
         proto_dd=ds_proto_dd, tls_dd=ds_tls_dd, scenario_dd=ds_scenario_dd,
         lib_select=ds_lib_select, phase_dd=ds_phase_dd,
         normalize_cb=ds_normalize_cb, max_runs=ds_max_runs,
@@ -477,17 +510,17 @@ def dataset_selectors(dataset_info, get_wizard_done, mo, state):
 def dataset_analysis_controls(get_wizard_done, mo, mode_mgr, state):
     """Build the algorithm and run controls for dataset analysis."""
     mo.stop(not get_wizard_done())
-    mo.stop(state.input_mode != "dataset")
-    from types import SimpleNamespace as _NS
+    from types import SimpleNamespace as _AnalysisOptions
     from memdiver.ui.controls.analysis_panel import create_analysis_controls as _create_ac
     ds_algo_dd, ds_run_btn, _toggle = _create_ac(mo, mode_mgr)
-    ds_controls = _NS(algo_dd=ds_algo_dd, run_btn=ds_run_btn)
-    return (ds_controls,)
+    ds_controls = _AnalysisOptions(algo_dd=ds_algo_dd, run_btn=ds_run_btn)
+    return ds_controls, ds_run_btn
 
 
 @app.cell
 async def dataset_run_analysis(
     ds_controls,
+    ds_run_btn,
     ds_widgets,
     get_wizard_done,
     logger,
@@ -500,7 +533,7 @@ async def dataset_run_analysis(
     import asyncio
     mo.stop(not get_wizard_done())
     ds_result = None
-    if state.input_mode == "dataset" and ds_controls.run_btn.value > 0 and ds_widgets.lib_select.value:
+    if state.input_mode == "dataset" and ds_run_btn.value > 0 and ds_widgets.lib_select.value:
         state.protocol_version = ds_widgets.tls_dd.value
         state.protocol_name = ds_widgets.proto_dd.value
         state.scenario = ds_widgets.scenario_dd.value
@@ -565,7 +598,6 @@ def dataset_views(
 ):
     """Show dataset findings and the views available for the current mode."""
     mo.stop(not get_wizard_done())
-    mo.stop(state.input_mode != "dataset")
     ds_view_sections = {}
     if ds_result and ds_result.libraries:
         # Results summary
@@ -610,29 +642,15 @@ def dataset_views(
                 render_hit_details(mo, first_rpt.hits, first_data),
             ])
 
-        # Research views
-        # NOTE(single-source, by design — do NOT route through app/ producers): (a) the ConsensusVector below is rebuilt from
-        # per-report counts already computed by the pipeline — app.tools_pipeline
-        # .consensus re-runs a full consensus scan over a dump set, a different
-        # operation, and render_consensus_view consumes the ConsensusVector
-        # OBJECT. (b) The entropy chart consumes the FULL (offset, entropy)
-        # profile from core.entropy.compute_entropy_profile, whereas
-        # app.tools_inspect.entropy_result samples to <=200 points and rounds —
-        # feeding that to render_entropy_chart would lower the chart resolution.
+        # Reuse the pipeline's recorded counts. The entropy renderer takes
+        # the full profile, while the inspect API returns sampled points.
         if mode_mgr.is_research:
-            from memdiver.ui.views.consensus_view import render_consensus_view
-            from memdiver.engine.consensus import ConsensusVector
+            from memdiver.ui.views.consensus_view import render_consensus_counts
             for rpt_c in reports:
                 counts = rpt_c.metadata.get("consensus", {})
                 if counts:
-                    cm = ConsensusVector()
-                    cm.size = sum(counts.values())
-                    cm.num_dumps = rpt_c.num_runs
-                    cm.classifications = []
-                    for cls, cnt in counts.items():
-                        cm.classifications.extend([cls] * cnt)
-                    ds_view_sections["Consensus Matrix"] = render_consensus_view(
-                        mo, cm, title=f"Consensus: {rpt_c.library}",
+                    ds_view_sections["Consensus Matrix"] = render_consensus_counts(
+                        mo, counts, rpt_c.num_runs, title=f"Consensus: {rpt_c.library}",
                     )
                     break
 
@@ -685,7 +703,6 @@ def file_views(
 ):
     """Populate the workspace sections for the loaded dump."""
     mo.stop(not get_wizard_done())
-    mo.stop(state.input_mode != "single_file")
     file_view_sections = {}
     if file_data is not None:
         _build_file_views(mo, state, file_data, file_source, mode_mgr, file_view_sections, Path)
@@ -714,9 +731,9 @@ def _():
         # Routing any of these through a producer would change the rendered output
         # and/or re-read the file per section, so they stay on core for now.
         # Hex viewer
-        from memdiver.ui.views.hex_viewer import render_hex_viewer as _render_hex
+        from memdiver.ui.views.hex_viewer import render_hex_viewer as _render_file_hex
         _end = min(len(file_data), 4096)
-        file_view_sections["Hex Viewer"] = _render_hex(
+        file_view_sections["Hex Viewer"] = _render_file_hex(
             mo, file_data[:_end], start_offset=0,
             title=f"Hex: {Path(state.single_file_path).name}",
         )
@@ -843,8 +860,8 @@ def dir_views(Path, RunDiscovery, get_wizard_done, mo, state):
             if _runs[0].dumps:
                 _first_dump = _runs[0].dumps[0]
                 _data = _first_dump.path.read_bytes()
-                from memdiver.ui.views.hex_viewer import render_hex_viewer as _render_hex
-                dir_view_sections["Hex Viewer"] = _render_hex(
+                from memdiver.ui.views.hex_viewer import render_hex_viewer as _render_directory_hex
+                dir_view_sections["Hex Viewer"] = _render_directory_hex(
                     mo, _data[:4096], start_offset=0,
                     title=f"Hex: {_first_dump.path.name}",
                 )
@@ -871,6 +888,193 @@ def workspace_sidebar(get_wizard_done, mo, mode_mgr, state):
 
 
 @app.cell
+def research_state(mo):
+    research_results, set_research_results = mo.state({})
+    research_status, set_research_status = mo.state("")
+    saved_revision, set_saved_revision = mo.state(0)
+    return (research_results, set_research_results, research_status,
+            set_research_status, saved_revision, set_saved_revision)
+
+
+@app.cell
+def research_controls(ds_result, get_wizard_done, mo, state, ws_mode_state,
+                      set_research_results, set_research_status):
+    """Build controls against the completed dataset analysis."""
+    from memdiver.ui.views import research as _research_options
+
+    research_panel = None
+    research_kind = research_library = None
+    if get_wizard_done() and state.input_mode == "dataset" and ws_mode_state == "research":
+        if ds_result is None or not ds_result.libraries:
+            research_panel = mo.md("Run dataset analysis to enable the research views.")
+        else:
+            research_library = mo.ui.dropdown(state.selected_libraries, label="Library",
+                                      value=state.selected_libraries[0])
+            research_kind = mo.ui.dropdown(
+                [_research_options.VARIANCE, _research_options.LIFECYCLE, _research_options.LIBRARIES, _research_options.DIFF],
+                value=_research_options.VARIANCE, label="View",
+            )
+    set_research_results({})
+    set_research_status("")
+    return research_kind, research_library, research_panel
+
+
+@app.cell
+def research_render_controls(ds_result, mo, research_kind, research_library, research_panel,
+                             state, set_research_results,
+                             set_research_status):
+    from memdiver.ui.views import research as _research_compute
+
+    research_form = research_panel
+    if research_kind is not None and research_library is not None:
+        _kind, _library = research_kind, research_library
+        _runs = _research_compute.discover(state, _library.value)
+        from memdiver.engine.pipeline import _resolve_dump
+        _run_ids = [
+            str(run.run_number) for run in _runs
+            if _resolve_dump(run, state.selected_phase, state.normalize_phases) is not None
+        ]
+        _libraries_by_secret = {}
+        for _report in ds_result.libraries:
+            for _hit in _report.hits:
+                _libraries_by_secret.setdefault(_hit.secret_type, set()).add(_report.library)
+        _secrets = sorted(
+            secret for secret, libraries in _libraries_by_secret.items() if len(libraries) >= 2
+        )
+        _controls = {}
+        if _kind.value in (_research_compute.VARIANCE, _research_compute.DIFF):
+            _controls["Byte offset"] = mo.ui.number(start=0, step=1, value=0, label="File byte offset")
+        if _kind.value == _research_compute.DIFF:
+            _controls["First run"] = mo.ui.dropdown(_run_ids, label="First run")
+            _controls["Second run"] = mo.ui.dropdown(_run_ids, label="Second run")
+        if _kind.value == _research_compute.LIBRARIES:
+            _controls["Secret type"] = mo.ui.dropdown(_secrets, label="Secret type")
+
+        def _compute(_):
+            _selection = {key: control.value for key, control in _controls.items()}
+            _selection["Library"] = _library.value
+            try:
+                _result = _research_compute.compute(_kind.value, state, _selection, _runs, ds_result.libraries)
+            except Exception as _exc:
+                set_research_status(f"Unable to compute view: {_exc}")
+            else:
+                set_research_results(lambda old: {**old, _kind.value: {
+                    "inputs": {**_selection, "phase": state.selected_phase,
+                               "normalize": state.normalize_phases, "max_runs": state.max_runs},
+                    "output": _result,
+                }})
+                set_research_status("")
+
+        research_form = mo.vstack([
+            _kind, _library, *_controls.values(),
+            mo.md("Variance and diff use file offsets in raw dumps with comparable layouts."),
+            mo.ui.button(label="Compute view", on_click=_compute),
+        ])
+    return (research_form,)
+
+
+@app.cell
+def research_saves(mo, project_db, research_results, state, set_saved_revision,
+                   set_research_status):
+    from memdiver.ui.views import research as _research_save
+
+    _views = research_results()
+    research_outputs = {}
+    save_notebook_control = None
+
+    def _save_control(label, payload, contains_bytes):
+        _name = mo.ui.text(label="Name")
+
+        def _save(_):
+            if not _name.value.strip():
+                set_research_status("Enter a name before saving.")
+                return
+            try:
+                project_db.save_notebook_result(_name.value.strip(), payload())
+            except Exception as _exc:
+                set_research_status(f"Save failed: {_exc}")
+            else:
+                set_research_status("Saved to ProjectDB.")
+                set_saved_revision(lambda revision: revision + 1)
+
+        if project_db is None:
+            return mo.md("ProjectDB is unavailable. You can still view the results.")
+        _items = [_name, mo.ui.button(label=label, on_click=_save)]
+        if contains_bytes:
+            _items.append(mo.md("This save includes displayed capture bytes."))
+        return mo.vstack(_items)
+
+    for _kind, _result in _views.items():
+        research_outputs[_kind] = mo.vstack([
+            _research_save.render_result(mo, _kind, _result),
+            _save_control("Save view", lambda kind=_kind, result=_result: {
+                "version": 1, "scope": "view", "views": {kind: result},
+            }, _kind in (_research_save.LIBRARIES, _research_save.DIFF)),
+        ])
+
+    save_notebook_control = _save_control(
+        "Save whole notebook", lambda: _research_save.workspace_payload(state, _views),
+        any(kind in _views for kind in (_research_save.LIBRARIES, _research_save.DIFF)),
+    )
+    return (research_outputs, save_notebook_control)
+
+
+@app.cell
+def saved_research(mo, project_db, saved_revision):
+    saved_revision()
+    saved_picker = None
+    saved_controls = mo.md("ProjectDB is unavailable.")
+    if project_db is not None:
+        try:
+            _options = {f"{name} · {created} · {result_id[:8]}": result_id
+                        for result_id, name, created in project_db.list_notebook_results()}
+            saved_picker = mo.ui.dropdown(_options, label="Saved result")
+            saved_controls = saved_picker if _options else mo.md("No notebook saves yet.")
+        except Exception as _exc:
+            saved_controls = mo.plain_text(f"Unable to list saved results: {_exc}")
+    return (saved_picker, saved_controls)
+
+
+@app.cell
+def reopen_research(mo, project_db, saved_picker, state, mode_mgr, set_wizard_done):
+    from memdiver.engine.session_store import SessionSnapshot, restore_state
+    from memdiver.ui.views import research as _research_reopen
+
+    reopened_result = None
+    if saved_picker is not None and saved_picker.value:
+        try:
+            _payload = project_db.load_notebook_result(saved_picker.value)
+            _views = _payload["views"]
+            _items = [_research_reopen.render_result(mo, kind, value) for kind, value in _views.items()]
+            if _payload["scope"] == "notebook":
+                def _restore(_):
+                    restore_state(state, SessionSnapshot(**_payload["workspace"]), mode_mgr)
+                    set_wizard_done(True)
+
+                _items.insert(0, mo.ui.button(label="Restore workspace settings", on_click=_restore))
+            reopened_result = mo.vstack(_items)
+        except Exception as _exc:
+            reopened_result = mo.plain_text(f"Unable to reopen saved result: {_exc}")
+    return (reopened_result,)
+
+
+@app.cell
+def saved_research_panel(mo, saved_controls):
+    mo.vstack([
+        mo.md("The Marimo research workspace is in early development."),
+        mo.accordion({"Saved results": saved_controls}),
+    ])
+    return
+
+
+@app.cell
+def saved_research_preview(mo, reopened_result):
+    mo.stop(reopened_result is None)
+    mo.vstack([mo.md("### Saved result"), reopened_result])
+    return
+
+
+@app.cell
 def workspace_layout(
     dir_view_sections,
     ds_controls,
@@ -884,6 +1088,10 @@ def workspace_layout(
     mo,
     mode_mgr,
     save_toast,
+    research_form,
+    research_outputs,
+    research_status,
+    save_notebook_control,
     state,
     ws_toolbar,
 ):
@@ -896,7 +1104,9 @@ def workspace_layout(
         ws_toolbar.mode_toggle, mo.md(""), ws_toolbar.save_btn, ws_toolbar.new_btn,
     ], justify="space-between")
 
-    elements = [ws_toolbar.header, toolbar]
+    elements = [ws_toolbar.header, toolbar, save_notebook_control]
+    if research_status():
+        elements.append(mo.plain_text(research_status()))
     if save_toast:
         elements.append(save_toast)
     elements.append(mo.md("---"))
@@ -917,6 +1127,9 @@ def workspace_layout(
         ])
         sections["Data Selection & Analysis"] = selector_ui
         sections.update(ds_view_sections)
+        if research_form is not None:
+            sections["Research views"] = research_form
+            sections.update(research_outputs)
 
     elif state.input_mode == "single_file":
         sections.update(file_view_sections)
@@ -931,15 +1144,16 @@ def workspace_layout(
         import_widgets.btn,
         import_result_el if import_result_el else mo.md(""),
     ])
-    from memdiver.ui.locales import _ as _t
-    sections[_t("Import Raw Dump to MSL")] = import_ui
+    from memdiver.ui.locales import _ as _translate_workspace
+    sections[_translate_workspace("Import Raw Dump to MSL")] = import_ui
 
     if sections:
         elements.append(mo.accordion(sections, lazy=True))
     else:
         elements.append(mo.md("*Loading...*"))
 
-    return mo.vstack(elements)
+    mo.vstack(elements)
+    return
 
 
 if __name__ == "__main__":

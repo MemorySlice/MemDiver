@@ -741,3 +741,40 @@ def test_plugin_opt_out_skips_packet_residue(tmp_path):
         return [r for r in table if r["Kind"] not in ("send", "receive")]
 
     assert others(table) == others(skipped)
+
+
+def test_quick_report_and_export_collision(tmp_path):
+    vol = _vol()
+    if vol is None:
+        pytest.skip("vol executable unavailable")
+    process = Process(psk=b"p" * 32)
+    sample = _residue_msl(process, tmp_path, sealed(process.recv, LOCAL_INDEX, 2, "ciphertext"))
+    command = [vol, "-q", "--offline", "--cache-path", str(tmp_path),
+               "-p", str(REPO / "vol3plugins"), "-f", str(sample), "-o", str(tmp_path),
+               "memdiver.wireguard_go", "--export", "keylog"]
+    brief = subprocess.run(command, capture_output=True, text=True, check=True).stdout
+    detailed = subprocess.run(command + ["--details"], capture_output=True, text=True,
+                              check=True).stdout
+    assert "Peer pairs:       0" in brief
+    assert _b64(process.static) not in brief
+    assert "1/2 packet-verified" in brief
+    assert "Exported: keylog (" + str(tmp_path / "wireguard_go.keylog") + ")" in brief
+    assert "Recovered material" in detailed
+    assert "Value (Base64)" in detailed
+    assert _b64(process.static) in detailed
+    assert "Packet evidence" in detailed
+    assert "receiver-index" in detailed
+    skipped = subprocess.run(command[:-2] + ["--details", "--no-packet-residue"],
+                             capture_output=True, text=True, check=True).stdout
+    assert "Packet evidence\n\n  None reported" in skipped
+    assert "Exported: keylog (" + str(tmp_path / "wireguard_go-1.keylog") + ")" in detailed
+    assert (tmp_path / "wireguard_go-1.keylog").is_file()
+
+
+def test_empty_quick_report():
+    from memdiver.vol3plugins.memdiver import wireguard_go_text
+
+    for details in (False, True):
+        lines = wireguard_go_text.report([], details)
+        assert any("Material records: 0" in line for line in lines)
+        assert "Packet oracle" not in lines

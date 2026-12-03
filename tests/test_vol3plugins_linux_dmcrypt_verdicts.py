@@ -214,7 +214,7 @@ def _export(unverified):
     plugin.open = _Sink
     _Sink.written.clear()
     plugin._export(_records())
-    return _Sink.written["dmcrypt.dmsetup.txt"].splitlines()
+    return _Sink.written["dmcrypt_dmsetup.txt"].splitlines()
 
 
 def test_r1_4_dmsetup_export_is_proven_only_by_default():

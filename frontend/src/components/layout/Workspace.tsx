@@ -1,3 +1,4 @@
+import { Modal } from "@/components/common/Modal";
 import { OpenFindingReference } from "@/components/finding-reference/FindingReferenceControls";
 import type { RegisteredVol3Target } from "@/api/vol3";
 import { ProcessCrossCheck } from "@/components/image/ProcessCrossCheck";
@@ -98,10 +99,14 @@ function Toolbar({ onFindingOpen, onNewSession, image, onImageSettings, showHeap
 }) {
   const { t } = useTranslation("layout");
   const mode = useAppStore((state) => state.mode);
-  const [notebookAvailable, setNotebookAvailable] = useState(false);
-  useEffect(() => {
-    getNotebookStatus().then((d) => setNotebookAvailable(d.available)).catch(() => {});
-  }, []);
+  const [notebook, setNotebook] = useState<Awaited<ReturnType<typeof getNotebookStatus>>>();
+  const [notebookDialog, setNotebookDialog] = useState(false);
+  const refreshNotebook = () => {
+    void getNotebookStatus().then(setNotebook).catch(() => {
+      setNotebook({ available: false, error: "Could not check notebook availability." });
+    });
+  };
+  useEffect(refreshNotebook, []);
   return (
     <div data-tour-id="workspace-toolbar" className="flex min-h-[52px] flex-wrap items-center justify-between gap-2 border-b border-t-[3px] border-b-[var(--md-border)] px-4 py-1 md-bg-secondary"
       style={{ borderTopColor: MODE_ACCENT[mode === "heap" && !showHeap ? "exploration" : mode] }}>
@@ -130,7 +135,7 @@ function Toolbar({ onFindingOpen, onNewSession, image, onImageSettings, showHeap
           looks for a file named "notebook" in dist, and 404s. The server also
           redirects /notebook -> /notebook/ for hand-typed URLs.
         */}
-        {notebookAvailable && (
+        {notebook?.available ? (
           <a
             href="/notebook/"
             target="_blank"
@@ -140,6 +145,28 @@ function Toolbar({ onFindingOpen, onNewSession, image, onImageSettings, showHeap
           >
             {t("openNotebook")}
           </a>
+        ) : (
+          <button type="button" className="text-xs px-2 py-1 md-text-secondary" onClick={() => setNotebookDialog(true)}>
+            {t("openNotebook")}
+          </button>
+        )}
+        {notebookDialog && (
+          <Modal title="Marimo research notebook" onClose={() => setNotebookDialog(false)}>
+            <p>The Marimo research workspace is in early development.</p>
+            {notebook?.available ? (
+              <a href="/notebook/" target="_blank" rel="noopener">{t("openNotebook")}</a>
+            ) : notebook?.reason === "missing_dependency" ? (
+              <>
+                <p>Install Marimo in the Python environment that starts MemDiver, then restart MemDiver.</p>
+                <pre><code>python -m pip install "memdiver[marimo]"</code></pre>
+              </>
+            ) : (
+              <>
+                <p>{notebook?.error ?? "Checking notebook availability…"}</p>
+                <button type="button" onClick={refreshNotebook}>Retry</button>
+              </>
+            )}
+          </Modal>
         )}
         <button
           onClick={onNewSession}

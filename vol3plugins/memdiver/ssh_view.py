@@ -1,24 +1,11 @@
-"""Session-grouped tree view of ``memdiver.ssh.SSHKeys`` rows (pure: no Volatility I/O).
+"""SSH sessions of ``memdiver.ssh.SSHKeys`` rows and their display helpers (pure: no Volatility
+I/O).
 
 The flat table prints one row per key with full hex and a long detail; this module groups the
-rows of one run into SSH sessions and renders them as a three-level tree:
-
-* level 0 -- a session: its endpoints (``paramiko 11641 <-> dropbear 11648``), best tier,
-  short cipher names (:func:`short_cipher`) and the best proof;
-* level 1 -- an endpoint (one process of the session): tier, proof summary and a short locator;
-* level 2 -- a key row: ``Key`` = direction + kind/letter (``c2s key/C``), ``Value`` = a key
-  fingerprint, and the first address; its cipher only when it differs from the session's
-  single cipher (e.g. a MAC's ``hmac-sha2-256``), else an empty cell.
-
-The ``Key`` column names the row's role (``session``, ``endpoint``, ``c2s key/C``, ``summary``,
-``note``). Copy counts are not shown (the full per-key report carries them), keeping the table
-around 150-170 characters wide under ``-r pretty``.
-
-A trailing ``summary`` session carries the caller's footer lines and (unless ``legend=False``) a
-tier legend, wrapped
-into notes of at most :data:`FOOTER_WIDTH` characters (at ``; `` clauses, then words). Cells that
-do not apply to a row (the Value/Address of a session, the Cipher of an endpoint, ...) hold the
-caller's *absent* value (vol3's ``NotApplicableValue``: ``N/A`` in text, ``null`` in JSON).
+rows of one run into SSH sessions (:func:`group_sessions`: sessions -> endpoints -> key rows)
+and names what the text output (``ssh_summary``, ``ssh_text``) and the report (``ssh_report``)
+show of them: key fingerprints (:func:`fingerprint`), short proofs and ciphers, the best tier,
+proof and check of a session (:data:`CHECK_LEGEND`).
 
 Input rows are ``(pid, comm, KeyRow)`` triples: :class:`ssh_engine.KeyRow` carries no pid or
 process name (the plugin knows them from its target), and an optional ``context`` attribute
@@ -33,16 +20,8 @@ Grouping (:func:`group_sessions`, union-find):
 * rows of one pid with the same non-empty ``context`` are one session; the rows of a pid with
   no context are one session together.
 """
-import textwrap
 from dataclasses import dataclass, field
-from typing import Iterable, Iterator, List, Sequence, Tuple
-
-#: Placeholder type of the ``Address`` column; the plugin maps it to ``format_hints.Hex``.
-HEX_ADDRESS = "hex-address"
-
-SESSION_COLUMNS = [("Session", str), ("Endpoint", str), ("Tier", str), ("Key", str),
-                   ("Cipher", str), ("Value", str), ("Address", HEX_ADDRESS), ("Proof", str),
-                   ("Where", str)]
+from typing import Iterable, Iterator, List, Sequence
 
 #: Proven verdict -> short label (ssh_engine.PROVEN, ssh_memproof.PROVEN_DERIVED/_RESIDUE).
 SHORT_PROOFS = {"oracle:ssh-kdf-consistency": "kdf",
@@ -63,37 +42,10 @@ CHACHA_HEX_LENGTH = 128
 FINGERPRINT_HEAD = 8
 FINGERPRINT_TAIL = 4
 #: Head/tail hex digits of each ChaCha20 half (``K2=1111…112a/K1=3333…334b``): two halves
-#: share the Value column, so each is shorter than a single key's fingerprint.
+#: share one cell, so each is shorter than a single key's fingerprint.
 CHACHA_FINGERPRINT_HEAD = 4
 CHACHA_FINGERPRINT_TAIL = 4
 MAX_LISTED_ENDPOINTS = 4
-#: Wrap width of a footer/legend note: the Where column's width under ``-r pretty``.
-FOOTER_WIDTH = 45
-CLAUSE_SEPARATOR = "; "
-PATH_SEPARATOR = "/"
-LEGEND = ("tier A = KDF re-derived from K/H; B = struct-consistent; "
-          "C = key schedule / peer-bound; class D = memory-only proof")
-ARROW = " ↔ "
-
-
-class NotApplicable(object):
-    """Default *absent* cell of :func:`session_tree` (pure stand-in for vol3's
-    ``renderers.NotApplicableValue``): a column that does not apply to the row."""
-
-    def __str__(self) -> str:
-        return "N/A"
-
-    __repr__ = __str__
-
-
-NOT_APPLICABLE = NotApplicable()
-
-
-@dataclass(frozen=True)
-class _Cells(object):
-    """How :func:`session_tree` builds typed cells: the address wrapper and the N/A value."""
-    hex_type: object
-    absent: object
 
 
 # --------------------------------------------------------------------------- formatting
@@ -244,6 +196,88 @@ class Session(object):
         return [row for endpoint in self.endpoints for row in endpoint.rows]
 
 
+def process_name(endpoint: Endpoint) -> str:
+    """The endpoint's display name: its library (``paramiko``), else its comm (``python3``)."""
+    return endpoint.library or endpoint.comm
+
+
+# --------------------------------------------------------------------------- verification
+
+KDF_VERDICT = "oracle:ssh-kdf-consistency"
+DERIVED_VERDICT = "oracle:derived-state"
+RESIDUE_VERDICT = "oracle:packet-residue"
+REJECTED = "rejected"
+#: Tier B kinds whose structure check is evidence (an OpenSSH IV holds the advanced CTR
+#: counter, so its bytes are not the derived IV and the structure does not vouch for them).
+STRUCTURE_KINDS = ("key", "mac")
+#: Session-level check names, strongest first (index = rank).
+CHECK_ORDER = ("KDF", "Peer KDF", "Structure", "Cipher state", "Packet tag", "Unverified",
+               "Rejected")
+CHECK_LEGEND = {
+    "KDF": "Matches keys re-derived from the shared secret K (RFC 4253).",
+    "Peer KDF": "Same bytes as material another process proved by KDF.",
+    "Structure": "Lies in a known key structure whose fields are consistent.",
+    "Cipher state": "Its cipher state (key schedule or key stream) is in memory.",
+    "Packet tag": "A leftover packet's tag verifies under the key.",
+    "Unverified": "Found, but no check confirmed it; treat it as a candidate.",
+    "Rejected": "A trusted structure contradicts the material.",
+}
+RECORD_KDF_LABEL = "KDF match"
+RECORD_PEER_LABEL = "Peer KDF (PID %s)"
+
+
+def peer_pids(proven: str) -> str:
+    """The pid list of a ``peer-bound:<pid>[,<pid>]`` verdict (``""`` for other verdicts)."""
+    return proven[len(PEER_BOUND):] if proven.startswith(PEER_BOUND) else ""
+
+
+def _memory_check(row) -> str:
+    """The check of a row without a KDF/peer/rejected verdict."""
+    if row.tier == "B":
+        return "Structure" if row.kind in STRUCTURE_KINDS else "Unverified"
+    if row.proven == DERIVED_VERDICT:
+        return "Cipher state"
+    return "Packet tag" if row.proven == RESIDUE_VERDICT else "Unverified"
+
+
+def check_name(row) -> str:
+    """The session-level check name (:data:`CHECK_ORDER`) of one key row."""
+    if row.proven == KDF_VERDICT:
+        return "KDF"
+    if row.proven.startswith(PEER_BOUND):
+        return "Peer KDF"
+    if row.proven == REJECTED:
+        return "Rejected"
+    return _memory_check(row)
+
+
+def verification_label(row) -> str:
+    """The record-level verification of a key row: ``KDF match``, ``Peer KDF (PID n)``,
+    ``Structure``, ``Cipher state``, ``Packet tag``, ``Unverified`` or ``Rejected``."""
+    name = check_name(row)
+    if name == "KDF":
+        return RECORD_KDF_LABEL
+    if name == "Peer KDF":
+        return RECORD_PEER_LABEL % peer_pids(row.proven)
+    return name
+
+
+def check_rank(name: str) -> int:
+    """Rank of a check name (0 = strongest); unknown names rank last."""
+    return CHECK_ORDER.index(name) if name in CHECK_ORDER else len(CHECK_ORDER)
+
+
+def best_check(session: Session) -> str:
+    """The strongest check of the session's rows (:data:`CHECK_ORDER`); ``-`` with no rows."""
+    names = [check_name(row) for row in session.rows]
+    return min(names, key=check_rank) if names else "-"
+
+
+def is_unverified(row) -> bool:
+    """True when no check applies to the row (its verification label is ``Unverified``)."""
+    return verification_label(row) == "Unverified"
+
+
 # --------------------------------------------------------------------------- grouping
 
 class _UnionFind(object):
@@ -323,148 +357,3 @@ def group_sessions(entries: Iterable[tuple]) -> List[Session]:
     for number, session in enumerate(sessions, 1):
         session.index = number
     return sessions
-
-
-# --------------------------------------------------------------------------- tree rows
-
-def _session_label(session: Session) -> str:
-    names = [e.short_name for e in session.endpoints]
-    extra = len(names) - MAX_LISTED_ENDPOINTS
-    shown = ARROW.join(names[:MAX_LISTED_ENDPOINTS])
-    return shown + (" +%d more" % extra if extra > 0 else "")
-
-
-def _missing_k_note(endpoint: Endpoint) -> str:
-    """``no resident K`` for a Tier B/C endpoint without a KDF proof of its own."""
-    proofs = {short_proof(r.proven) for r in endpoint.rows}
-    if endpoint.tier in ("B", "C") and KDF_PROOF not in proofs:
-        return "no resident K"
-    return ""
-
-
-def _locator(endpoint: Endpoint) -> str:
-    """The context, else ``<locator> 0x<first address>`` of the first located row."""
-    if endpoint.context:
-        return endpoint.context
-    row = next((r for r in endpoint.rows if r.locator), None)
-    if row is None:
-        return "-"
-    name = row.locator.split(":", 1)[-1]
-    return "%s 0x%x" % (name, row.addresses[0]) if row.addresses else name
-
-
-def _where(endpoint: Endpoint) -> str:
-    parts = [p for p in (_locator(endpoint), _missing_k_note(endpoint)) if p and p != "-"]
-    return "; ".join(parts) or "-"
-
-
-def _kind_label(row) -> str:
-    return row.kind + (("/" + row.letter) if row.letter else "")
-
-
-def key_label(row) -> str:
-    """The ``Key`` cell of a key row: direction + kind/letter (``c2s key/C``, ``s2c mac/F``,
-    ``c2s iv``); just the kind when the direction is unknown."""
-    kind = _kind_label(row)
-    return "%s %s" % (row.direction, kind) if row.direction in KNOWN_DIRECTIONS else kind
-
-
-def _session_cipher(session: Session) -> str:
-    """The one cipher of a single-cipher session; empty when it has none or several."""
-    return session.ciphers[0] if len(session.ciphers) == 1 else ""
-
-
-def _session_row(session: Session, cells: _Cells) -> tuple:
-    na = cells.absent
-    ciphers = "/".join(short_cipher(c) for c in session.ciphers) or "-"
-    return ("#%d" % session.index, _session_label(session), session.tier, "session", ciphers,
-            na, na, session.proof, na)
-
-
-def _endpoint_row(endpoint: Endpoint, cells: _Cells) -> tuple:
-    na = cells.absent
-    return ("", endpoint.label, endpoint.tier, "endpoint", na, na, na,
-            proof_summary(r.proven for r in endpoint.rows), _where(endpoint))
-
-
-def _key_cipher(row, session_cipher: str) -> str:
-    """The row's short cipher, empty when it repeats the session's single cipher (also when
-    the row's name is an ambiguous ``|`` name that includes it)."""
-    if session_cipher and cipher_covers(row.cipher, session_cipher):
-        return ""
-    return short_cipher(row.cipher)
-
-
-def _key_row(row, session_cipher: str, full_keys: bool, cells: _Cells) -> tuple:
-    address = cells.hex_type(row.addresses[0]) if row.addresses else cells.absent
-    return ("", "", row.tier, key_label(row), _key_cipher(row, session_cipher),
-            fingerprint(row.key.hex(), full_keys), address, short_proof(row.proven), "")
-
-
-def _note_row(text: str, cells: _Cells) -> tuple:
-    na = cells.absent
-    return ("", "", na, "note", na, na, na, na, text)
-
-
-def _wrap_words(text: str) -> List[str]:
-    """*text* wrapped at :data:`FOOTER_WIDTH` on spaces (not hyphens): a pid or name is split
-    only when it alone is longer than the width; a path (a word holding ``/``) never is, so it
-    stays copyable from one note."""
-    wrapped: List[str] = []
-    for line in textwrap.wrap(text, FOOTER_WIDTH, break_on_hyphens=False,
-                              break_long_words=False) or [""]:
-        if len(line) > FOOTER_WIDTH and PATH_SEPARATOR not in line:
-            wrapped.extend(textwrap.wrap(line, FOOTER_WIDTH, break_on_hyphens=False))
-        else:
-            wrapped.append(line)
-    return wrapped
-
-
-def wrap_note(line: str) -> List[str]:
-    """*line* as notes of at most :data:`FOOTER_WIDTH` characters: whole ``; `` clauses are
-    packed per note, and a clause longer than the width is wrapped on words."""
-    clauses = line.split(CLAUSE_SEPARATOR)
-    clauses = [c + CLAUSE_SEPARATOR.rstrip() for c in clauses[:-1]] + clauses[-1:]
-    notes: List[str] = []
-    for clause in clauses:
-        joined = notes[-1] + " " + clause if notes else clause
-        if notes and len(joined) <= FOOTER_WIDTH:
-            notes[-1] = joined
-        else:
-            notes.extend(_wrap_words(clause))
-    return notes or [""]
-
-
-def _summary_rows(footer_lines: Iterable[str], cells: _Cells,
-                  legend: bool = True) -> Iterator[Tuple[int, tuple]]:
-    """The trailing ``summary`` node: footer lines (wrapped) and, when *legend*, the tier
-    legend."""
-    na = cells.absent
-    yield 0, ("summary", na, na, "summary", na, na, na, na, na)
-    for line in list(footer_lines) + ([LEGEND] if legend else []):
-        for chunk in wrap_note(line):
-            yield 1, _note_row(chunk, cells)
-
-
-def session_tree(sessions: Iterable[Session], footer_lines: Iterable[str] = (),
-                 full_keys: bool = False, hex_type=int,
-                 absent=NOT_APPLICABLE, legend: bool = True) -> Iterator[Tuple[int, tuple]]:
-    """``(level, values)`` rows matching :data:`SESSION_COLUMNS`; *hex_type* wraps addresses
-    (the plugin passes ``format_hints.Hex``) and *absent* fills the cells that do not apply
-    to a row (the plugin passes ``renderers.NotApplicableValue()``, which vol3 prints as
-    ``N/A`` and ``-r json`` as ``null``). *legend* False leaves the tier legend out of the
-    summary (the plugin's ``ssh_report`` carries it)."""
-    cells = _Cells(hex_type, absent)
-    for session in sessions:
-        yield 0, _session_row(session, cells)
-        session_cipher = _session_cipher(session)
-        for endpoint in session.endpoints:
-            yield 1, _endpoint_row(endpoint, cells)
-            for row in endpoint.rows:
-                yield 2, _key_row(row, session_cipher, full_keys, cells)
-    yield from _summary_rows(footer_lines, cells, legend)
-
-
-def session_columns(hex_type) -> List[Tuple[str, type]]:
-    """:data:`SESSION_COLUMNS` with the address placeholder mapped to *hex_type*."""
-    return [(name, hex_type if kind == HEX_ADDRESS else kind) for name, kind in SESSION_COLUMNS]
