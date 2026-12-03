@@ -301,6 +301,8 @@ class WireGuardGo(packet_dump.PacketDumpMixin, interfaces.plugins.PluginInterfac
                          for label, path in exports)
             if self.config.get("export") and not exports:
                 lines.append("No %s files written" % self.config["export"])
+            if not self.config.get("export") and not packet_dump.requested(self.config):
+                lines.extend(["", cli_epilogue.export_hint("keylog")])
             return renderers.TreeGrid([("memdiver.wireguard_go", str)],
                                       ((0, (line,)) for line in lines))
         columns = [("PID", int), ("Process", str), ("Kind", str), ("Key", str), ("Peer", str),

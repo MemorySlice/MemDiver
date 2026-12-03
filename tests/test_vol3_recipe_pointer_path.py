@@ -120,8 +120,8 @@ def test_rendered_plugin_is_stdlib_volatility3_and_py38_clean():
 def test_the_template_follows_the_path_and_labels_the_candidate():
     layer, maps = _process()
     candidates, stats, _plugin = _locate(_recipe(), layer, maps)
-    assert list(candidates) == [KEY] and stats["hits"] == 1
-    candidate = candidates[KEY]
+    assert [c.key for c in candidates.values()] == [KEY] and stats["hits"] == 1
+    candidate = next(iter(candidates.values()))
     assert candidate.labels == ["enc_c2s"] and candidate.locators == ["pointer_path"]
     assert candidate.sites[0][0] == HEAP + 0x408
 
@@ -239,7 +239,7 @@ def test_over_a_flat_buffer_the_locator_is_skipped_and_entropy_still_finds_the_k
 def test_rows_name_the_path_label_in_detail():
     layer, maps = _process()
     candidates, _stats, plugin = _locate(_recipe(), layer, maps)
-    candidates[KEY].site_scopes[HEAP + 0x408] = "process:7"
+    next(iter(candidates.values())).scope = "process:7"
     rows = type(plugin)._rows(SimpleNamespace(config={}), candidates)
     assert rows[0][7] == "via pointer_path; path enc_c2s" and rows[0][8] == "process:7"
 

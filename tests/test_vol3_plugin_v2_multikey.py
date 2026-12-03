@@ -121,7 +121,7 @@ def _scan(recipe):
     candidates = {}
     plugin._pointer_path_locator("proc", recipe.locators[0].params, candidates, {"hits": 0})
     plugin._judge(candidates, *default, layer_name="proc")
-    return {label: candidates[key] for label, key in KEYS.items() if key in candidates}
+    return {candidate.label: candidate for candidate in candidates.values()}
 
 
 # -- recipe -------------------------------------------------------------------------------
@@ -292,7 +292,7 @@ def test_a_paths_own_key_length_is_read():
     plugin, _module = _plugin(recipe, layer, maps)
     candidates = {}
     plugin._pointer_path_locator("proc", recipe.locators[0].params, candidates, {})
-    assert list(candidates) == [KEYS["enc_c2s"][:16]]
+    assert [c.key for c in candidates.values()] == [KEYS["enc_c2s"][:16]]
 
 
 # -- a key is judged only with the memory of the scan target it was found in --------------
@@ -326,14 +326,14 @@ def _collect_per_target(found, proves, chains):
 
     def locate(layer_name, params, candidates, stats):
         for key in found[layer_name]:
-            candidate = candidates.setdefault(key, module.Candidate(key))
-            candidate.add_site(0x1000 + len(stats), 0x1000, 0.0, "pointer_path")
-            candidate.add_label("x")
+            plugin._observe(candidates, layer_name, key, 0x1000, None, None,
+                            "pointer_path", ("x",))
     plugin.__class__.config = property(lambda self: {})
     plugin._load_oracle = lambda spec=None: (oracle, "stub", None)
     plugin._load_chains = load_chains
     plugin._scan_targets = lambda: [("A", False, None), ("B", False, None)]
     plugin._pointer_path_locator = locate
+    plugin._layer_scopes = {"A": "process:1", "B": "process:2"}
     plugin._oracle_ctx = lambda pending, layer_name, static=None: {
         "layer": layer_name, "found": tuple(c.key for c in pending)}
     candidates, _stats = plugin._collect()
@@ -345,16 +345,19 @@ def test_a_candidate_is_judged_only_in_the_target_it_was_found_in(chains):
     candidates, log = _collect_per_target(
         {"A": [KA, KB, KC], "B": [KB]}, {KA: ["B"], KB: ["B"], KC: ["A"]}, chains)
     assert ("B", KA) not in log, "a key found only in A is not judged with B's memory"
-    assert candidates[KA].proven == "unverified"
-    assert candidates[KB].is_proven and log.count(("A", KB)) == log.count(("B", KB)) == 1
-    assert candidates[KC].is_proven and ("B", KC) not in log
+    by_scope_and_key = {(c.scope, c.key): c for c in candidates.values()}
+    assert by_scope_and_key["process:1", KA].proven == "unverified"
+    assert by_scope_and_key["process:1", KB].proven == "unverified"
+    assert by_scope_and_key["process:2", KB].is_proven
+    assert by_scope_and_key["process:1", KC].is_proven and ("B", KC) not in log
     assert sorted(log) == sorted([("A", KA), ("A", KB), ("A", KC), ("B", KB)])
 
 
-def test_the_same_key_found_in_both_targets_is_proven_by_either():
+def test_same_value_and_address_in_two_targets_keep_separate_verdicts():
     for proves in (["A"], ["B"], ["A", "B"]):
         candidates, _log = _collect_per_target({"A": [KB], "B": [KB]}, {KB: proves}, True)
-        assert candidates[KB].is_proven, proves
+        assert [c.sites[0][0] for c in candidates.values()] == [0x1000, 0x1000]
+        assert [c.is_proven for c in candidates.values()] == [name in proves for name in ("A", "B")]
 
 
 def test_the_pass_ctx_names_its_pending_keys_and_the_find_limit():

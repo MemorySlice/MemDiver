@@ -14,6 +14,11 @@ Recovered: interface private and public keys, peers, preshared keys, in-flight e
 - WireGuard struct offsets from the in-memory BTF, an exact built-in entry (60 x86_64 kernel entries from distribution module BTF), or `--offsets`.
 - No crypto library. The X25519 ladder falls back to pure Python, and `cryptography` only speeds it up.
 
+The default CLI view summarizes interfaces, peers, handshake state, and verification.
+Add `--details` to append key values and structure provenance. Select `-r json`,
+`-r csv`, or `-r pretty` before the plugin name for the flat rows. To save a
+Wireshark keylog and transport JSON, add `--export keylog` after the plugin name. Use `-o out` before the plugin name to select the output directory.
+
 ## Options
 
 | Option | Description |

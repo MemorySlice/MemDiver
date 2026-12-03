@@ -867,3 +867,50 @@ def test_o_pkt_exports_write_key_bytes_only_for_proven_directions():
     [entry] = both._transport([iface])["keypairs"]
     assert entry["status"] == wg.PROVEN and entry["send_key"] and entry["recv_key"]
     assert entry["verified"] == "O_pkt(recv+send)+backptr"
+
+
+def test_text_report_hides_keys_by_default_and_preserves_partial_proof():
+    from memdiver.vol3plugins.linux import wireguard_text
+
+    mem = Mem()
+    device = make_device(mem)
+    link_peers(mem, device, [make_peer(mem, device, PUB_B)])
+    iface = walk(mem, device)
+    iface.peers[0].keypairs = [bare_keypair(**{"O_pkt:recv": wg.PASS})]
+    plugin = _bare()
+    plugin.boot_now = None
+    private = wg.b64(iface.identity.private)
+    brief = "\n".join(wireguard_text.report(plugin, [iface], False))
+    detailed = "\n".join(wireguard_text.report(plugin, [iface], True))
+    assert "0 reciprocal pairs" in brief
+    assert private not in brief
+    assert "1/2 packet-verified" in brief
+    assert private in detailed
+    assert "Transport provenance" in detailed
+    empty = "\n".join(wireguard_text.report(plugin, [], True))
+    assert "Interfaces:       0 in 0 network namespaces" in empty
+    assert "Packet oracle" not in empty
+
+
+def test_quick_footer_uses_written_paths_and_only_hints_without_export(monkeypatch):
+    plugin = _bare()
+    plugin.arch, plugin.kver = "x86_64", "test"
+    plugin._setup = lambda: None
+    plugin._collect = lambda: []
+    plugin._boot_and_wall_now = lambda: (None, None)
+    plugin._write = lambda name, content: "out/" + name.replace(".keylog", "-1.keylog")
+    monkeypatch.setattr(wg.cli_epilogue, "text_output_wanted", lambda: True)
+    monkeypatch.setattr(wg.cli_epilogue, "flat_columns_requested", lambda: False)
+
+    def report_lines():
+        grid = plugin.run()
+        lines = []
+        grid.populate(lambda node, accumulator: accumulator + [node.values[0]], lines)
+        # Visit the populated grid since TreeGrid does not return the accumulator.
+        return grid.visit(None, lambda node, accumulator: accumulator + [node.values[0]], [])
+
+    assert "To export, add --export keylog" in report_lines()[-1]
+    plugin.config["export"] = "keylog"
+    lines = report_lines()
+    assert "Exported: keylog (out/wireguard-1.keylog)" in lines
+    assert not any("To export" in line for line in lines)

@@ -17,6 +17,9 @@ Handles LUKS1, LUKS2 and VeraCrypt volumes opened through dm-crypt. Cipher strin
   offset on the key path prevents a proven result.
 - No crypto library. For the page-cache proof the plugin needs the loop or block device pages to be resident.
 
+To save a dmsetup table, add `--export dmsetup` after the plugin name. With
+`--nosymbols`, use `--export masterkey` to save recovered key material. Use `-o out` before the plugin name to select the output directory.
+
 ## Options
 
 | Option | Description |

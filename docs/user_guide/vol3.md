@@ -443,8 +443,8 @@ Read more:
   {ref}`learning across dumps <fig-pointer-path-learning>`.
 - [Sibling processes](../vol3/SIBLINGS.md): the
   {ref}`sibling-diff pipeline <fig-sibling-diff>`.
-- [Synthesized plugins](../vol3/plugins/synthesized.md): the options of a
-  generated plugin.
+- [Synthesized plugins](../vol3/plugins/synthesized.md): grouped, detailed,
+  and per-location output, along with the runtime and synthesis options.
 
 ## Register a reviewed plugin
 

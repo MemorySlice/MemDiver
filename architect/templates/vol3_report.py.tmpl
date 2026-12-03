@@ -1,0 +1,274 @@
+# Shared report runtime, inlined so generated plugins remain standalone.
+GROUP_COLUMNS = [("Scope", str), ("Label", str), ("Bytes", int), ("Key ID", str),
+                 ("Locations", int), ("Locator", str), ("Verification", str)]
+LOCATION_COLUMNS = [("Scope", str), ("Label", str), ("Locator", str), ("Bytes", int),
+                    ("Key ID", str), ("Address", format_hints.Hex), ("Verification", str)]
+
+
+class EncodedWriter:
+    def __init__(self, handle):
+        self.handle = handle
+
+    def write(self, text):
+        self.handle.write(text.encode("utf-8"))
+
+
+def written_report_path(handle, name):
+    final = getattr(handle, "preferred_filename", None) or name
+    temporary = getattr(handle, "_name", None)
+    if isinstance(temporary, str):
+        final = os.path.join(os.path.dirname(temporary), final)
+    try:
+        relative = os.path.relpath(final)
+    except ValueError:
+        return final
+    return os.path.normpath(final) if relative.startswith(os.pardir + os.sep) else relative
+
+
+def cli_report_mode():
+    import sys
+
+    main = sys.modules.get("__main__")
+    cli = sys.modules.get("volatility3.cli")
+    entry = getattr(cli, "main", None)
+    spec = getattr(getattr(main, "__spec__", None), "name", "")
+    script = os.path.basename(getattr(main, "__file__", "") or "")
+    if not cli or not ((entry and getattr(main, "main", None) is entry)
+                       or spec in ("volatility3.cli", "volatility3.cli.__main__")
+                       or script in ("vol", "vol.py", "vol.exe")):
+        return False, False
+    renderer, filters = "quick", False
+    args = sys.argv[1:]
+    for index, arg in enumerate(args):
+        name, equals, value = arg.partition("=")
+        if name == "-r" or (name.startswith("--rend") and "--renderer".startswith(name)):
+            renderer = value if equals else next(iter(args[index + 1:index + 2]), renderer)
+        elif arg.startswith("-r"):
+            renderer = arg[2:]
+        elif name.startswith("--") and len(name) > 2:
+            filters |= any(option.startswith(name) for option in ("--filters", "--hide-columns"))
+    return renderer == "quick", filters
+
+
+def scope_order(scope):
+    kind, _, pid = scope.partition(":")
+    return kind, int(pid) if pid.isdecimal() else -1, scope
+
+
+def candidate_order(candidate):
+    return (scope_order(candidate.scope), ",".join(candidate.labels),
+            candidate.sites[0][0] if candidate.sites else 0, candidate.key)
+
+
+def report_candidates(candidates, show_all):
+    if show_all:
+        return candidates
+    proven_groups = {(candidate.scope, tuple(candidate.labels), candidate.key)
+                     for candidate in candidates.values() if candidate.is_proven}
+    if not proven_groups:
+        preview = sorted(candidates.values(), key=candidate_order)
+        for candidate in preview:
+            proven_groups.add((candidate.scope, tuple(candidate.labels), candidate.key))
+            if len(proven_groups) >= UNPROVEN_PREVIEW_ROWS:
+                break
+    return {identity: candidate for identity, candidate in candidates.items()
+            if (candidate.scope, tuple(candidate.labels), candidate.key) in proven_groups}
+
+
+def export_observations(candidates):
+    for candidate in sorted(candidates.values(), key=candidate_order):
+        yield from observations({None: candidate})
+
+
+def observations(candidates):
+    rows = []
+    for candidate in candidates.values():
+        key_hex = candidate.key.hex()
+        key_id = hashlib.sha256(candidate.key).hexdigest()[:16]
+        sites = {}
+        for address, pattern, ratio, locator in candidate.sites:
+            sites.setdefault(address, []).append({
+                "locator": locator,
+                "anchor_offset": pattern if locator == "anchor" else None,
+                "static_ratio": ratio if locator == "anchor" else None,
+                "pattern_offset": pattern,
+            })
+        for address, diagnostics in sites.items():
+            first = diagnostics[0]
+            labels = candidate.labels
+            detail = "via %s" % "+".join(dict.fromkeys(item["locator"] for item in diagnostics))
+            if labels:
+                detail += "; path %s" % ",".join(labels)
+            if candidate.detail:
+                detail += "; " + candidate.detail
+            rows.append(dict(scope=getattr(candidate, "scope", None) or
+                             getattr(candidate, "site_scopes", {}).get(address, "physical"),
+                             label=",".join(labels), locator=first["locator"],
+                             locators=list(dict.fromkeys(item["locator"] for item in diagnostics)),
+                             locator_diagnostics=diagnostics, key_offset=address,
+                             pattern_offset=(first["pattern_offset"] if first["pattern_offset"] is not None else address),
+                             static_ratio=first["static_ratio"] or 0.0, key_hex=key_hex,
+                             key_id=key_id, key_entropy=round(candidate.entropy, 4),
+                             key_length=len(candidate.key), proven=candidate.proven, detail=detail,
+                             evidence=getattr(candidate, "evidence", {})))
+    return sorted(rows, key=lambda row: (scope_order(row["scope"]), row["label"],
+                                         row["key_offset"], row["key_hex"]))
+
+
+def group_key(row):
+    return row["scope"], row["label"], row["key_hex"]
+
+
+def legacy_order(rows):
+    return sorted(rows, key=lambda row: (not row["proven"].startswith("oracle:"),
+                                         "anchor" not in row["locators"], row["key_offset"]))
+
+
+def raw_values(row):
+    return tuple(row[name] for name in ("key_offset", "key_hex", "key_entropy", "key_length",
+                                         "pattern_offset", "static_ratio", "proven", "detail", "scope"))
+
+
+def raw_grid_values(row):
+    values = list(raw_values(row))
+    values[0] = format_hints.Hex(values[0])
+    values[4] = (format_hints.Hex(values[4]) if values[4] is not None
+                 else renderers.NotApplicableValue())
+    return tuple(values)
+
+
+def location_values(row):
+    return (row["scope"], row["label"] or "-", ", ".join(row["locators"]), row["key_length"],
+            row["key_id"], format_hints.Hex(row["key_offset"]), verification_name(row["proven"]))
+
+
+def grouped_observations(rows):
+    groups = {}
+    for row in rows:
+        groups.setdefault(group_key(row), []).append(row)
+    return groups
+
+
+def verification_name(verdict):
+    if verdict == "oracle:derived-state":
+        return "Derived state"
+    name = verdict[7:] if verdict.startswith("oracle:") else verdict
+    return name.replace("-", " ").capitalize()
+
+
+def group_values(key, rows):
+    scope, label, _ = key
+    first = rows[0]
+    locators = sorted({locator for row in rows for locator in row["locators"]})
+    verdicts = sorted({row["proven"] for row in rows})
+    verification = ", ".join(verification_name(item) for item in verdicts)
+    if len(verdicts) > 1:
+        verification = "Mixed: " + verification
+    return (scope, label or "-", first["key_length"], first["key_id"],
+            len({row["key_offset"] for row in rows}), ", ".join(locators), verification)
+
+
+def report_table(headers, rows):
+    if not rows:
+        return ["  None reported"]
+    cells = [headers] + [tuple(map(str, row)) for row in rows]
+    widths = [max(map(len, column)) for column in zip(*cells)]
+    return ["  ".join(value.ljust(width) for value, width in zip(row, widths)).rstrip()
+            for row in cells]
+
+
+def expected_labels():
+    labels = set(RECIPE.get("label_oracles") or ())
+    for locator in RECIPE["locators"]:
+        params = locator["params"]
+        labels.update(params.get("labels") or ())
+        labels.update(path["label"] for path in params.get("paths", ()) if path.get("label"))
+    return sorted(labels)
+
+
+def report_lines(groups, stats, details):
+    rows = [row for group in groups.values() for row in group]
+    scopes = sorted(set(stats.get("scopes") or ()), key=scope_order)
+    processes = [scope for scope in scopes if scope.startswith(("process:", "msl:"))]
+    labels = expected_labels()
+    proven = [row for row in rows if row["proven"].startswith("oracle:")]
+    lines = ["Summary", "  Processes:           %d" % len(processes)]
+    if labels:
+        lines.append("  Expected labels:     " + ", ".join(labels))
+        covered = {scope: set() for scope in scopes}
+        for row in proven:
+            if row["scope"] in covered and row["label"] in labels:
+                covered[row["scope"]].add(row["label"])
+        if scopes and all(len(found) == len(labels) for found in covered.values()):
+            unit = "process" if processes == scopes else "scope"
+            lines.append("  Label coverage:      %d/%d labels recovered in each %s" %
+                         (len(labels), len(labels), unit))
+        else:
+            lines.extend("  Label coverage:      %s %d/%d" % (scope, len(found), len(labels))
+                         for scope, found in covered.items())
+    lines.extend(["  Distinct key values: %d" % len({row["key_hex"] for row in rows}),
+                  "  Memory locations:    %d" % len({(row["scope"], row["key_offset"]) for row in rows}),
+                  "  Locator:             " + (", ".join(sorted({
+                      locator for row in rows for locator in row["locators"]})) or "none"),
+                  "  Verification:        " + (", ".join(sorted({
+                      verification_name(row["proven"]) for row in rows})) or "none"),
+                  "", "Recovered keys", ""])
+    lines.extend(report_table(tuple(name for name, _ in GROUP_COLUMNS),
+                              [group_values(key, group) for key, group in groups.items()]))
+    lines.extend(["", "Key ID is the first 16 hexadecimal characters of SHA-256(key bytes).",
+                  "Locations count distinct addresses for each scope, label and value."])
+    basis = sorted({(row["label"], row["evidence"].get("derived", {}).get("chain"))
+                    for row in proven if row["evidence"].get("derived", {}).get("chain")})
+    if basis:
+        lines.extend(["", "Verification basis"])
+        names = {"aes": "AES key-schedule", "hmac-sha256": "HMAC-SHA256 derived-state"}
+        lines.extend("  %s: %s match" % (label or "Unlabeled", names.get(chain, chain))
+                     for label, chain in basis)
+    if labels:
+        lines.append("Labels identify recipe roles. Protocol directions require separate evidence.")
+    if any(item.get("truncated") for item in stats.get("locators", {}).values()):
+        lines.append("A locator reached its collection limit. See export stats for coverage.")
+    if details:
+        lines.extend(detail_lines(groups))
+    return lines
+
+
+def detail_lines(groups):
+    lines = ["", "Detailed results"]
+    current = None
+    for (scope, label, _), rows in groups.items():
+        first = rows[0]
+        if current != scope:
+            lines.extend(["", "Scope: " + scope])
+            current = scope
+        lines.extend(["", label or "Unlabeled key", "  Key ID: %s" % first["key_id"],
+                      "  Length: %d bytes" % first["key_length"], "  Key (hex):",
+                      "    " + first["key_hex"],
+                      "  Entropy: %.4f bits/byte, empirical byte-frequency statistic" %
+                      first["key_entropy"], "  Locations:"])
+        for row in rows:
+            evidence = row["evidence"]
+            derived = evidence.get("derived") or {}
+            lines.append("    %#x  %s" % (row["key_offset"], row["proven"]))
+            if evidence.get("oracle"):
+                lines.append("      Oracle: " + evidence["oracle"])
+            if derived:
+                chain = derived.get("chain")
+                encodings = derived.get("encodings") or []
+                hits = derived.get("hits")
+                if chain and encodings and isinstance(hits, dict):
+                    lines.append("      Evidence: %s, %s layout, %d state match(es)" %
+                                 (chain, "+".join(encodings), sum(hits.values())))
+                else:
+                    lines.append("      Evidence: " + json.dumps(derived, sort_keys=True))
+            if row["detail"]:
+                lines.append("      " + row["detail"])
+            for item in row["locator_diagnostics"]:
+                anchor = item["anchor_offset"]
+                lines.append("      Locator: %s | anchor offset: %s | static ratio: %s" %
+                             (item["locator"], hex(anchor) if anchor is not None else "not applicable",
+                              item["static_ratio"] if item["static_ratio"] is not None
+                              else "not applicable"))
+    lines.extend(["", "Location counts describe occurrences of a key value.",
+                  "State-match counts describe the oracle's supporting evidence."])
+    return lines

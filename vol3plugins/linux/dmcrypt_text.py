@@ -39,7 +39,8 @@ def _table(headers, rows):
 
 
 def _counts(checks):
-    labels = {"pass": "passed", "fail": "failed", "n/a": "not applicable",
+    # These strings are verdict labels.
+    labels = {"pass": "passed", "fail": "failed", "n/a": "not applicable",  # nosec B105
               "unavailable": "unavailable"}
     return ", ".join(f"{count} {labels.get(status, status)}"
                      for status, count in checks.items()) or "none"
@@ -86,7 +87,8 @@ def _parameters(record):
 
 def _digest_lines(verdict):
     status, detail, address = verdict.o2
-    label = {"pass": "PASS", "fail": "FAIL", "n/a": "NOT APPLICABLE",
+    # These strings are verdict labels.
+    label = {"pass": "PASS", "fail": "FAIL", "n/a": "NOT APPLICABLE",  # nosec B105
              "unavailable": "UNAVAILABLE"}[_digest_status(verdict)]
     lines = [f"    LUKS digest:  {label}"]
     match = _DIGEST.fullmatch(detail)

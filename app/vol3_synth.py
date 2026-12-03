@@ -676,9 +676,14 @@ def _synth_image_run(launcher: Any, display: Any, *, plugin_dirs: Sequence[Any],
 
     from memdiver.engine import vol3_subproc
 
+    # The generated module is stored in the final plugin directory. Keep the
+    # user's copyable display command separate from this verifier-only selector.
+    module = display.plugin.rpartition(".")[0]
+    source_path = Path(plugin_dirs[-1]) / f"{module}.py"
     spec = dataclasses.replace(
         display, plugin_dirs=tuple(map(str, plugin_dirs)), cache_path=cache,
-        renderer="json", quiet=True)
+        renderer="json", quiet=True,
+        plugin_args=(*display.plugin_args, *vol3_subproc.synth_raw_view_args(source_path)))
     run = vol3_subproc.run_vol(
         launcher, spec, timeout=VOL3_SUBPROC_TIMEOUT_S, cancel=cancel,
         stdout_cap=SYNTH_VOL_STDOUT_CAP, stderr_tail=SYNTH_VOL_STDERR_TAIL).raise_for_status()

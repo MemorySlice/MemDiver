@@ -16,6 +16,8 @@ Recovers keys of userspace WireGuard: the `wireguard-go` daemon and programs bui
 
 A peer counts as trusted only with the device back-pointer and the mac1-key adjacency. `rejected` appears only for a trusted structure that contradicts its own proof.
 
+To save a Wireshark keylog and transport JSON, add `--export keylog` after the plugin name. Use `-o out` before the plugin name to select the output directory.
+
 ## Options
 
 | Option | Description |

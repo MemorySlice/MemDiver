@@ -591,22 +591,11 @@ vol -q -p "$(memdiver vol3 plugin-dir)" -s symbols -f ubuntu-24.04-secrets-x86-4
     -o out linux.wireguard.WireGuard --export keylog
 ```
 
-The run took 116 s. The excerpt omits `ListenPort`, `Endpoint`, `AllowedIPs`, `Birthdate`, `Valid` and `Offset(V)`.
-
-```
-Interface	NetNS	LocalPrivate	LocalPublic	Peer	PSK	Ephemeral	HandshakeState	Slot	LocalIndex	RemoteIndex	Initiator	SendKey	RecvKey	Status	Verified
-wg0	4026532321	sha256:1e4995ea0a4d40d9	sha256:57c8d54d78a08b33	N/A	N/A	N/A	N/A	identity	N/A	N/A	N/A	N/A	N/A	proven	O_id+O_mac1+backptr
-wg0	4026532321	N/A	N/A	sha256:ed76b343f2a66e9c	sha256:2c19bbb0d1342893	N/A	zeroed	handshake	0xbd8abfdd	N/A	N/A	N/A	N/A	proven	identity+O_dh+O_mac1+backptr; PSK:bound-to-proven-peer
-wg0	4026532321	N/A	N/A	sha256:ed76b343f2a66e9c	N/A	N/A	N/A	current	0xbd8abfdd	0x672a2492	False	sha256:9da72ff762c60116	sha256:f8404c23d340e8d6	proven	O_pkt(recv+send)+backptr+mirror
-wg0	4026532321	N/A	N/A	sha256:ed76b343f2a66e9c	N/A	N/A	N/A	previous	0x56897525	0x47de1faf	False	sha256:c1f902b9a5bbc419	sha256:2c963e84a64340d6	proven	O_pkt(recv+send)+backptr+mirror
-wg0	4026532264	sha256:6a83fb7c0a9584c0	sha256:ed76b343f2a66e9c	N/A	N/A	N/A	N/A	identity	N/A	N/A	N/A	N/A	N/A	proven	O_id+O_mac1+backptr
-wg0	4026532264	N/A	N/A	sha256:57c8d54d78a08b33	sha256:2c19bbb0d1342893	N/A	zeroed	handshake	0x672a2492	N/A	N/A	N/A	N/A	proven	identity+O_dh+O_mac1+backptr; PSK:bound-to-proven-peer
-wg0	4026532264	N/A	N/A	sha256:57c8d54d78a08b33	N/A	N/A	N/A	current	0x672a2492	0xbd8abfdd	True	sha256:f8404c23d340e8d6	sha256:9da72ff762c60116	proven	O_pkt(recv+send)+backptr+mirror
-wg0	4026532264	N/A	N/A	sha256:57c8d54d78a08b33	N/A	N/A	N/A	previous	0x47de1faf	0x56897525	True	sha256:2c963e84a64340d6	sha256:c1f902b9a5bbc419	proven	O_pkt(recv+send)+backptr+mirror
-wg0	4026532264	N/A	N/A	sha256:f7cf802be5dd8f8d	(none)	sha256:3bd8f4e2139e1e45	created_initiation (in flight, 0 attempts)	handshake	0xf812c98c	N/A	N/A	N/A	N/A	proven	identity+O_dh+O_mac1+backptr+O_ck; ephemeral:proven(O_ck)
-```
-
-The plugin walks `struct wg_device` per network namespace. The `Verified` column lists the checks behind each row: the private key reproduces the stored public key and the handshake's cached static-static DH, the transport keys open packets in the kernel's buffers, and both tunnel ends hold mirrored keys. The in-flight handshake still holds its ephemeral private key, proven by recomputing the chaining key.
+The default report shows two interfaces, one reciprocal peer pair, and an additional
+peer with an initiation in flight. Its four transport keypair records contain eight key
+observations representing four distinct values. The footer lists the keylog and transport
+JSON. Append `--details` for identity and handshake material, transport state and provenance.
+Select `-r json` before the plugin name to inspect the flat rows and their `Verified` labels.
 
 ### Validation of Extracted Keys
 

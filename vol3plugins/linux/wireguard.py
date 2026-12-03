@@ -105,6 +105,7 @@ from volatility3.framework.configuration import requirements
 from volatility3.framework.layers import scanners
 from volatility3.framework.renderers import format_hints
 
+from ..memdiver import cli_epilogue
 from . import btf_layouts, dmcrypt, packet_dump, packet_records
 from .kernel_common import (SafeReader, write_text, align_up, arch_of, find_module, isf_size, iter_list, kernel_reader,
                             kernel_release, module_symbol, nonzero, symbol_address)
@@ -834,6 +835,9 @@ class WireGuard(packet_dump.PacketDumpMixin, interfaces.plugins.PluginInterface)
                 name="no_packet_residue", optional=True, default=False,
                 description="Skip O_pkt (the physical scan for WireGuard data messages that prove transport keys)"),
             requirements.BooleanRequirement(
+                name="details", optional=True, default=False,
+                description="Show key values and verification evidence in the text report"),
+            requirements.BooleanRequirement(
                 name="verbose", optional=True, default=False,
                 description="Add a Detail column (offset provenance, counters, origin)"),
             btf_layouts.btf_method_requirement(),
@@ -1071,19 +1075,23 @@ class WireGuard(packet_dump.PacketDumpMixin, interfaces.plugins.PluginInterface)
         verdict = identity_verdict(record, self.guessed) if kind == "identity" else peer_verdict(record, self.guessed)
         return verdict.status == PROVEN and (kind != "psk" or self._psk_trusted())
 
-    def _export(self, interfaces_: List[Interface]) -> None:
+    def _export(self, interfaces_: List[Interface]):
         mode = self.config.get("export")
         if mode == "keylog":
-            self._write("wireguard.keylog", "\n".join(self._keylog(interfaces_)) + "\n")
-            self._write("wireguard.wg-transport.json", json.dumps(self._transport(interfaces_), indent=1))
-        elif mode == "showconf":
-            for iface in interfaces_:
-                self._write("wireguard.%s.%s.conf" % (iface.netns, iface.name), showconf(iface, self._allowed))
-        elif mode == "json":
-            self._write("wireguard.json", json.dumps(self._json(interfaces_), indent=1))
+            return [
+                ("keylog", self._write("wireguard.keylog", "\n".join(self._keylog(interfaces_)) + "\n")),
+                ("transport JSON", self._write("wireguard.wg-transport.json",
+                                               json.dumps(self._transport(interfaces_), indent=1))),
+            ]
+        if mode == "showconf":
+            return [("showconf", self._write("wireguard.%s.%s.conf" % (iface.netns, iface.name),
+                                            showconf(iface, self._allowed))) for iface in interfaces_]
+        if mode == "json":
+            return [("json", self._write("wireguard.json", json.dumps(self._json(interfaces_), indent=1)))]
+        return []
 
-    def _write(self, name: str, text: str) -> None:
-        write_text(self, name, text)
+    def _write(self, name: str, text: str) -> str:
+        return write_text(self, name, text)
 
     def _keylog(self, interfaces_: List[Interface]) -> List[str]:
         lines = ["# linux.wireguard keylog (Wireshark WireGuard key log format)"]
@@ -1177,9 +1185,31 @@ class WireGuard(packet_dump.PacketDumpMixin, interfaces.plugins.PluginInterface)
                                           for i in interfaces_), len(interfaces_),
                     sum(peer_verdict(p, self.guessed).status == PROVEN for p in peers), len(peers),
                     self.arch, self.kver)
-        if self.config.get("export"):
-            self._export(interfaces_)
+        exports = self._export(interfaces_)
         self._write_packet_exports(interfaces_)
+        hint = ""
+        if not self.config.get("export") and not packet_dump.requested(self.config):
+            hint = cli_epilogue.export_hint("keylog")
+        details = self.config.get("details")
+        if cli_epilogue.text_output_wanted():
+            if cli_epilogue.flat_columns_requested() or (self.config.get("verbose") and not details):
+                if hint:
+                    cli_epilogue.schedule("\n" + hint, "always")
+            else:
+                from . import wireguard_text
+
+                lines = wireguard_text.report(self, interfaces_, details)
+                footer = [packet_dump.detail(summary) for summary in self._dump_summaries]
+                footer.extend("Exported: %s (%s)" % (label, wireguard_text.display_path(path))
+                              for label, path in exports)
+                if self.config.get("export") and not exports:
+                    footer.append("No %s files written" % self.config["export"])
+                if hint:
+                    footer.append(hint)
+                if footer:
+                    lines.extend([""] + footer)
+                return renderers.TreeGrid([("linux.wireguard.WireGuard", str)],
+                                          ((0, (line,)) for line in lines))
         return renderers.TreeGrid(self._columns(), self._generator(interfaces_))
 
     # ------------------------------------------------------------------ --dump-packets / --dump-pcap

@@ -36,6 +36,8 @@ A `.msl` process capture, or a Linux image (with ISF) plus `--pid` and/or `--com
 
 The plugin needs no MemDiver and no crypto library, because `hashlib` does the key derivation.
 
+To save a Wireshark SSH keylog, add `--export wireshark` after the plugin name. Use `-o out` before the plugin name to select the output directory.
+
 ## Options
 
 | Option | Description |

@@ -79,7 +79,7 @@ A recipe (`memdiver-vol3-recipe/2`) is a frozen description with five parts.
 
 A module-rooted path records the module basename and the GNU build ID, the root offset, each hop, and the final key offset.
 The plugin finds the module in the target process and follows the path through its mapped memory.
-Give a process capture or select a PID with `--pid`. The row's Detail column shows `path <label>` for a match.
+Give a process capture or select a PID with `--pid`. The key and location views show the label separately, and the locator is `pointer_path` for a path match.
 With `locator="auto"`, synthesis tries an anchor first. It can fall back to a pointer path for at least two process views that each have mappings.
 With `locator="pointer_path"`, synthesis tries a pointer path first and falls back to an anchor.
 
@@ -202,13 +202,17 @@ Reserved locator kinds (`yara`, `artifact_window`, `aes_schedule`, `pubkey_adjac
 
 ## The generated plugin
 
-Class `MemDiverSynth<Name>`. Requirements: the layer (`primary`, or the kernel when `--pid` is used), optional `--pid`, `--oracle-sample`, `--oracle-param`, `--exhaustive`, `--show-unverified`, `--oracle-budget`, `--export`. See [Usage](plugins/synthesized.md).
+The shared template emits a standalone `MemDiverSynth<Name>` class for both
+pointer paths and byte anchors. Each locator records what it found in the
+same observation model, so a recipe that uses several locator kinds gets
+the same views and export format as a recipe that uses one. See the [complete
+runtime and synthesis options](plugins/synthesized.md).
 
 - **Where it scans.** On a `.msl` capture, the capture layer. With `--pid` on a kernel image, the process's virtual-address layer (so `--pid` is honoured instead of silently scanning the raw file, a defect fixed during development). Without `--pid` on a LiME image, the physical layer. The `Scope` column states which one ran: `msl:<pid>`, `process:<pid>` or `physical`.
 - **Entropy threshold.** The recipe's threshold follows the key length (`core.entropy.default_entropy_threshold`: 3.63 bits per byte at 16 bytes, 4.15 at 24, 4.5 at 32, 5.31 at 64). A 16-byte window holds at most 4.0 bits per byte, so the former fixed 4.5 never found a 16-byte key. The plugin lowers any threshold above log2(key length) minus 0.25 (older recipes) to that value. It also asks at most 3/4 of a block to be distinct in its cheap block stage.
 - **Raw `--oracle-sample` files.** A packed sample or a vault directory is used as is. A raw file is turned into a sample by the format, which receives the oracle parameters. For `xts-fsmagic`, `iv_mode=veracrypt` or `data_offset` sets where the data area starts, so the VeraCrypt header is not decrypted as data. A raw file is still a guess at the layout, so a rejection from it is reported as `unverified` with Detail `guessed sample: …`. For example, a raw gocryptfs content file without `gocryptfs.conf` and a wrong `cipher` parameter does not reject the right key.
 - **Locator order.** Anchor hits first. The entropy fallback runs only when the anchor finds nothing, unless `--exhaustive`. When a vault sample belongs to another vault than the image's own, the plugin warns and runs the anchor first without entropy fallback.
-- **Rows.** `KeyOffset`, `KeyHex`, `KeyEntropy`, `KeyLength`, `PatternOffset`, `StaticRatio`, `Proven`, `Detail`, `Scope`.
+- **Output.** The default quick view groups observations by scope, label, and full key bytes. `--details` adds full values and per-location evidence. `--view locations` shows individual locations, and `--view raw` preserves the legacy schema used by verification tools. Regenerate an existing plugin to adopt the new output.
 - **Candidate ordering and budget.** Anchor, then locator order, then entropy. `--oracle-budget` bounds oracle time per scan target (each process or slice gets the full budget). See [Oracle cost budget](TECHNICAL_DETAILS.md#oracle-cost-budget).
 
 ## Inlined, hash-checked oracles

@@ -57,7 +57,7 @@ def process_tree(case: Any) -> Dict[str, Any]:
                 "run_id": None, "nodes": {}, "roots": [], "truncated": False}
     run_id = latest_run_id(case, PSLIST_TABLE)
     result = case.query(
-        f'SELECT pid, ppid, comm, offset_v, capture_id FROM "{PSLIST_TABLE}" '  # nosec B608 - constant table, bound run_id
+        f'SELECT pid, ppid, comm, offset_v, capture_id FROM "{PSLIST_TABLE}" '  # nosec B608  # constant table, bound run_id
         "WHERE run_id = ? ORDER BY pid", params=[run_id], limit=PSLIST_ROW_LIMIT)
     payload = result.to_dict()
     rows = payload["rows"]

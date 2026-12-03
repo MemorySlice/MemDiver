@@ -758,6 +758,7 @@ def test_quick_report_and_export_collision(tmp_path):
     assert "Peer pairs:       0" in brief
     assert _b64(process.static) not in brief
     assert "1/2 packet-verified" in brief
+    assert "To export, add" not in brief
     assert "Exported: keylog (" + str(tmp_path / "wireguard_go.keylog") + ")" in brief
     assert "Recovered material" in detailed
     assert "Value (Base64)" in detailed
@@ -767,6 +768,8 @@ def test_quick_report_and_export_collision(tmp_path):
     skipped = subprocess.run(command[:-2] + ["--details", "--no-packet-residue"],
                              capture_output=True, text=True, check=True).stdout
     assert "Packet evidence\n\n  None reported" in skipped
+    assert skipped.rstrip().endswith("Use -o out before the plugin name to choose the output directory.")
+    assert "To export, add --export keylog" in skipped
     assert "Exported: keylog (" + str(tmp_path / "wireguard_go-1.keylog") + ")" in detailed
     assert (tmp_path / "wireguard_go-1.keylog").is_file()
 

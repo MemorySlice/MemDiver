@@ -286,7 +286,7 @@ def _hchacha20(cipher_cls, algorithms, key, nonce16):
 
 def _load_pycryptodome(alg):
     try:
-        from Crypto.Cipher import AES, ChaCha20_Poly1305  # nosec B413 -- pycryptodome (maintained), guarded by the self-test
+        from Crypto.Cipher import AES, ChaCha20_Poly1305  # nosec B413  # pycryptodome (maintained), guarded by the self-test
     except Exception:  # ImportError, or the unrelated legacy pycrypto without these ciphers
         raise RuntimeError("backend 'pycryptodome' is not installed") from None
 

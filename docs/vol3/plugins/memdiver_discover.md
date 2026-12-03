@@ -1,5 +1,7 @@
 # memdiver.discover
 
+Stock Volatility accepts `memdiver.discover` when it uniquely matches the plugin. Help and structured tooling use the full identifier, `memdiver.discover.Discover`.
+
 ## Description
 
 The blind run: keys PROVEN from memory alone, with no ground truth as input. It takes one sibling group of a full image or a `.msl` slice plus its peers. For a full image, select the group with `--comm`, `--pid` or `--group`, as in `memdiver.sibling_diff`. `--include-parent` adds the listener.
@@ -50,6 +52,8 @@ Measured 2026-11-20 on capture v2b, the Dropbear group (4 forked sessions), with
 ## Synthesis
 
 `--synthesize-dir DIR` learns a plugin from the blind keys of every member except the held-out one. It proves the plugin on the held-out member (see [Synthesis](../SYNTHESIS.md) and [Pointer paths](../POINTER_PATHS.md)). Synthesis needs at least 2 learner members besides the held-out one, so at least 3 members, see [How many dumps you need](../POINTER_PATHS.md#how-many-dumps-you-need). It never overwrites. An existing target gives a refused row `output_exists`, checked before discovery starts.
+
+Run the emitted plugin with its default grouped key view, `--details` for full values and locations, or `--view locations` for the location table. These options belong to the emitted plugin. See [Synthesized plugin output](synthesized.md#output-views).
 
 Discovery first tries to pair candidates by rank and offset in the
 differential. Then it checks the common rank slot. If no slot passes verification in every learner, or the plugin builder rejects the slot, discovery tries shared [pointer paths](../POINTER_PATHS.md). An AES key and its word-swapped representation count as one key.

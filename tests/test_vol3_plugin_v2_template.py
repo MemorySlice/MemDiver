@@ -552,3 +552,50 @@ def test_golden_pin_of_the_pointer_path_windows_template_part():
         "the pointer-path / Windows template part changed; if intended, regenerate with "
         "MEMDIVER_REGEN_GOLDEN=1 python -m pytest tests/test_vol3_plugin_v2_template.py "
         "-k golden")
+
+
+def test_report_groups_full_keys_by_scope_and_label(source):
+    import io
+
+    from memdiver.engine.vol3_verify import load_plugin_class
+
+    cls = load_plugin_class(source, "synth_report_test")
+    runtime = sys.modules[cls.__module__]
+    candidates = {}
+    for process in range(4):
+        for label in range(4):
+            for copy in range(2 if label < 2 else 1):
+                key = hashlib.sha256(bytes([process, label])).digest()
+                candidate = runtime.Candidate(key, f"process:{process}")
+                candidate.add_label(f"label_{label}")
+                candidate.add_site(100 * label + copy + 1, None, None, "pointer_path")
+                candidate.proven = "oracle:derived-state" if not copy else "unverified"
+                candidate.evidence = {"oracle": "derived-state", "derived": {"chain": "aes"}}
+                candidates[process, label, copy] = candidate
+    rows = runtime.observations(candidates)
+    groups = runtime.grouped_observations(
+        runtime.observations(runtime.report_candidates(candidates, False)))
+    assert len(groups) == 16 and len(rows) == 24
+    stats = {"scopes": [f"process:{process}" for process in range(4)]}
+    brief = "\n".join(runtime.report_lines(groups, stats, False))
+    details = "\n".join(runtime.report_lines(groups, stats, True))
+    assert "Distinct key values: 16" in brief and "Memory locations:    24" in brief
+    assert "Mixed: Derived state, Unverified" in brief
+    assert all(row["key_hex"] not in brief and row["key_hex"] in details for row in rows)
+
+    left = rows[0]
+    shared = dict(left, scope="process:99")
+    alternate = dict(left, key_hex="01" * 32)
+    assert len(runtime.grouped_observations([left, shared, alternate])) == 3
+
+    class ExportHandle(io.BytesIO):
+        preferred_filename = "report-1.json"
+        _name = "out/temp.vol3"
+
+        def __exit__(self, *exc):
+            pass
+
+    handle = ExportHandle()
+    plugin = type("ExportPlugin", (), {"config": {}, "open": lambda self, name: handle})()
+    assert cls._export(plugin, rows, stats) == os.path.join("out", "report-1.json")
+    assert json.loads(handle.getvalue())["rows"] == rows

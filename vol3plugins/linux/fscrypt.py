@@ -100,7 +100,7 @@ _LP64_DEFAULTS = {  # x86_64 v6.8.0-136 (ISF of the reference capture); used onl
     "super_block.s_list": 0, "super_block.s_type": 40, "super_block.s_master_keys": 184,
     "super_block.s_id": 960, "file_system_type.name": 0,
     "fscrypt_keyring.key_hashtable": 8,
-    "fscrypt_master_key.mk_node": 0, "fscrypt_master_key.mk_secret": 80,  # nosec B105 -- struct offset
+    "fscrypt_master_key.mk_node": 0, "fscrypt_master_key.mk_secret": 80,  # nosec B105  # struct offset
     "fscrypt_master_key.mk_spec": 160, "fscrypt_master_key.mk_decrypted_inodes": 208,
     "fscrypt_master_key.mk_present": 777,
     "fscrypt_master_key_secret.hkdf": 0, "fscrypt_master_key_secret.size": 8,

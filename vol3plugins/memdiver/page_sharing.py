@@ -330,7 +330,7 @@ def task_ppid(task: Any) -> int:
             continue
         try:
             return int(read())
-        except Exception:  # nosec B112 - fallback chain: vol3 raises InvalidAddressException / AttributeError
+        except Exception:  # nosec B112  # fallback chain: vol3 raises InvalidAddressException / AttributeError
             continue
     return 0
 

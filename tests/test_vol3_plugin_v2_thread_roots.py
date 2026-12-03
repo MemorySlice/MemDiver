@@ -131,7 +131,7 @@ def test_a_thread_plugin_stays_stdlib_volatility3_and_py38_clean():
 def test_a_frame_anchored_path_reaches_the_key_from_a_slice_thread():
     segments, maps = _memory()
     candidates, stats = _locate([_thread_path()], _SliceLayer(segments, [_context()]), maps)
-    assert list(candidates) == [KEY] and candidates[KEY].labels == ["enc_1"]
+    assert [c.key for c in candidates.values()] == [KEY] and next(iter(candidates.values())).labels == ["enc_1"]
     assert stats["thread_roots"] == 1 and stats["hits"] == 1
 
 
@@ -144,8 +144,8 @@ def test_an_sp_anchored_path_and_the_main_thread_selector():
     segments, maps = _memory()
     other = _context(sp=SP + 0x400, fp=0)          # a second thread, deeper in its stack
     layer = _SliceLayer(segments, [_context(flags=CURRENT), other])
-    assert list(_locate([_sp_path()], layer, maps)[0]) == [KEY]
-    assert list(_locate([_sp_path(thread="main")], layer, maps)[0]) == [KEY]
+    assert [c.key for c in _locate([_sp_path()], layer, maps)[0].values()] == [KEY]
+    assert [c.key for c in _locate([_sp_path(thread="main")], layer, maps)[0].values()] == [KEY]
     layer = _SliceLayer(segments, [_context(), _flagged(other, CURRENT)])
     assert _locate([_sp_path(thread="main")], layer, maps)[0] == {}
 
@@ -161,7 +161,7 @@ def test_main_is_the_current_flagged_context_not_the_first_block():
     malformed = SimpleNamespace(payload=b"\x00")                # an MslGenericBlock
     layer = _SliceLayer(segments, [malformed, _context(sp=SP + 0x400, fp=0),
                                    _context(flags=CURRENT)])
-    assert list(_locate([_sp_path(thread="main")], layer, maps)[0]) == [KEY]
+    assert [c.key for c in _locate([_sp_path(thread="main")], layer, maps)[0].values()] == [KEY]
 
 
 def test_a_main_path_without_a_main_thread_is_skipped_by_name():
@@ -169,7 +169,7 @@ def test_a_main_path_without_a_main_thread_is_skipped_by_name():
     layer = _SliceLayer(segments, [_context()])                  # no Current flag at all
     candidates, stats = _locate([_sp_path(thread="main")], layer, maps)
     assert candidates == {} and stats["thread_skipped"].startswith("thread.no_main_thread")
-    assert list(_locate([_sp_path()], layer, maps)[0]) == [KEY]  # "any" still follows it
+    assert [c.key for c in _locate([_sp_path()], layer, maps)[0].values()] == [KEY]  # "any" still follows it
 
 
 def test_a_frame_missing_from_every_thread_is_named():
@@ -219,7 +219,7 @@ def test_linux_pid_threads_come_from_pt_regs_leader_first():
     plugin._kernel_module = lambda: SimpleNamespace(layer_name="kernel")
     candidates, stats = {}, {"hits": 0}
     plugin._pointer_path_locator("proc", {"paths": [_thread_path()]}, candidates, stats)
-    assert list(candidates) == [KEY]
+    assert [c.key for c in candidates.values()] == [KEY]
     threads, _reason = _module_threads(plugin)
     assert [t[0] for t in threads] == [0, 1] and threads[0][1] == SP + 0x800
     assert [t[6] for t in threads] == [True, False]              # main: the leader only
@@ -248,7 +248,7 @@ def test_linux_pid_undecodable_leader_is_never_replaced_as_main():
     kernel = {0xFFFF_1000_0000 + 0x4000 - 168: _pt_regs(SP, RECORD)}
     worker = SimpleNamespace(pid=11, stack=0xFFFF_1000_0000)
     leader = SimpleNamespace(pid=10, stack=0xFFFF_0000_0000, get_threads=lambda: [worker])
-    assert list(_pid_locate([_thread_path()], kernel, leader)[0]) == [KEY]
+    assert [c.key for c in _pid_locate([_thread_path()], kernel, leader)[0].values()] == [KEY]
     candidates, stats = _pid_locate([_thread_path(thread="main")], kernel, leader)
     assert candidates == {} and stats["thread_skipped"].startswith("thread.no_main_thread")
 

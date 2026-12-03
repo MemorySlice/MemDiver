@@ -256,8 +256,9 @@ def test_a_thread_path_reaches_the_key_from_a_windows_trap_frame():
     frames = {0xA000 - TRAP_SIZE: _frame(0, 0, cs=0x10), 0xB000: _frame(SP, RECORD)}
     threads = [_thread(1, 4, 0x9000), _thread(2, PID, 0xA000, 0xB000), _thread(3, PID, 0)]
     frames[0x9000 - TRAP_SIZE] = _frame(SP + 0x400, 0)
-    assert list(_locate_windows(threads, frames, _sp_path())[0]) == [KEY]
-    assert list(_locate_windows(threads, frames, _sp_path(thread="main"))[0]) == [KEY]
+    for path in (_sp_path(), _sp_path(thread="main")):
+        candidates, _ = _locate_windows(threads, frames, path)
+        assert [candidate.key for candidate in candidates.values()] == [KEY]
 
 
 def test_a_windows_process_without_user_trap_frames_is_skipped_by_name():

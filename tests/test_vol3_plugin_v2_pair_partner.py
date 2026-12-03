@@ -48,7 +48,7 @@ def _verify(oracle):
     plugin, module = _plugin(_recipe())
     mac, enc = _candidates(module)
     found = (MAC,) + tuple(NOISE) + (ENC,)   # the MAC's one partner slot holds noise
-    plugin._verify_in_order([mac, enc], oracle, "packet-residue", {"found": found}, False)
+    plugin._verify_in_order([mac, enc], oracle, "packet-residue", {"found": found}, ())
     return mac, enc
 
 

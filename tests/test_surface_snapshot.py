@@ -93,10 +93,16 @@ def render_cli() -> str:
 
 
 def _schema_brief(schema: Any) -> Any:
-    """A schema without prose (title / description / examples)."""
+    """Keep structural fields while normalizing redundant upload metadata."""
     if isinstance(schema, dict):
-        return {k: _schema_brief(v) for k, v in schema.items()
-                if k not in ("title", "description", "examples", "example")}
+        brief = {k: _schema_brief(v) for k, v in schema.items()
+                 if k not in ("title", "description", "examples", "example")}
+        # FastAPI versions differ in whether raw uploads also carry format: binary.
+        if (brief.get("type") == "string"
+                and brief.get("contentMediaType") == "application/octet-stream"
+                and brief.get("format") == "binary"):
+            del brief["format"]
+        return brief
     if isinstance(schema, list):
         return [_schema_brief(v) for v in schema]
     return schema

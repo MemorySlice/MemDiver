@@ -2143,6 +2143,8 @@ class DmCrypt(interfaces.plugins.PluginInterface):
                     len(rows), statuses.count(PROVEN), statuses.count(UNVERIFIED))
         if self.config.get("export"):
             self._nosym_export(rows)
+        elif cli_epilogue.text_output_wanted():
+            cli_epilogue.schedule("\n" + cli_epilogue.export_hint("masterkey"), "always")
         verbose = bool(self.config.get("verbose"))
         table = [nosym.mode_values(summary, verbose)] + [nosym.row_values(row, verbose) for row in rows]
         return renderers.TreeGrid(self._columns(), ((0, values) for values in table))
@@ -2326,5 +2328,9 @@ class DmCrypt(interfaces.plugins.PluginInterface):
         if (self.config.get("verbose") and cli_epilogue.text_output_wanted()
                 and dmcrypt_text.report_wanted()):
             report = dmcrypt_text.render(records, filename)
+            if not self.config.get("export"):
+                report.extend(["", cli_epilogue.export_hint("dmsetup")])
             return renderers.TreeGrid([("linux.dmcrypt", str)], ((0, (line,)) for line in report))
+        if cli_epilogue.text_output_wanted() and not self.config.get("export"):
+            cli_epilogue.schedule("\n" + cli_epilogue.export_hint("dmsetup"), "always")
         return renderers.TreeGrid(self._columns(), self._generator(records))

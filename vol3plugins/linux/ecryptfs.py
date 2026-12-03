@@ -291,7 +291,7 @@ def _md5(data: bytes) -> bytes:
     try:
         return hashlib.md5(data, usedforsecurity=False).digest()  # type: ignore[call-arg]
     except TypeError:  # Python < 3.9
-        return hashlib.md5(data).digest()  # nosec B324 - recomputing the kernel's own MD5 IV
+        return hashlib.md5(data).digest()  # nosec B324  # recomputing the kernel's own MD5 IV
 
 
 def key_unusable(cs: CryptStat) -> str:

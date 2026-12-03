@@ -207,8 +207,8 @@ def test_a_value_rooted_path_reaches_the_key_in_a_windows_process(select):
     assert plugin._scope_of("proc") == "process:%d" % PID
     candidates, stats = {}, {"hits": 0}
     plugin._pointer_path_locator("proc", {"paths": [_value_path()]}, candidates, stats)
-    assert list(candidates) == [KEY] and candidates[KEY].labels == ["enc_1"]
-    assert stats["value_roots"] == 1 and candidates[KEY].sites[0][0] == KEY_AT
+    assert [c.key for c in candidates.values()] == [KEY] and next(iter(candidates.values())).labels == ["enc_1"]
+    assert stats["value_roots"] == 1 and next(iter(candidates.values())).sites[0][0] == KEY_AT
 
 
 def test_raw_vad_names_find_no_module_base_for_the_same_process():
@@ -237,7 +237,7 @@ def test_a_thread_path_reaches_the_key_from_a_windows_trap_frame_with_the_compac
     for path in (_sp_path(), _sp_path(thread="main")):
         candidates, stats = {}, {"hits": 0}
         plugin._pointer_path_locator("proc", {"paths": [path]}, candidates, stats)
-        assert list(candidates) == [KEY]
+        assert [c.key for c in candidates.values()] == [KEY]
 
 
 # -- the recorded platform ---------------------------------------------------------------

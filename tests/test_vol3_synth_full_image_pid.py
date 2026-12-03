@@ -262,6 +262,21 @@ def test_image_run_raises_with_the_stderr_tail_as_before(monkeypatch):
     assert str(info.value) == f"vol exited 2: {tail.strip()[-2000:]}"
 
 
+def test_image_proof_requests_raw_without_changing_display_command(tmp_path, monkeypatch):
+    (tmp_path / "m.py").write_text("SYNTH_RAW_VIEW_SUPPORTED = True\n")
+    display = tp._synth_display_spec("/pkg", tmp_path, "m.C", Path("/i"), ["--pid", "7"])
+    calls = []
+
+    def run_vol(_launcher, spec, **_kwargs):
+        calls.append(tuple(spec.plugin_args))
+        return vol3_subproc.VolRun(("vol",), 0, [], "", None)
+
+    monkeypatch.setattr(vol3_subproc, "run_vol", run_vol)
+    tp._synth_image_run(None, display, plugin_dirs=("/pkg", tmp_path), cache="/c")
+    assert calls == [("--pid", "7", "--view", "raw")]
+    assert "--view" not in display.display_command()
+
+
 def test_every_verdict_carries_the_exec_request_of_its_vol_command(tmp_path, monkeypatch):
     monkeypatch.setattr(vol3_synth, "_synth_image_run",
                         lambda *a, **k: ([_row(0x200, "01" * 32, f"oracle:{KIND}")], ""))

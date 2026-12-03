@@ -64,13 +64,13 @@ def _locate(paths, extra_tags=()):
 
 def test_a_value_root_reaches_the_key_from_its_type_tag():
     candidates, stats, _module = _locate([_value_path()])
-    assert list(candidates) == [KEY] and candidates[KEY].labels == ["enc_1"]
+    assert [c.key for c in candidates.values()] == [KEY] and next(iter(candidates.values())).labels == ["enc_1"]
     assert stats["value_roots"] == 1 and stats["hits"] == 1
 
 
 def test_unaligned_and_file_backed_tag_copies_are_not_roots():
     candidates, stats, _module = _locate([_value_path()], extra_tags=(0x3003,))
-    assert list(candidates) == [KEY] and stats["value_roots"] == 1
+    assert [c.key for c in candidates.values()] == [KEY] and stats["value_roots"] == 1
 
 
 def test_every_aligned_anonymous_tag_is_followed_up_to_the_cap():

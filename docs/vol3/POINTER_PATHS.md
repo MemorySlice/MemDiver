@@ -28,7 +28,7 @@ A module global sits at the same offset in every process of the same build. The 
 Thus one path that starts at a module global can reach the key in every process, whatever the heap addresses are.
 
 The path also gives the key its role. Each learned path carries a label, for example `enc_c2s`.
-The plugin shows the label in the Detail column (`path <label>`), so the role of a proven key comes from structure.
+The plugin shows the learned label in the key and location views. The label describes which structure led to the key.
 
 ## The graph MemDiver searches
 
@@ -150,7 +150,7 @@ Every pointer must land in anonymous memory. Otherwise that path stops for this 
 For a value root, the plugin first finds the tag in anonymous memory, at most 4,096 occurrences per module base, and starts from each.
 
 The walk needs the target's mappings: a `.msl` slice, or a process layer from `--pid` or `--comm` on a full image.
-The plugin puts each key it reaches into one candidate list, keyed by the key bytes. Then the inlined oracle judges every candidate. See [The oracle inside every synthesized plugin](#the-oracle-inside-every-synthesized-plugin).
+The plugin records the target scope, label, and address for each key it reaches. The inlined oracle judges candidates within their target scope and role. See [The oracle inside every synthesized plugin](#the-oracle-inside-every-synthesized-plugin).
 
 ## The held-out proof
 
@@ -202,7 +202,7 @@ It tries these stages in order and keeps the first that gives a common path:
 A label with no locator is left out, and synthesis still emits the other labels. Synthesis fails only when no label is left.
 With several keys, `--locator anchor_regex` is refused, and `auto` and `pointer_path` behave the same. A `memdiver.discover` run with one key, outside a Windows heap-bounded pairing, uses the one-key route.
 One plugin can then carry all three locator kinds. These are one `pointer_path` locator for all pathed labels, an `anchor_regex` locator per distinct anchor, and the `entropy` fallback.
-The plugin removes duplicate candidates by their key bytes. A cheap prefilter (entropy, key length) or the oracle budget can stop a candidate before the oracle. Only the oracle sets `oracle:<kind>`.
+The plugin groups recovered values by scope, label, and key bytes. Separate locations retain their provenance and verification results. A cheap prefilter (entropy, key length) or the oracle budget can stop a candidate before the oracle. Only the oracle sets `oracle:<kind>`.
 
 ### Inputs
 

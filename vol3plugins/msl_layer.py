@@ -114,7 +114,7 @@ MEMDIVER_MODULE = "memdiver.vol3plugins.msl_layer"
 
 KEY_FILE_ENV = "MEMDIVER_MSL_KEY_FILE"
 KEM_KEY_FILE_ENV = "MEMDIVER_MSL_KEM_KEY_FILE"
-PASSPHRASE_ENV = "MEMDIVER_MSL_PASSPHRASE"  # nosec B105 -- an env var NAME, not a secret
+PASSPHRASE_ENV = "MEMDIVER_MSL_PASSPHRASE"  # nosec B105  # an env var NAME, not a secret
 
 #: ``MslVasLayer`` options that name a key file, with the variable each falls back to.
 KEY_FILE_OPTIONS = (("key_file", KEY_FILE_ENV), ("kem_key_file", KEM_KEY_FILE_ENV))

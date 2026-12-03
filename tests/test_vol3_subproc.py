@@ -499,6 +499,27 @@ def test_run_plugin_over_a_synthetic_dump_returns_parsed_rows(tmp_path):
         assert "KeyOffset" in row, row
 
 
+@pytest.mark.parametrize("supports_raw", [False, True])
+def test_named_verifier_requests_raw_only_when_advertised(tmp_path, monkeypatch, supports_raw):
+    from memdiver.app.tools_vol3_verify import _VerifyShape, _verify_subprocess
+    from memdiver.engine import vol3_subproc
+
+    plugin = tmp_path / "example.py"
+    marker = "SYNTH_RAW_VIEW_SUPPORTED = True\n" if supports_raw else ""
+    plugin.write_text(marker + "class Example(Base): pass\n")
+    seen = []
+
+    def run_vol(_launcher, spec, **_kwargs):
+        seen.append(tuple(spec.plugin_args))
+        return vol3_subproc.VolRun(("vol",), 0, [], "", None)
+
+    monkeypatch.setattr(vol3_subproc, "run_vol", run_vol)
+    shape = _VerifyShape("Example", 32, 0, 0, None, None, 7, 100, False)
+    _verify_subprocess(path=tmp_path / "image", plugin_file=plugin, launcher=None,
+                       framework_version=None, layer_bytes=1024, timeout_s=30, shape=shape)
+    assert seen == [("--pid", "7", "--view", "raw") if supports_raw else ("--pid", "7")]
+
+
 @pytest.mark.requires_vol3
 @pytest.mark.requires_dataset
 def test_run_plugin_over_the_real_dump_finds_the_key_through_real_vol(tmp_path):

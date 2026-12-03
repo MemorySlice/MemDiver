@@ -599,7 +599,7 @@ def _xchacha_opener(aead, cipher_cls, algorithms):
 def _load_pycryptodome(cipher):
     """pycryptodome openers; RuntimeError when ``Crypto.Cipher`` is missing or too old."""
     try:
-        from Crypto.Cipher import AES, ChaCha20_Poly1305  # nosec B413 -- pycryptodome (maintained), guarded by the self-test
+        from Crypto.Cipher import AES, ChaCha20_Poly1305  # nosec B413  # pycryptodome (maintained), guarded by the self-test
     except Exception:  # ImportError, or the unrelated legacy pycrypto without these ciphers
         raise RuntimeError("backend 'pycryptodome' is not installed") from None
     if cipher == "xchacha":
@@ -738,14 +738,14 @@ def _ecb_cryptography():
         raise RuntimeError("backend 'cryptography' is not installed") from None
 
     def make_pair(key):
-        engine = Cipher(algorithms.AES(bytes(key)), modes.ECB())  # nosec B305 -- EME needs raw blocks
+        engine = Cipher(algorithms.AES(bytes(key)), modes.ECB())  # nosec B305  # EME needs raw blocks
         return engine.encryptor().update, engine.decryptor().update
     return make_pair
 
 
 def _ecb_pycryptodome():
     try:
-        from Crypto.Cipher import AES  # nosec B413 -- pycryptodome (maintained), guarded by the self-test
+        from Crypto.Cipher import AES  # nosec B413  # pycryptodome (maintained), guarded by the self-test
     except Exception:  # ImportError, or the unrelated legacy pycrypto
         raise RuntimeError("backend 'pycryptodome' is not installed") from None
 

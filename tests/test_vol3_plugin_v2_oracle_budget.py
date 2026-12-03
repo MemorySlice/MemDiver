@@ -146,7 +146,8 @@ def test_budget_expiry_leaves_candidates_unverified_never_rejected(caplog):
     assert all(r["Proven"] == "unverified" for r in budget)
     assert all("raise --oracle-budget" in r["Detail"] for r in budget)
     rejected = [r for r in rows if r["Proven"] == "rejected" and "prefilter" not in r["Detail"]]
-    assert len(rejected) == len(module.CALLS) - 1, "only verified candidates are rejected"
+    assert {r["KeyOffset"] for r in rejected} == {
+        ctx["offset"] for key, ctx in module.CALLS if key != fx.MASTER}
     assert len(module.CALLS) <= 5
     assert "oracle budget exhausted" in caplog.text
     assert "candidate(s) to verify, est" in caplog.text
@@ -225,9 +226,10 @@ def test_unique_oracle_stops_after_the_proof_in_one_pass():
     assert {(c.proven, c.detail) for c in rest} == {("unverified", "skipped: key already proven")}
 
 
-def test_unique_oracle_skips_the_entropy_pass_after_an_anchor_proof():
+def test_unique_oracle_skips_other_values_but_verifies_each_anchor_location():
     rows, module = _run(_source(unique=True), exhaustive=True)
-    assert len(module.CALLS) == 1
+    assert {(key, ctx["offset"]) for key, ctx in module.CALLS} == {
+        (fx.MASTER, offset) for offset in fx.KEY_SITES}
     skipped = [r for r in rows if r["Detail"].endswith("skipped: key already proven")]
     assert skipped and all(r["Proven"] == "unverified" for r in skipped)
     assert not any(r["Proven"] == "rejected" and "prefilter" not in r["Detail"] for r in rows)
@@ -245,7 +247,8 @@ def test_non_unique_oracle_keeps_verifying():
 
 def test_prefilter_rejects_with_its_reason_before_any_verify():
     rows, module = _run(_source(prefilter=True), exhaustive=True)
-    assert [k for k, _ctx in module.CALLS] == [fx.MASTER]
+    assert {(key, ctx["offset"]) for key, ctx in module.CALLS} == {
+        (fx.MASTER, offset) for offset in fx.KEY_SITES}
     pre = [r for r in rows if r["Detail"].endswith("prefilter: not the stub key")]
     assert pre and all(r["Proven"] == "rejected" for r in pre)
 
@@ -319,8 +322,8 @@ def _collect_over(targets, junk, budget, sleep_s=0.03):
 
 def test_budget_restarts_for_each_scan_target():
     candidates, stats, module = _collect_over(["t1", "t2"], _keys(6), "0.05")
-    assert candidates[fx.MASTER].is_proven, "target 2 verifies despite target 1 exhausting"
-    left = [c for k, c in candidates.items() if k != fx.MASTER and "budget:" in c.detail]
+    assert next(c for c in candidates.values() if c.key == fx.MASTER).is_proven
+    left = [c for c in candidates.values() if c.key != fx.MASTER and "budget:" in c.detail]
     assert left and all(c.proven == "unverified" for c in left), "over budget never rejects"
 
 

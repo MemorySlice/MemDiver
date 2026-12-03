@@ -495,11 +495,12 @@ def _verify_subprocess(
     (``vol3_subproc.NAMED_STDOUT_CAP``, 64 MiB of JSON rows): past it the run
     raises and the dump is reported unreadable instead of with a total.
     """
-    from memdiver.engine.vol3_subproc import run_plugin
+    from memdiver.engine.vol3_subproc import run_plugin, synth_raw_view_args
 
     plugin_args: List[str] = []
     if shape.pid is not None:
         plugin_args += ["--pid", str(shape.pid)]
+    plugin_args.extend(synth_raw_view_args(plugin_file))
     rows = run_plugin(
         launcher, plugin_file, path,
         plugin_args=plugin_args, timeout=timeout_s,

@@ -551,6 +551,8 @@ class SSHKeys(packet_dump.PacketDumpMixin, interfaces.plugins.PluginInterface):
         lines = ssh_summary.overview_lines(data)
         if self.config.get("details"):
             lines += ssh_text.detail_lines(data.sessions, data, bool(self.config.get("full_keys")))
+        if not self.config.get("export") and not packet_dump.requested(self.config):
+            lines.extend(["", cli_epilogue.export_hint("wireshark")])
         return lines
 
     def _text_grid(self, results):

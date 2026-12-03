@@ -67,9 +67,9 @@ per hop, ``key = p + final_offset``; ``module_base`` is the lowest mapping
 of the module's file (matched by basename; by GNU build-id too when the
 recipe has one and the ELF header is readable). Every pointer must land in
 a mapped anonymous / heap mapping, else that path stops. It needs the
-target's mappings: a ``--pid`` process layer or a ``.msl`` slice. Its rows
-name the path's label in Detail (``path <label>``), so the role of a proven
-key comes from structure. A path may carry its own ``key_length``.
+target's mappings: a ``--pid`` process layer or a ``.msl`` slice. Each
+observation records the path label. The raw view also names it in Detail
+(``path <label>``). A path may carry its own ``key_length``.
 
 Per-label oracles
 -----------------
@@ -136,6 +136,8 @@ from volatility3.framework.layers import scanners
 from volatility3.framework.renderers import format_hints
 
 vollog = logging.getLogger(__name__)
+
+SYNTH_RAW_VIEW_SUPPORTED = True
 
 PATTERN_NAME = "memdiver_gocryptfs_synth"
 PATTERN_LENGTH = 128
@@ -229,8 +231,6 @@ _COLUMNS = [
 
 #: Unproven rows printed when nothing was proven and --show-unverified is off.
 UNPROVEN_PREVIEW_ROWS = 8
-#: Offsets reported per unique candidate (a key often sits at several places).
-MAX_OFFSETS_PER_CANDIDATE = 16
 #: Hard ceiling on printed rows, whatever the flags.
 MAX_ROWS = 4096
 #: Candidates whose Shannon entropy (bits/byte) is below this never reach the
@@ -614,52 +614,31 @@ class PrimaryOrKernelLayer(requirements.TranslationLayerRequirement):
         return super().unsatisfied(context, config_path)
 
 
-class ScanCandidates(dict):
-    """Every candidate of the run (key -> Candidate) plus the keys a locator reached in the
-    CURRENT scan target: a candidate is judged only with the memory it was found in."""
-
-    def __init__(self):
-        dict.__init__(self)
-        self.in_target = set()
-
-    def __setitem__(self, key, candidate):
-        self.in_target.add(key)
-        dict.__setitem__(self, key, candidate)
-
-    def setdefault(self, key, default=None):
-        self.in_target.add(key)
-        return dict.setdefault(self, key, default)
-
-    def current(self):
-        return dict((k, c) for k, c in self.items() if k in self.in_target)
-
-
-def target_candidates(candidates):
-    """The candidates found in the current scan target (every one of a plain dict)."""
-    current = getattr(candidates, "current", None)
-    return current() if current is not None else candidates
-
-
 def proven_first(candidates, keys):
     """``found`` for a verify pass: the proven *candidates*' keys first, then *keys*
     without those -- a pair proof tries its proven partner before the unproven windows."""
     proven = [c.key for c in candidates if c.is_proven]
-    return tuple(proven) + tuple(k for k in keys if k not in proven)
+    return tuple(dict.fromkeys(proven + list(keys)))
 
 
 class Candidate(object):
-    """One unique candidate key, the places it was found and its verdict."""
+    """One key observation in a scan scope and, when available, a labelled role."""
 
-    def __init__(self, key):
+    __slots__ = ("key", "scope", "sites", "locators", "labels", "proven", "detail",
+                 "evidence", "partner", "_entropy", "_proof_oracle")
+
+    def __init__(self, key, scope="physical"):
         self.key = key
+        self.scope = scope
         self.sites = []          # (key_offset, pattern_offset, static_ratio, locator)
         self.locators = []
         self.proven = "unverified"
-        self.site_scopes = {}    # key_offset -> Scope of the layer it was read from
         self.labels = []         # pointer_path labels that reached this key
         self.detail = ""
+        self.evidence = {}       # structured verdict of the deciding oracle
         self.partner = ""        # 4-byte hex prefix of the key a pair proof proved it with
         self._entropy = None
+        self._proof_oracle = None
 
     @property
     def entropy(self):
@@ -670,13 +649,17 @@ class Candidate(object):
     def add_site(self, key_offset, pattern_offset, static_ratio, locator):
         if locator not in self.locators:
             self.locators.append(locator)
-        if len(self.sites) < MAX_OFFSETS_PER_CANDIDATE and all(
-                site[0] != key_offset for site in self.sites):
-            self.sites.append((key_offset, pattern_offset, static_ratio, locator))
+        site = (key_offset, pattern_offset, static_ratio, locator)
+        if site not in self.sites:
+            self.sites.append(site)
 
     def add_label(self, label):
         if label and label not in self.labels:
             self.labels.append(label)
+
+    @property
+    def label(self):
+        return self.labels[0] if self.labels else None
 
     @property
     def is_proven(self):
@@ -729,6 +712,13 @@ class MemDiverSynthGocryptfs(interfaces.plugins.PluginInterface):
                 optional=True, default=False),
             requirements.BooleanRequirement(
                 name="show_unverified", description="Print unproven candidates too",
+                optional=True, default=False),
+            requirements.ChoiceRequirement(
+                name="view", choices=["keys", "locations", "raw"],
+                description="Report grouped keys, individual locations, or legacy columns",
+                optional=True),
+            requirements.BooleanRequirement(
+                name="details", description="Show full keys and per-location evidence in the text report",
                 optional=True, default=False),
             requirements.BooleanRequirement(
                 name="export", description="Write a JSON report", optional=True,
@@ -809,12 +799,17 @@ class MemDiverSynthGocryptfs(interfaces.plugins.PluginInterface):
             self._layer_tasks = {}
         self._layer_tasks[layer_name] = task
 
-    @staticmethod
-    def _tag_scope(candidates, scope):
-        """Give every site found so far without a scope the current target's scope."""
-        for candidate in candidates.values():
-            for site in candidate.sites:
-                candidate.site_scopes.setdefault(site[0], scope)
+    def _observe(self, candidates, layer_name, key, key_offset, pattern_offset,
+                 static_ratio, locator, labels=()):
+        """Record a recovery site before verification, with its address-space and role."""
+        scope = self._scope_of(layer_name)
+        for label in labels or (None,):
+            identity = (layer_name, label, key, key_offset)
+            candidate = candidates.get(identity)
+            if candidate is None:
+                candidate = candidates[identity] = Candidate(key, scope)
+                candidate.add_label(label)
+            candidate.add_site(key_offset, pattern_offset, static_ratio, locator)
 
     def _scan_targets(self):
         """``[(layer_name, is_virtual_slice, sections|None)]``, per the module docstring."""
@@ -929,10 +924,8 @@ class MemDiverSynthGocryptfs(interfaces.plugins.PluginInterface):
             except exceptions.InvalidAddressException:
                 continue
             key = bytes(window[key_offset:key_offset + key_length])
-            candidate = candidates.setdefault(key, Candidate(key))
-            candidate.add_site(offset + key_offset, offset, static_ratio, "anchor")
-            for label in labels:
-                candidate.add_label(label)
+            self._observe(candidates, layer_name, key, offset + key_offset, offset,
+                          static_ratio, "anchor", labels)
         stats["hits"] = stats.get("hits", 0) + hits
 
     def _entropy_locator(self, layer_name, is_slice, sections, params, candidates, stats):
@@ -955,8 +948,7 @@ class MemDiverSynthGocryptfs(interfaces.plugins.PluginInterface):
             for offset, window in self._scan(layer_name, scanner, sections):
                 hits += 1
                 key = bytes(window[:key_length])
-                candidate = candidates.setdefault(key, Candidate(key))
-                candidate.add_site(offset, offset, 0.0, "entropy")
+                self._observe(candidates, layer_name, key, offset, None, None, "entropy")
         except EntropyCapReached:
             pass
         stats["hits"] = stats.get("hits", 0) + hits
@@ -997,9 +989,8 @@ class MemDiverSynthGocryptfs(interfaces.plugins.PluginInterface):
                                  path.get("label"), layer_name, reason)
                     continue
                 stats["hits"] = stats.get("hits", 0) + 1
-                candidate = candidates.setdefault(key, Candidate(key))
-                candidate.add_site(address, address, 0.0, "pointer_path")
-                candidate.add_label(path.get("label"))
+                self._observe(candidates, layer_name, key, address, None, None,
+                              "pointer_path", (path.get("label"),))
 
     def _path_roots(self, layer_name, layer, maps, path, stats):
         """Where the path's ``root_offset`` is added: each module base, or (``root: value``)
@@ -1190,14 +1181,13 @@ class MemDiverSynthGocryptfs(interfaces.plugins.PluginInterface):
         """Filter, order, then verify the undecided candidates within the oracle budget."""
         if getattr(self, "_chains", None):
             return self._judge_chains(candidates, layer_name)
-        proven_before = any(c.is_proven for c in candidates.values())
-        pending = self._filter_candidates(target_candidates(candidates), oracle, kind, error)
+        pending = self._filter_candidates(candidates, oracle, kind, error)
         if not pending:
             return
         pending.sort(key=self._verify_order_key())
         self._log_estimate(kind, oracle, len(pending))
         ctx = self._oracle_ctx(pending, layer_name)
-        self._verify_in_order(pending, oracle, kind, ctx, proven_before)
+        self._verify_in_order(pending, oracle, kind, ctx, candidates.values())
 
     def _filter_candidates(self, candidates, oracle, kind, error):
         """Decide the cheap cases in place; return the candidates the oracle must verify."""
@@ -1284,7 +1274,7 @@ class MemDiverSynthGocryptfs(interfaces.plugins.PluginInterface):
         if static is None:
             static = (RECIPE.get("oracle") or {}).get("ctx") or {}
         ctx = dict(static)
-        ctx["found"] = ctx["pending"] = tuple(c.key for c in pending)
+        ctx["found"] = ctx["pending"] = tuple(dict.fromkeys(c.key for c in pending))
         ctx["find_limit"] = FIND_MAX_HITS
         ctx["layer"] = layer_name
         ctx["read"] = self._layer_reader(layer_name)
@@ -1380,20 +1370,22 @@ class MemDiverSynthGocryptfs(interfaces.plugins.PluginInterface):
                 return bytes(length)
         return read
 
-    def _verify_in_order(self, pending, oracle, kind, ctx, proven_before):
+    def _verify_in_order(self, pending, oracle, kind, ctx, candidates):
         unique = bool(getattr(oracle, "unique", False))
+        known = {c.label: c.key for c in candidates if c._proof_oracle is oracle} if unique else {}
         left = getattr(self, "_budget_left", None)
         started = time.monotonic()
         deadline = None if left is None else started + left
         for index, candidate in enumerate(pending):
-            if unique and proven_before:
+            if candidate.label in known and known[candidate.label] != candidate.key:
                 candidate.detail = "skipped: key already proven"
                 continue
             if deadline is not None and time.monotonic() >= deadline:
                 self._mark_over_budget(pending[index:], oracle)
                 break
             self._verify_one(candidate, oracle, kind, ctx)
-            proven_before = proven_before or candidate.is_proven
+            if unique and candidate.is_proven:
+                known[candidate.label] = candidate.key
         if not unique and (deadline is None or time.monotonic() < deadline):
             self._verify_partners(pending, oracle, kind, ctx)
         if left is not None:
@@ -1440,16 +1432,20 @@ class MemDiverSynthGocryptfs(interfaces.plugins.PluginInterface):
         offset = candidate.sites[0][0] if candidate.sites else None
         verdict = oracle.verify(candidate.key, dict(ctx, offset=offset,
                                                     locators=tuple(candidate.locators)))
-        status = verdict.get("status") if isinstance(verdict, dict) else None
-        candidate.detail = str(verdict.get("detail", "")) if isinstance(verdict, dict) else ""
+        verdict = verdict if isinstance(verdict, dict) else {}
+        status = verdict.get("status")
+        candidate.detail = str(verdict.get("detail", ""))
+        derived = verdict.get("derived")
+        candidate.evidence = {"oracle": kind, "status": status,
+                              "derived": derived if isinstance(derived, dict) else {}}
         if status == "proven":
             candidate.proven = "oracle:%s" % kind
-            derived = verdict.get("derived")
+            candidate._proof_oracle = oracle
             candidate.partner = str(derived.get("partner") or "") \
                 if isinstance(derived, dict) else ""
         elif status == "rejected":
             self._reject(candidate, candidate.detail)
-        elif isinstance(verdict, dict) and verdict.get("undecided"):  # no evidence either way
+        elif verdict.get("undecided"):  # no evidence either way
             candidate.proven = "unverified"
         else:
             candidate.proven = error_code(candidate.detail)
@@ -1487,13 +1483,8 @@ class MemDiverSynthGocryptfs(interfaces.plugins.PluginInterface):
                 "guessed": getattr(self, "_guessed_sample", False)}
 
     def _chain_of(self, candidate):
-        """The candidate's entry indices: its labels' lists merged in order, else the default."""
-        chain = []
-        for label in candidate.labels:
-            for index in self._chains.get(label, ()):
-                if index not in chain:
-                    chain.append(index)
-        return chain or [0]
+        """The candidate's entry indices: its label's oracle list, else the default."""
+        return self._chains.get(candidate.label) or [0]
 
     def _judge_chains(self, candidates, layer_name):
         """Stage k verifies every undecided candidate with the k-th oracle of its chain.
@@ -1503,8 +1494,7 @@ class MemDiverSynthGocryptfs(interfaces.plugins.PluginInterface):
         milliseconds-per-key one had its turn; and ``found`` lists the keys already
         proven first, so a pair proof (``packet-residue`` mode C) tries its proven
         partner before the unproven windows."""
-        proven_before = any(c.is_proven for c in candidates.values())
-        todo = [c for c in target_candidates(candidates).values() if c.proven == "unverified"]
+        todo = [c for c in candidates.values() if c.proven == "unverified"]
         if not todo:
             return
         todo.sort(key=self._verify_order_key())
@@ -1516,7 +1506,7 @@ class MemDiverSynthGocryptfs(interfaces.plugins.PluginInterface):
                 if group:
                     found = proven_first(todo, [c.key for c in todo])
                     self._judge_stage(group, self._entries[index], found, layer_name,
-                                      proven_before, outcomes)
+                                      candidates.values(), outcomes)
         for candidate in todo:
             if not candidate.is_proven:
                 self._settle(candidate, outcomes[id(candidate)])
@@ -1534,7 +1524,7 @@ class MemDiverSynthGocryptfs(interfaces.plugins.PluginInterface):
                 return float("inf")
         return sorted(range(len(self._entries)), key=cost)
 
-    def _judge_stage(self, group, entry, found, layer_name, proven_before, outcomes):
+    def _judge_stage(self, group, entry, found, layer_name, candidates, outcomes):
         """One oracle over *group*; an unproven candidate's verdict is kept for ``_settle``."""
         self._module_cost_us, self._guessed_sample = entry["cost_us"], entry["guessed"]
         oracle, kind = entry["oracle"], entry["kind"]
@@ -1544,16 +1534,19 @@ class MemDiverSynthGocryptfs(interfaces.plugins.PluginInterface):
             self._log_estimate(kind, oracle, len(pending))
             ctx = self._oracle_ctx(pending, layer_name, entry["ctx"])
             ctx["found"] = found
-            self._verify_in_order(pending, oracle, kind, ctx, proven_before)
+            self._verify_in_order(pending, oracle, kind, ctx, candidates)
         for candidate in group:
             if not candidate.is_proven:
-                outcomes[id(candidate)].append((kind, candidate.proven, candidate.detail))
-                candidate.proven, candidate.detail = "unverified", ""
+                outcomes[id(candidate)].append((kind, candidate.proven, candidate.detail,
+                                                candidate.evidence))
+                candidate.proven, candidate.detail, candidate.evidence = "unverified", "", {}
 
     @staticmethod
     def _settle(candidate, outcomes):
         """No oracle proved it: rejected if one rejected, else unverified, else the error."""
-        statuses = [status for _kind, status, _detail in outcomes]
+        statuses = [status for _kind, status, _detail, _evidence in outcomes]
+        candidate.evidence = {"attempts": [dict(evidence, oracle=kind, verdict=status, detail=detail)
+                                          for kind, status, detail, evidence in outcomes]}
         for status in ("rejected", "unverified"):
             if status in statuses:
                 candidate.proven = status
@@ -1564,13 +1557,13 @@ class MemDiverSynthGocryptfs(interfaces.plugins.PluginInterface):
             candidate.detail = outcomes[0][2]
         else:
             candidate.detail = " | ".join(
-                "%s: %s" % (kind, detail or status) for kind, status, detail in outcomes)
+                "%s: %s" % (kind, detail or status) for kind, status, detail, _evidence in outcomes)
 
     # ---------------------------------------------------------------- pipeline
 
     def _collect(self):
         """Run the locators over every target and judge the candidates."""
-        candidates, stats = ScanCandidates(), {"layers": [], "locators": {}}
+        observations, stats = {}, {"layers": [], "scopes": [], "locators": {}}
         oracle, kind, error = self._load_oracle()
         self._chains = self._load_chains(oracle, kind, error)
         exhaustive = bool(self.config.get("exhaustive", False))
@@ -1579,7 +1572,8 @@ class MemDiverSynthGocryptfs(interfaces.plugins.PluginInterface):
         for layer_name, is_slice, sections in self._scan_targets():
             stats["layers"].append(layer_name)
             self._budget_left = self._budget_s  # each scan target gets the full budget
-            candidates.in_target = set()
+            stats["scopes"].append(self._scope_of(layer_name))
+            candidates = {}
             for position, locator in enumerate(RECIPE["locators"]):
                 lstats = stats["locators"].setdefault(
                     "%d:%s" % (position, locator["kind"]), {"hits": 0})
@@ -1611,17 +1605,20 @@ class MemDiverSynthGocryptfs(interfaces.plugins.PluginInterface):
                         "skipped; pass --exhaustive to run it anyway)",
                         lstats["unique_candidates"])
                 vollog.info("locator %s on %s: %s", locator["kind"], layer_name, lstats)
-            self._tag_scope(candidates, self._scope_of(layer_name))
+            if observations:
+                observations.update(candidates)
+            else:
+                observations = candidates
         stats["elapsed_s"] = round(time.time() - started, 3)
-        stats["unique_candidates"] = len(candidates)
-        stats["proven"] = sum(1 for c in candidates.values() if c.is_proven)
+        stats["unique_candidates"] = len({c.key for c in observations.values()})
+        stats["proven"] = sum(c.is_proven for c in observations.values())
         stats["oracle"] = {"kind": kind, "armed": oracle is not None, "error": error,
                            "budget_s": self._budget_s, "not_verified": self._budget_skipped}
         if self._chains:
             stats["oracle"]["chains"] = dict(
                 (label, [self._entries[i]["kind"] for i in chain])
                 for label, chain in self._chains.items())
-        return candidates, stats
+        return observations, stats
 
     def _start_budget(self):
         """Parse the oracle budget (seconds of verification per scan target, not of scanning)."""
@@ -1654,57 +1651,336 @@ class MemDiverSynthGocryptfs(interfaces.plugins.PluginInterface):
         return None
 
     def _rows(self, candidates):
-        show_all = bool(self.config.get("show_unverified", False))
-        ordered = sorted(candidates.values(),
-                         key=lambda c: (not c.is_proven, "anchor" not in c.locators,
-                                        c.sites[0][0] if c.sites else 0))
-        proven_any = any(c.is_proven for c in ordered)
-        rows, unproven = [], 0
-        for candidate in ordered:
-            if not candidate.is_proven:
-                if not show_all and (proven_any or unproven >= UNPROVEN_PREVIEW_ROWS):
-                    continue
-                unproven += 1
-            for key_offset, pattern_offset, static_ratio, locator in candidate.sites:
-                if len(rows) >= MAX_ROWS:
-                    return rows
-                detail = "via %s" % "+".join(candidate.locators)
-                if candidate.labels:
-                    detail += "; path %s" % ",".join(candidate.labels)
-                if candidate.detail:
-                    detail += "; " + candidate.detail
-                rows.append((key_offset, candidate.key.hex(),
-                             round(shannon_entropy(candidate.key), 4), len(candidate.key),
-                             pattern_offset, static_ratio, candidate.proven, detail,
-                             candidate.site_scopes.get(key_offset, "physical")))
-        return rows
+        """The legacy nine-column rows, retained for verification consumers."""
+        rows = observations(report_candidates(candidates, self.config.get("show_unverified")))
+        return [raw_values(row) for row in legacy_order(rows)[:MAX_ROWS]]
 
     def _export(self, rows, stats):
         name = self.config.get("export_path", None) or "%s.json" % PATTERN_NAME
-        report = {"plugin": PATTERN_NAME, "recipe": RECIPE.get("name"), "stats": stats,
-                  "rows": [{"key_offset": r[0], "key_hex": r[1], "key_entropy": r[2],
-                            "key_length": r[3], "pattern_offset": r[4],
-                            "static_ratio": r[5], "proven": r[6], "detail": r[7],
-                            "scope": r[8]}
-                           for r in rows]}
+        metadata = {"plugin": PATTERN_NAME, "recipe": RECIPE.get("name"), "stats": stats}
         with self.open(name) as handle:
-            handle.write(json.dumps(report, indent=1, sort_keys=True).encode("utf-8"))
+            writer = EncodedWriter(handle)
+            writer.write(json.dumps(metadata, indent=1, sort_keys=True)[:-2])
+            writer.write(',\n "rows": [')
+            separator = "\n"
+            for row in rows:
+                writer.write(separator + "  " + json.dumps(row, sort_keys=True))
+                separator = ",\n"
+            writer.write("\n ]\n}\n")
+        return written_report_path(handle, name)
 
-    def _generator(self):
+    def _generator(self, view="raw", human=False):
         candidates, stats = self._collect()
-        rows = self._rows(candidates)
-        vollog.info("%s: %d unique candidates, %d proven, %d rows, %.2fs", PATTERN_NAME,
-                    stats["unique_candidates"], stats["proven"], len(rows), stats["elapsed_s"])
-        if self.config.get("export", False):
-            self._export(rows, stats)
-        for row in rows:
-            yield (0, (format_hints.Hex(row[0]), row[1], row[2], row[3],
-                       format_hints.Hex(row[4]) if row[4] is not None
-                       else renderers.NotApplicableValue(),
-                       row[5], row[6], row[7], row[8]))
+        selected = observations(report_candidates(candidates, self.config.get("show_unverified")))
+        path = (self._export(export_observations(candidates), stats)
+                if self.config.get("export") else None)
+        if view == "keys":
+            groups = grouped_observations(selected)
+            if human:
+                lines = report_lines(groups, stats, self.config.get("details"))
+                if path:
+                    lines.extend(["", "Exported: JSON (%s)" % path])
+                elif not self.config.get("export"):
+                    lines.extend(["", "To export JSON, add --export after the plugin name. "
+                                       "Use -o out before the plugin name to choose the directory."])
+                for line in lines:
+                    yield 0, (line,)
+                return
+            values = (group_values(key, rows) for key, rows in groups.items())
+        elif view == "locations":
+            values = (location_values(row) for row in selected)
+        else:
+            values = (raw_grid_values(row) for row in legacy_order(selected)[:MAX_ROWS])
+        if path:
+            vollog.warning("Exported: JSON (%s)", path)
+        for row in values:
+            yield 0, row
 
     def run(self):
-        return renderers.TreeGrid(_COLUMNS, self._generator())
+        quick, filters = cli_report_mode()
+        view = self.config.get("view") or ("keys" if quick and not filters else "raw")
+        human = view == "keys" and quick and not filters
+        columns = ([(self.__class__.__module__.split("volatility3.plugins.", 1)[-1] +
+                     "." + self.__class__.__name__, str)] if human else
+                   {"keys": GROUP_COLUMNS, "locations": LOCATION_COLUMNS, "raw": _COLUMNS}[view])
+        return renderers.TreeGrid(columns, self._generator(view, human))
+
+
+# Shared report runtime, inlined so generated plugins remain standalone.
+GROUP_COLUMNS = [("Scope", str), ("Label", str), ("Bytes", int), ("Key ID", str),
+                 ("Locations", int), ("Locator", str), ("Verification", str)]
+LOCATION_COLUMNS = [("Scope", str), ("Label", str), ("Locator", str), ("Bytes", int),
+                    ("Key ID", str), ("Address", format_hints.Hex), ("Verification", str)]
+
+
+class EncodedWriter:
+    def __init__(self, handle):
+        self.handle = handle
+
+    def write(self, text):
+        self.handle.write(text.encode("utf-8"))
+
+
+def written_report_path(handle, name):
+    final = getattr(handle, "preferred_filename", None) or name
+    temporary = getattr(handle, "_name", None)
+    if isinstance(temporary, str):
+        final = os.path.join(os.path.dirname(temporary), final)
+    try:
+        relative = os.path.relpath(final)
+    except ValueError:
+        return final
+    return os.path.normpath(final) if relative.startswith(os.pardir + os.sep) else relative
+
+
+def cli_report_mode():
+    import sys
+
+    main = sys.modules.get("__main__")
+    cli = sys.modules.get("volatility3.cli")
+    entry = getattr(cli, "main", None)
+    spec = getattr(getattr(main, "__spec__", None), "name", "")
+    script = os.path.basename(getattr(main, "__file__", "") or "")
+    if not cli or not ((entry and getattr(main, "main", None) is entry)
+                       or spec in ("volatility3.cli", "volatility3.cli.__main__")
+                       or script in ("vol", "vol.py", "vol.exe")):
+        return False, False
+    renderer, filters = "quick", False
+    args = sys.argv[1:]
+    for index, arg in enumerate(args):
+        name, equals, value = arg.partition("=")
+        if name == "-r" or (name.startswith("--rend") and "--renderer".startswith(name)):
+            renderer = value if equals else next(iter(args[index + 1:index + 2]), renderer)
+        elif arg.startswith("-r"):
+            renderer = arg[2:]
+        elif name.startswith("--") and len(name) > 2:
+            filters |= any(option.startswith(name) for option in ("--filters", "--hide-columns"))
+    return renderer == "quick", filters
+
+
+def scope_order(scope):
+    kind, _, pid = scope.partition(":")
+    return kind, int(pid) if pid.isdecimal() else -1, scope
+
+
+def candidate_order(candidate):
+    return (scope_order(candidate.scope), ",".join(candidate.labels),
+            candidate.sites[0][0] if candidate.sites else 0, candidate.key)
+
+
+def report_candidates(candidates, show_all):
+    if show_all:
+        return candidates
+    proven_groups = {(candidate.scope, tuple(candidate.labels), candidate.key)
+                     for candidate in candidates.values() if candidate.is_proven}
+    if not proven_groups:
+        preview = sorted(candidates.values(), key=candidate_order)
+        for candidate in preview:
+            proven_groups.add((candidate.scope, tuple(candidate.labels), candidate.key))
+            if len(proven_groups) >= UNPROVEN_PREVIEW_ROWS:
+                break
+    return {identity: candidate for identity, candidate in candidates.items()
+            if (candidate.scope, tuple(candidate.labels), candidate.key) in proven_groups}
+
+
+def export_observations(candidates):
+    for candidate in sorted(candidates.values(), key=candidate_order):
+        yield from observations({None: candidate})
+
+
+def observations(candidates):
+    rows = []
+    for candidate in candidates.values():
+        key_hex = candidate.key.hex()
+        key_id = hashlib.sha256(candidate.key).hexdigest()[:16]
+        sites = {}
+        for address, pattern, ratio, locator in candidate.sites:
+            sites.setdefault(address, []).append({
+                "locator": locator,
+                "anchor_offset": pattern if locator == "anchor" else None,
+                "static_ratio": ratio if locator == "anchor" else None,
+                "pattern_offset": pattern,
+            })
+        for address, diagnostics in sites.items():
+            first = diagnostics[0]
+            labels = candidate.labels
+            detail = "via %s" % "+".join(dict.fromkeys(item["locator"] for item in diagnostics))
+            if labels:
+                detail += "; path %s" % ",".join(labels)
+            if candidate.detail:
+                detail += "; " + candidate.detail
+            rows.append(dict(scope=getattr(candidate, "scope", None) or
+                             getattr(candidate, "site_scopes", {}).get(address, "physical"),
+                             label=",".join(labels), locator=first["locator"],
+                             locators=list(dict.fromkeys(item["locator"] for item in diagnostics)),
+                             locator_diagnostics=diagnostics, key_offset=address,
+                             pattern_offset=(first["pattern_offset"] if first["pattern_offset"] is not None else address),
+                             static_ratio=first["static_ratio"] or 0.0, key_hex=key_hex,
+                             key_id=key_id, key_entropy=round(candidate.entropy, 4),
+                             key_length=len(candidate.key), proven=candidate.proven, detail=detail,
+                             evidence=getattr(candidate, "evidence", {})))
+    return sorted(rows, key=lambda row: (scope_order(row["scope"]), row["label"],
+                                         row["key_offset"], row["key_hex"]))
+
+
+def group_key(row):
+    return row["scope"], row["label"], row["key_hex"]
+
+
+def legacy_order(rows):
+    return sorted(rows, key=lambda row: (not row["proven"].startswith("oracle:"),
+                                         "anchor" not in row["locators"], row["key_offset"]))
+
+
+def raw_values(row):
+    return tuple(row[name] for name in ("key_offset", "key_hex", "key_entropy", "key_length",
+                                         "pattern_offset", "static_ratio", "proven", "detail", "scope"))
+
+
+def raw_grid_values(row):
+    values = list(raw_values(row))
+    values[0] = format_hints.Hex(values[0])
+    values[4] = (format_hints.Hex(values[4]) if values[4] is not None
+                 else renderers.NotApplicableValue())
+    return tuple(values)
+
+
+def location_values(row):
+    return (row["scope"], row["label"] or "-", ", ".join(row["locators"]), row["key_length"],
+            row["key_id"], format_hints.Hex(row["key_offset"]), verification_name(row["proven"]))
+
+
+def grouped_observations(rows):
+    groups = {}
+    for row in rows:
+        groups.setdefault(group_key(row), []).append(row)
+    return groups
+
+
+def verification_name(verdict):
+    if verdict == "oracle:derived-state":
+        return "Derived state"
+    name = verdict[7:] if verdict.startswith("oracle:") else verdict
+    return name.replace("-", " ").capitalize()
+
+
+def group_values(key, rows):
+    scope, label, _ = key
+    first = rows[0]
+    locators = sorted({locator for row in rows for locator in row["locators"]})
+    verdicts = sorted({row["proven"] for row in rows})
+    verification = ", ".join(verification_name(item) for item in verdicts)
+    if len(verdicts) > 1:
+        verification = "Mixed: " + verification
+    return (scope, label or "-", first["key_length"], first["key_id"],
+            len({row["key_offset"] for row in rows}), ", ".join(locators), verification)
+
+
+def report_table(headers, rows):
+    if not rows:
+        return ["  None reported"]
+    cells = [headers] + [tuple(map(str, row)) for row in rows]
+    widths = [max(map(len, column)) for column in zip(*cells)]
+    return ["  ".join(value.ljust(width) for value, width in zip(row, widths)).rstrip()
+            for row in cells]
+
+
+def expected_labels():
+    labels = set(RECIPE.get("label_oracles") or ())
+    for locator in RECIPE["locators"]:
+        params = locator["params"]
+        labels.update(params.get("labels") or ())
+        labels.update(path["label"] for path in params.get("paths", ()) if path.get("label"))
+    return sorted(labels)
+
+
+def report_lines(groups, stats, details):
+    rows = [row for group in groups.values() for row in group]
+    scopes = sorted(set(stats.get("scopes") or ()), key=scope_order)
+    processes = [scope for scope in scopes if scope.startswith(("process:", "msl:"))]
+    labels = expected_labels()
+    proven = [row for row in rows if row["proven"].startswith("oracle:")]
+    lines = ["Summary", "  Processes:           %d" % len(processes)]
+    if labels:
+        lines.append("  Expected labels:     " + ", ".join(labels))
+        covered = {scope: set() for scope in scopes}
+        for row in proven:
+            if row["scope"] in covered and row["label"] in labels:
+                covered[row["scope"]].add(row["label"])
+        if scopes and all(len(found) == len(labels) for found in covered.values()):
+            unit = "process" if processes == scopes else "scope"
+            lines.append("  Label coverage:      %d/%d labels recovered in each %s" %
+                         (len(labels), len(labels), unit))
+        else:
+            lines.extend("  Label coverage:      %s %d/%d" % (scope, len(found), len(labels))
+                         for scope, found in covered.items())
+    lines.extend(["  Distinct key values: %d" % len({row["key_hex"] for row in rows}),
+                  "  Memory locations:    %d" % len({(row["scope"], row["key_offset"]) for row in rows}),
+                  "  Locator:             " + (", ".join(sorted({
+                      locator for row in rows for locator in row["locators"]})) or "none"),
+                  "  Verification:        " + (", ".join(sorted({
+                      verification_name(row["proven"]) for row in rows})) or "none"),
+                  "", "Recovered keys", ""])
+    lines.extend(report_table(tuple(name for name, _ in GROUP_COLUMNS),
+                              [group_values(key, group) for key, group in groups.items()]))
+    lines.extend(["", "Key ID is the first 16 hexadecimal characters of SHA-256(key bytes).",
+                  "Locations count distinct addresses for each scope, label and value."])
+    basis = sorted({(row["label"], row["evidence"].get("derived", {}).get("chain"))
+                    for row in proven if row["evidence"].get("derived", {}).get("chain")})
+    if basis:
+        lines.extend(["", "Verification basis"])
+        names = {"aes": "AES key-schedule", "hmac-sha256": "HMAC-SHA256 derived-state"}
+        lines.extend("  %s: %s match" % (label or "Unlabeled", names.get(chain, chain))
+                     for label, chain in basis)
+    if labels:
+        lines.append("Labels identify recipe roles. Protocol directions require separate evidence.")
+    if any(item.get("truncated") for item in stats.get("locators", {}).values()):
+        lines.append("A locator reached its collection limit. See export stats for coverage.")
+    if details:
+        lines.extend(detail_lines(groups))
+    return lines
+
+
+def detail_lines(groups):
+    lines = ["", "Detailed results"]
+    current = None
+    for (scope, label, _), rows in groups.items():
+        first = rows[0]
+        if current != scope:
+            lines.extend(["", "Scope: " + scope])
+            current = scope
+        lines.extend(["", label or "Unlabeled key", "  Key ID: %s" % first["key_id"],
+                      "  Length: %d bytes" % first["key_length"], "  Key (hex):",
+                      "    " + first["key_hex"],
+                      "  Entropy: %.4f bits/byte, empirical byte-frequency statistic" %
+                      first["key_entropy"], "  Locations:"])
+        for row in rows:
+            evidence = row["evidence"]
+            derived = evidence.get("derived") or {}
+            lines.append("    %#x  %s" % (row["key_offset"], row["proven"]))
+            if evidence.get("oracle"):
+                lines.append("      Oracle: " + evidence["oracle"])
+            if derived:
+                chain = derived.get("chain")
+                encodings = derived.get("encodings") or []
+                hits = derived.get("hits")
+                if chain and encodings and isinstance(hits, dict):
+                    lines.append("      Evidence: %s, %s layout, %d state match(es)" %
+                                 (chain, "+".join(encodings), sum(hits.values())))
+                else:
+                    lines.append("      Evidence: " + json.dumps(derived, sort_keys=True))
+            if row["detail"]:
+                lines.append("      " + row["detail"])
+            for item in row["locator_diagnostics"]:
+                anchor = item["anchor_offset"]
+                lines.append("      Locator: %s | anchor offset: %s | static ratio: %s" %
+                             (item["locator"], hex(anchor) if anchor is not None else "not applicable",
+                              item["static_ratio"] if item["static_ratio"] is not None
+                              else "not applicable"))
+    lines.extend(["", "Location counts describe occurrences of a key value.",
+                  "State-match counts describe the oracle's supporting evidence."])
+    return lines
+
 
 
 def locator_name(locator):

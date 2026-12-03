@@ -9,6 +9,7 @@ kernel module is unavailable. They use stubs for process enumeration.
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -31,6 +32,7 @@ from memdiver.engine.vol3_verify import (
     # re-implementing the TreeGrid walk in the test would let the two drift.
     _column_index,
     _rows,
+    _run_plugin,
     anchor_stats,
     framework_version,
     load_plugin_class,
@@ -40,6 +42,23 @@ from memdiver.engine.vol3_verify import (
 )
 from tests._emit_pins import synth_hit
 from tests.fixtures.tls_ground_truth import tls_dumps_dir
+
+
+@pytest.mark.parametrize("supports_raw", [False, True])
+def test_in_process_verifier_requests_raw_only_when_advertised(monkeypatch, supports_raw):
+    import sys
+
+    if supports_raw:
+        monkeypatch.setattr(sys.modules[__name__], "SYNTH_RAW_VIEW_SUPPORTED", True, raising=False)
+
+    class Plugin:
+        def __init__(self, context, path, **_kwargs):
+            self.view = context.config.get(f"{path}.view")
+
+        def run(self):
+            return self.view
+
+    assert _run_plugin(Plugin, SimpleNamespace(config={}), "flat") == ("raw" if supports_raw else None)
 
 requires_vol3_import = pytest.mark.skipif(
     not HAS_VOLATILITY3,

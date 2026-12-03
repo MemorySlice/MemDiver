@@ -203,3 +203,15 @@ def _reset() -> None:
     if _registered:
         atexit.unregister(_flush_pending)
     _registered = False
+
+
+def flat_columns_requested() -> bool:
+    """Whether Volatility was asked to filter the original table columns."""
+    return any(name.startswith(arg.partition("=")[0])
+               for arg in sys.argv[1:] if arg.startswith("--") and len(arg.partition("=")[0]) > 2
+               for name in ("--filters", "--hide-columns"))
+
+
+def export_hint(mode: str) -> str:
+    return ("To export, add --export %s after the plugin name. "
+            "Use -o out before the plugin name to choose the output directory." % mode)

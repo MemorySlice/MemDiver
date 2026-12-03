@@ -335,6 +335,9 @@ def _run_plugin(
     config_path = f"plugins.{plugin_cls.__name__}"
     context.config[f"{config_path}.primary"] = layer_name
     context.config[f"{config_path}.full_scan"] = True
+    module = sys.modules.get(plugin_cls.__module__)
+    if getattr(module, "SYNTH_RAW_VIEW_SUPPORTED", False) is True:
+        context.config[f"{config_path}.view"] = "raw"
     for key, value in (extra_config or {}).items():
         context.config[f"{config_path}.{key}"] = value
     plugin = plugin_cls(context, config_path, progress_callback=progress_callback)

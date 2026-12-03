@@ -74,6 +74,7 @@ logger = logging.getLogger("memdiver.architect.vol3_recipe")
 SCHEMA_ID = "memdiver-vol3-recipe/2"
 TEMPLATE_PATH = Path(__file__).resolve().parent / "templates" / "vol3_plugin_v2.py.tmpl"
 #: Inlined (with ``engine.thread_frames``' runtime block) only for recipes with a thread path.
+REPORT_TEMPLATE_PATH = TEMPLATE_PATH.parent / "vol3_report.py.tmpl"
 THREAD_TEMPLATE_PATH = TEMPLATE_PATH.parent / "vol3_thread_roots.py.tmpl"
 #: Inlined only for recipes with a pointer path (the Windows ``--pid`` / ``--comm`` adapter).
 WINDOWS_TEMPLATE_PATH = TEMPLATE_PATH.parent / "vol3_windows_scope.py.tmpl"
@@ -730,6 +731,7 @@ def render(recipe: PluginRecipe, *, bundle: Optional[str] = None) -> str:
         "PATTERN_LENGTH": str(_pattern_length(recipe)),
         "YARA_RULE": _raw_literal_safe(_yara_rule(recipe), "YARA rule"),
         "RECIPE_JSON": _raw_literal_safe(recipe.to_json(), "recipe JSON"),
+        "REPORT_RUNTIME": REPORT_TEMPLATE_PATH.read_text(encoding="utf-8"),
         "BUNDLE": oracle_bundle(recipe) if bundle is None else bundle,
         "THREAD_RUNTIME": thread_runtime_source(recipe),
         "THREAD_DISPATCH": _THREAD_DISPATCH if has_thread_paths(recipe) else "",

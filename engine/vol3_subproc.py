@@ -11,6 +11,7 @@ direct child.
 
 from __future__ import annotations
 
+import ast
 import errno
 import json
 import logging
@@ -563,6 +564,23 @@ def _parse_json_rows(stdout: str) -> List[dict]:
             payload = json.loads("\n".join(lines[index:]))
             return list(payload) if isinstance(payload, list) else [payload]
     return []
+
+
+def synth_raw_view_args(plugin_path: Path) -> Tuple[str, ...]:
+    """Request the legacy row schema from a plugin that advertises the selector."""
+    try:
+        module = ast.parse(plugin_path.read_text(), filename=str(plugin_path))
+    except (OSError, SyntaxError, UnicodeError):
+        # Let the launcher report a missing or invalid plugin as it normally would.
+        return ()
+    for node in module.body:
+        if (isinstance(node, ast.Assign)
+                and isinstance(node.value, ast.Constant)
+                and node.value.value is True
+                and any(isinstance(target, ast.Name) and target.id == "SYNTH_RAW_VIEW_SUPPORTED"
+                        for target in node.targets)):
+            return ("--view", "raw")
+    return ()
 
 
 def run_plugin(
