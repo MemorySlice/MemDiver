@@ -525,6 +525,61 @@ def test_scan_targets_honours_comm_without_pid(source):
     assert seen == [([], ["dropbear"])]
 
 
+# -- an encrypted .msl that fell back to the raw file layer ------------------------------
+
+MSL_ENCRYPTED_FLAG = 1 << 2
+
+
+def _msl_bytes(flags):
+    """An ``.msl`` file header (magic, size/endianness/version, u32 LE flags) and a body."""
+    header = b"MEMSLICE" + bytes([64, 1, 1, 1]) + flags.to_bytes(4, "little")
+    return header.ljust(64, b"\0") + fx.filler(4096)
+
+
+def _plugin_over(source, data, metadata=None):
+    """The plugin on a raw layer of *data*; with *metadata*, on a layer stacked above it."""
+    from types import SimpleNamespace
+
+    from volatility3.framework.layers import physical
+
+    from memdiver.engine.vol3_verify import new_vol3_context
+
+    cls, _module = _plugin_module(source)
+    context = new_vol3_context()
+    context.add_layer(physical.BufferDataLayer(context, "base", "file", data))
+    primary = "file"
+    if metadata is not None:
+        primary = "slice"
+        context.layers._layers[primary] = SimpleNamespace(
+            name=primary, dependencies=["file"], metadata=metadata)
+    config_path = "plugins." + cls.__name__
+    context.config[config_path + ".primary"] = primary
+    return cls(context, config_path)
+
+
+def test_run_refuses_an_encrypted_msl_stacked_as_a_raw_file(source):
+    plugin = _plugin_over(source, _msl_bytes(MSL_ENCRYPTED_FLAG | 1))
+    from volatility3.framework import exceptions
+
+    with pytest.raises(exceptions.LayerException) as refused:
+        plugin.run()
+    message = str(refused.value)
+    assert refused.value.layer_name == "file" and "\n" not in message
+    for variable in ("MEMDIVER_MSL_KEY_FILE", "MEMDIVER_MSL_PASSPHRASE",
+                     "MEMDIVER_MSL_KEM_KEY_FILE"):
+        assert variable in message
+
+
+@pytest.mark.parametrize("data, metadata", [
+    (_msl_bytes(0), None),
+    (fx.filler(4096), None),
+    (b"tiny", None),
+    (_msl_bytes(MSL_ENCRYPTED_FLAG), {"msl": True}),
+], ids=["plain-msl", "raw-dump", "shorter-than-a-header", "encrypted-msl-opened-with-its-key"])
+def test_run_accepts_everything_else(source, data, metadata):
+    assert _plugin_over(source, data, metadata).run() is not None
+
+
 # -- golden pin of a pointer-path plugin (the Windows --pid / --comm adapter) ---------------
 
 WINDOWS_GOLDEN = GOLDEN.parent / "v2_pointer_path_windows_plugin.py.golden"

@@ -275,6 +275,9 @@ VALUE_ROOT_MAX_HITS = 4096
 MSL_REGION_UNKNOWN = 0  # MSL RegionType (spec 5.1): UNKNOWN, IMAGE, MAPPED_FILE
 MSL_FILE_REGION_TYPES = (3, 4)
 ELF_NOTE_READ_MAX = 4096
+#: An ``.msl`` file header: magic, and the encrypted bit of the u32 LE flags at 0x0C.
+MSL_FILE_MAGIC = b"MEMSLICE"
+MSL_FLAG_ENCRYPTED = 1 << 2
 
 
 def error_code(detail):
@@ -808,6 +811,22 @@ class MemDiverSynthWindowsPin(interfaces.plugins.PluginInterface):
                 candidate = candidates[identity] = Candidate(key, scope)
                 candidate.add_label(label)
             candidate.add_site(key_offset, pattern_offset, static_ratio, locator)
+
+    def _refuse_locked_msl(self):
+        """Raise when an encrypted ``.msl`` was stacked as a raw file: that is ciphertext."""
+        base = self._base_layer()
+        if self.context.layers[base].metadata.get("msl"):
+            return  # opened by the MSL layer (the file beneath it stays encrypted)
+        name = self._lowest_layer(base)
+        layer = self.context.layers[name]
+        # ``pad`` does not cover a read past the end of a file layer: check the size first.
+        header = layer.read(0, 16, pad=True) if layer.is_valid(0, 16) else b""
+        if (header.startswith(MSL_FILE_MAGIC)
+                and int.from_bytes(header[0x0C:0x10], "little") & MSL_FLAG_ENCRYPTED):
+            raise exceptions.LayerException(
+                name, "the .msl is encrypted and was not opened with a valid key; set "
+                "MEMDIVER_MSL_KEY_FILE, MEMDIVER_MSL_PASSPHRASE or MEMDIVER_MSL_KEM_KEY_FILE "
+                "for MemDiver's MSL layer")
 
     def _scan_targets(self):
         """``[(layer_name, is_virtual_slice, sections|None)]``, per the module docstring."""
@@ -1698,6 +1717,7 @@ class MemDiverSynthWindowsPin(interfaces.plugins.PluginInterface):
             yield 0, row
 
     def run(self):
+        self._refuse_locked_msl()
         quick, filters = cli_report_mode()
         view = self.config.get("view") or ("keys" if quick and not filters else "raw")
         human = view == "keys" and quick and not filters

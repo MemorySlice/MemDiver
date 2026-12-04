@@ -251,7 +251,7 @@ tshark -r ssh_lo.pcap -o ssh.keylog_file:out/ssh_keys.wireshark.log -Y 'ssh.mac.
 
 59 packets on streams 2 to 10 report `[MAC Status: Good]`. Without the key log the same filter matches nothing. Figures 3 and 4 show the decrypted libssh connection and the command output the server sent back.
 
-[check: TShark MAC verification (C-SSH8)](../tests/test_vol3plugins_corpus_gate.py#L6398 "test_C_SSH8_wireshark_key_log_decrypts_the_wire_capture")
+[check: TShark MAC verification (C-SSH8)](../tests/test_vol3plugins_corpus_gate.py#L6399 "test_C_SSH8_wireshark_key_log_decrypts_the_wire_capture")
 
 ![Figure 3: Decrypted SSH connection](figures/03_ssh_decrypted_overview.png)
 
@@ -466,7 +466,7 @@ wrote 488 decrypted packet(s) to out/wggo_gtgvA_decrypted.pcap
 
 The four receiver indices with resident keys account for all 490 messages with valid tags. No recovered key authenticated packets for the other ten indices. Two authenticated messages are empty keepalives. The output contains 488 inner packets.
 
-[check: image and packets (C-WGGO3)](../tests/test_vol3plugins_corpus_gate.py#L6475 "test_C_WGGO3_wireguard_go_image_proven_and_wire_decrypted")
+[check: image and packets (C-WGGO3)](../tests/test_vol3plugins_corpus_gate.py#L6476 "test_C_WGGO3_wireguard_go_image_proven_and_wire_decrypted")
 
 ![Figure 9: WireGuard transport packets decrypted with keys from memory](figures/09_wggo_decrypted_transport.png)
 
@@ -626,7 +626,7 @@ veracrypt dmsetup 4/4 MATCH
 
 All four SHA-256 hashes match the guest's `samples.sha256`. The helper appends that result to `out/results.jsonl`. A separate userspace check decrypted the FAT16 volume with the exported key and matched the same four hashes.
 
-[check: containers and files (C-MOUNT1)](../tests/test_vol3plugins_corpus_gate.py#L2465 "test_C_MOUNT1_recovered_keys_open_the_real_containers") · [Mount verification script](../tools/vol3_capture/mount_proof.sh)
+[check: containers and files (C-MOUNT1)](../tests/test_vol3plugins_corpus_gate.py#L2466 "test_C_MOUNT1_recovered_keys_open_the_real_containers") · [Mount verification script](../tools/vol3_capture/mount_proof.sh)
 
 ---
 
@@ -809,7 +809,7 @@ wrote 480 decrypted packet(s) to out/wg_gtvethA_decrypted.pcap
 
 The helper authenticated 482 of 1661 transport messages. It verified every tag for the four receiver indices of the current and previous keypairs (`0x56897525`, `0xbd8abfdd`, `0x47de1faf`, and `0x672a2492`). Two messages were empty keepalives. Figure 13 shows the 480 inner packets in Wireshark.
 
-[check: traffic packets (C-WG5)](../tests/test_vol3plugins_corpus_gate.py#L6447 "test_C_WG5_kernel_transport_keys_decrypt_the_wire_capture")
+[check: traffic packets (C-WG5)](../tests/test_vol3plugins_corpus_gate.py#L6448 "test_C_WG5_kernel_transport_keys_decrypt_the_wire_capture")
 
 ![Figure 13: Kernel WireGuard transport packets decrypted with keys from memory](figures/13_kwg_decrypted_transport.png)
 
@@ -894,7 +894,7 @@ Each process contributes two proven 64-byte ChaCha20-Poly1305 keys (`ks:chacha20
 
 ### Validation of Extracted Keys
 
-[check: image-only synthesis and held-out verification (C-XOS3)](../tests/test_vol3plugins_corpus_gate.py#L6544 "test_C_XOS3_image_only_discover_synthesizes_and_proves_the_held_out_pid")
+[check: image-only synthesis and held-out verification (C-XOS3)](../tests/test_vol3plugins_corpus_gate.py#L6545 "test_C_XOS3_image_only_discover_synthesizes_and_proves_the_held_out_pid")
 
 | Field | Reference | Plugin | Match |
 |-------|--------------|--------|-------|
@@ -1032,7 +1032,7 @@ The first three targets are the learning slices. The last target names the slice
 
 ### Validation of Extracted Keys
 
-[check: held-out minidump (C-XOS2)](../tests/test_vol3plugins_corpus_gate.py#L5895 "test_C_XOS2_x64_plugin_learned_on_three_proves_the_held_out_dump") · [check: same plugin on the image (C-XOS2)](../tests/test_vol3plugins_corpus_gate.py#L5955 "test_C_XOS2_image_held_out_plugin_proves_the_keys_by_pid")
+[check: held-out minidump (C-XOS2)](../tests/test_vol3plugins_corpus_gate.py#L5896 "test_C_XOS2_x64_plugin_learned_on_three_proves_the_held_out_dump") · [check: same plugin on the image (C-XOS2)](../tests/test_vol3plugins_corpus_gate.py#L5956 "test_C_XOS2_image_held_out_plugin_proves_the_keys_by_pid")
 
 | Field | Reference | Plugin | Match |
 |-------|--------------|--------|-------|
@@ -1277,7 +1277,7 @@ Each OpenSSH session served one Paramiko 2.12.0 client. The clients used `curve2
 | 11892 | learner | 74c2b35f6a283445 | 22276a840dee0712 | 3bfd14b1ac8b1d85 | bf7d1edc12232ec7 |
 | 11948 | held out | a56cafc22ec46d51 | 8daf32a8cd3060e5 | 8036f8be96fda9e1 | 9e2d584214d8c204 |
 
-The four held-out fingerprints and all 16 v2c fingerprints match the peer records for their respective PIDs. On PID 11948, for example, `mac_1` matches the recorded server-to-client MAC key and `mac_2` matches the client-to-server MAC key. The corpus test also checks for rows outside the reference set. [Held-out and transfer checks (C-DISC1)](../tests/test_vol3plugins_corpus_gate.py#L5407)
+The four held-out fingerprints and all 16 v2c fingerprints match the peer records for their respective PIDs. On PID 11948, for example, `mac_1` matches the recorded server-to-client MAC key and `mac_2` matches the client-to-server MAC key. The corpus test also checks for rows outside the reference set. [Held-out and transfer checks (C-DISC1)](../tests/test_vol3plugins_corpus_gate.py#L5408 "test_C_DISC1_plugin_from_blind_keys_proves_the_held_out_and_another_image")
 
 The same procedure recovered 16 of 16 keys for the four Dropbear sessions on v2b and v2c and four of four gocryptfs master keys on each image. [Additional capture results and timings](https://memoryslice.github.io/MemDiver/vol3/VALIDATION.html)
 
@@ -1434,7 +1434,7 @@ msl:42  key_2  32     2eb38cd5f16982fb  1          pointer_path  Packet residue
 
 #### Validation of Extracted Keys
 
-[check: discovery (C-WGGO4)](../tests/test_vol3plugins_corpus_gate.py#L6819 "test_C_WGGO4_blind_discover_over_five_runs_synthesizes_a_plugin") · [check: held-out run (C-WGGO4)](../tests/test_vol3plugins_corpus_gate.py#L6853 "test_C_WGGO4_synthesized_plugin_proves_the_held_out_run")
+[check: discovery (C-WGGO4)](../tests/test_vol3plugins_corpus_gate.py#L6820 "test_C_WGGO4_blind_discover_over_five_runs_synthesizes_a_plugin") · [check: held-out run (C-WGGO4)](../tests/test_vol3plugins_corpus_gate.py#L6854 "test_C_WGGO4_synthesized_plugin_proves_the_held_out_run")
 
 | Field | Reference | Plugin | Match |
 |-------|--------------|--------|-------|
@@ -1534,7 +1534,7 @@ The JSON renderer returns 121 observations at 13 addresses. Several learned labe
 
 #### Validation of Extracted Keys
 
-[check: discovery (C-DISC2)](../tests/test_vol3plugins_corpus_gate.py#L6713 "test_C_DISC2_blind_discover_over_five_libssh_slices_synthesizes_a_plugin") · [check: held-out slice (C-DISC2)](../tests/test_vol3plugins_corpus_gate.py#L6741 "test_C_DISC2_synthesized_plugin_proves_cdef_on_the_held_out_slice")
+[check: discovery (C-DISC2)](../tests/test_vol3plugins_corpus_gate.py#L6714 "test_C_DISC2_blind_discover_over_five_libssh_slices_synthesizes_a_plugin") · [check: held-out slice (C-DISC2)](../tests/test_vol3plugins_corpus_gate.py#L6742 "test_C_DISC2_synthesized_plugin_proves_cdef_on_the_held_out_slice")
 
 | Field | Reference | Plugin | Match |
 |-------|--------------|--------|-------|

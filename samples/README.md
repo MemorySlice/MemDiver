@@ -10,7 +10,7 @@ The samples are Memory Slice (`.msl`) captures of four programs: two `gocryptfs`
 
 All keys in this directory are demo keys and are public on purpose. They appear in full in `samples.json` and in this guide.
 
-Every output block below comes from a real run: Volatility 3 2.27.0 with MemDiver 1.3.0 installed, on macOS arm64, unless stated otherwise. Timings are single warm runs.
+Every output block below comes from a real run: Volatility 3 2.28.2 with MemDiver 1.3.5 installed, on macOS arm64, unless stated otherwise. Timings are single warm runs.
 
 ---
 
@@ -124,33 +124,33 @@ vol -p "$P" -f samples/gocryptfs_aes.msl msl.info
 ```
 
 ```
-Volatility 3 Framework 2.27.0
+Volatility 3 Framework 2.28.2
+Progress:  100.00       PDB scanning finished     
+Variable    Value
 
-Variable	Value
-
-File	samples/gocryptfs_aes.msl
-Format version	1.1
-OS	LINUX
-Architecture	X86_64
-PID	65219
-PPID	0
-Process exe path	not recorded
-Capture time	2026-04-14 13:57:01 UTC
-Page size	4096
-Regions	1
-Pages Captured	17408
-Pages NotResident	0
-Pages Failed	0
-Pages Unmapped	0
-Captured bytes	71303168
-VAS size	71303168
-Encrypted	no
-Compression	NONE
-Module count	11
-Key hint count	0
-Imported from	OTHER via memdiver at 2026-11-08 10:35:30 UTC
-End of capture	present, ended 2026-04-14 13:57:05 UTC
-Integrity	valid
+File    samples/gocryptfs_aes.msl
+Format version  1.1
+OS  LINUX
+Architecture    X86_64
+PID 65219
+PPID    0
+Process exe path    not recorded
+Capture time    2026-04-14 13:57:01 UTC
+Page size   4096
+Regions 1
+Pages Captured  17408
+Pages NotResident   0
+Pages Failed    0
+Pages Unmapped  0
+Captured bytes  71303168
+VAS size    71303168
+Encrypted   no
+Compression NONE
+Module count    11
+Key hint count  0
+Imported from   OTHER via memdiver at 2026-11-08 10:35:30 UTC
+End of capture  present, ended 2026-04-14 13:57:05 UTC
+Integrity   valid
 ```
 
 On the tamper demo every row is the same except the last one:
@@ -173,24 +173,33 @@ vol -p "$P" -f samples/gocryptfs_aes.msl msl.verify
 ```
 
 ```
-Volatility 3 Framework 2.27.0
+vol -p "$P" -f samples/gocryptfs_aes.msl msl.verify
+Volatility 3 Framework 2.28.2
+Progress:  100.00       PDB scanning finished     
+Scope   Index   Offset  Type    Length  Result  Detail
 
-Scope	Index	Offset	Type	Length	Result	Detail
-
-block	0	0x40	PROCESS_IDENTITY	112	ok	
-block	1	0xb0	MODULE_LIST_INDEX	960	ok	
-block	2	0x470	MODULE_ENTRY	168	ok	
-...
-block	12	0xb90	MODULE_ENTRY	192	ok	
-block	13	0xc50	MEMORY_REGION	71307632	ok	
-block	14	0x4401dc0	VAS_MAP	5360	ok	
-block	15	0x44032b0	IMPORT_PROVENANCE	392	ok	
-block	16	0x4403438	END_OF_CAPTURE	128	ok	
-summary	N/A	N/A	hash chain	N/A	ok	17 capture-segment blocks
-summary	N/A	N/A	EoC FileHash	N/A	ok	covers every byte before the End-of-Capture block
-summary	N/A	N/A	block count	N/A	ok	header 17, EoC 17, parsed 17 (0 = not recorded)
-summary	N/A	N/A	extension segments	N/A	0/0 verified	0 trailing byte(s)
-summary	N/A	N/A	verdict	N/A	valid	
+block   0   0x40    PROCESS_IDENTITY    112 ok  
+block   1   0xb0    MODULE_LIST_INDEX   960 ok  
+block   2   0x470   MODULE_ENTRY    168 ok  
+block   3   0x518   MODULE_ENTRY    160 ok  
+block   4   0x5b8   MODULE_ENTRY    192 ok  
+block   5   0x678   MODULE_ENTRY    184 ok  
+block   6   0x730   MODULE_ENTRY    184 ok  
+block   7   0x7e8   MODULE_ENTRY    192 ok  
+block   8   0x8a8   MODULE_ENTRY    192 ok  
+block   9   0x968   MODULE_ENTRY    184 ok  
+block   10  0xa20   MODULE_ENTRY    184 ok  
+block   11  0xad8   MODULE_ENTRY    184 ok  
+block   12  0xb90   MODULE_ENTRY    192 ok  
+block   13  0xc50   MEMORY_REGION   71307632    ok  
+block   14  0x4401dc0   VAS_MAP 5360    ok  
+block   15  0x44032b0   IMPORT_PROVENANCE   392 ok  
+block   16  0x4403438   END_OF_CAPTURE  128 ok  
+summary N/A N/A hash chain  N/A ok  17 capture-segment blocks
+summary N/A N/A EoC FileHash    N/A ok  covers every byte before the End-of-Capture block
+summary N/A N/A block count N/A ok  header 17, EoC 17, parsed 17 (0 = not recorded)
+summary N/A N/A extension segments  N/A 0/0 verified    0 trailing byte(s)
+summary N/A N/A verdict N/A valid	
 ```
 
 On the tamper demo the verdict is `tampered`. A PrevHash chain breaks at the block after the modified one, so the single `link broken` row is the VAS_MAP, and its Detail names the MEMORY_REGION before it, which holds the flipped key byte:
@@ -201,20 +210,22 @@ vol -p "$P" -f samples/gocryptfs_aes_tampered.msl msl.verify
 ```
 
 ```
-Volatility 3 Framework 2.27.0
+vol -p "$P" -f samples/gocryptfs_aes_tampered.msl msl.verify
+Volatility 3 Framework 2.28.2
+Progress:  100.00       PDB scanning finished     
+Scope   Index   Offset  Type    Length  Result  Detail
 
-Scope	Index	Offset	Type	Length	Result	Detail
-
-...
-block	13	0xc50	MEMORY_REGION	71307632	ok	
-block	14	0x4401dc0	VAS_MAP	5360	link broken	PrevHash does not match block 13 (MEMORY_REGION at 0xC50): that block's bytes, or this PrevHash, were altered
-block	15	0x44032b0	IMPORT_PROVENANCE	392	ok	
-block	16	0x4403438	END_OF_CAPTURE	128	ok	
-summary	N/A	N/A	hash chain	N/A	tampered	first broken link at block offset 0x4401DC0
-summary	N/A	N/A	EoC FileHash	N/A	tampered	covers every byte before the End-of-Capture block
-summary	N/A	N/A	block count	N/A	ok	header 17, EoC 17, parsed 17 (0 = not recorded)
-summary	N/A	N/A	extension segments	N/A	0/0 verified	0 trailing byte(s)
-summary	N/A	N/A	verdict	N/A	tampered	Hash mismatch at block 0x4401DC0: expected 08d09336a8aad04d..., got 400a8b2c77d85e78...; EoC FileHash mismatch: stored 67a4685d689eb835... does not cover the bytes before the EoC block
+block   0   0x40    PROCESS_IDENTITY    112 ok  
+...  
+block   13  0xc50   MEMORY_REGION   71307632    ok  
+block   14  0x4401dc0   VAS_MAP 5360    link broken PrevHash does not match block 13 (MEMORY_REGION at 0xC50): that block's bytes, or this PrevHash, were altered
+block   15  0x44032b0   IMPORT_PROVENANCE   392 ok  
+block   16  0x4403438   END_OF_CAPTURE  128 ok  
+summary N/A N/A hash chain  N/A tampered    first broken link at block offset 0x4401DC0
+summary N/A N/A EoC FileHash    N/A tampered    covers every byte before the End-of-Capture block
+summary N/A N/A block count N/A ok  header 17, EoC 17, parsed 17 (0 = not recorded)
+summary N/A N/A extension segments  N/A 0/0 verified    0 trailing byte(s)
+summary N/A N/A verdict N/A tampered    Hash mismatch at block 0x4401DC0: expected 08d09336a8aad04d..., got 400a8b2c77d85e78...; EoC FileHash mismatch: stored 67a4685d689eb835... does not cover the bytes before the EoC block
 ```
 
 ### The other msl plugins
@@ -223,21 +234,20 @@ summary	N/A	N/A	verdict	N/A	tampered	Hash mismatch at block 0x4401DC0: expected 
 
 ```bash
 # Regions with page-state counts: the VAS map keeps all 110 original regions, only the heap arena is captured
-vol -p "$P" -f samples/gocryptfs_aes.msl msl.vasmap
+vol -r pretty -p "$P" -f samples/gocryptfs_aes.msl msl.vasmap
 ```
 
 ```
-Volatility 3 Framework 2.27.0
-
-Start(V)	End(V)	Size	Protection	Type	PageState	Captured	Module/Path
-
-0x400000	0x402000	0x2000	r--	MAPPED_FILE	C:0 NR:0 F:0 U:0	0	/usr/bin/gocryptfs
-0x402000	0x606000	0x204000	r-x	MAPPED_FILE	C:0 NR:0 F:0 U:0	0	/usr/bin/gocryptfs
-...
-0x1a2ee000	0x1a30f000	0x21000	rw-	ANONYMOUS	C:0 NR:0 F:0 U:0	0	
-0xc000000000	0xc004400000	0x4400000	rw-	ANONYMOUS	C:17408 NR:0 F:0 U:0	71303168	
-0x792ef0000000	0x792ef0021000	0x21000	rw-	ANONYMOUS	C:0 NR:0 F:0 U:0	0	
-...
+Volatility 3 Framework 2.28.2
+Formatting...0.00       PDB scanning finished     
+  |       Start(V) |         End(V) |      Size | Protection |        Type |            PageState | Captured |                                    Module/Path
+* |       0x400000 |       0x402000 |    0x2000 |        r-- | MAPPED_FILE |     C:0 NR:0 F:0 U:0 |        0 |                             /usr/bin/gocryptfs
+* |       0x402000 |       0x606000 |  0x204000 |        r-x | MAPPED_FILE |     C:0 NR:0 F:0 U:0 |        0 |                             /usr/bin/gocryptfs
+....                                               
+* |   0xc000000000 |   0xc004400000 | 0x4400000 |        rw- |   ANONYMOUS | C:17408 NR:0 F:0 U:0 | 71303168 |
+....          
+* | 0x792f403d7000 | 0x792f403d8000 |    0x1000 |        r-- | MAPPED_FILE |     C:0 NR:0 F:0 U:0 |        0 |      /usr/lib/x86_64-linux-gnu/libpthread.so.0
+....
 ```
 
 ```bash
@@ -246,14 +256,14 @@ vol -p "$P" -f samples/ssh_libssh_client.msl msl.pagemap
 ```
 
 ```
-Volatility 3 Framework 2.27.0
+Volatility 3 Framework 2.28.2
+Progress:  100.00       PDB scanning finished     
+Region  UUID    Start(V)    End(V)  State   Pages   Bytes   Content Basis
 
-Region	UUID	Start(V)	End(V)	State	Pages	Bytes	Content	Basis
-
-0	9988f617-c37e-4fc1-b018-8cf880fef55e	0xaaaae3d6c000	0xaaaae3dce000	Captured	98	401408	stored	observed
-1	9034802f-cd26-4efd-8b27-a38da06f0567	0xffffa9161000	0xffffa9163000	Captured	2	8192	stored	observed
+0   9988f617-c37e-4fc1-b018-8cf880fef55e    0xaaaae3d6c000  0xaaaae3dce000  Captured    98  401408  stored  observed
+1   9034802f-cd26-4efd-8b27-a38da06f0567    0xffffa9161000  0xffffa9163000  Captured    2   8192    stored  observed
 ...
-6	1a46da81-b822-4423-a222-4b1cc4119e3b	0xffffebb2c000	0xffffebb4d000	Captured	33	135168	stored	observed
+6   1a46da81-b822-4423-a222-4b1cc4119e3b    0xffffebb2c000  0xffffebb4d000  Captured    33  135168  stored  observed
 ```
 
 ```bash
@@ -262,11 +272,11 @@ vol -p "$P" -f samples/ssh_libssh_client.msl msl.threads
 ```
 
 ```
-Volatility 3 Framework 2.27.0
+Volatility 3 Framework 2.28.2
+Progress:  100.00       PDB scanning finished     
+TID Name    State   Arch    Flags   PC  SP  FP  Regs    Started
 
-TID	Name	State	Arch	Flags	PC	SP	FP	Regs	Started
-
-15	libssh_client	STOPPED	ARM64	current,suspended	0xffffa99036b0	0xffffebb4c170	0xffffebb4c170	40	not recorded
+15  libssh_client   STOPPED ARM64   current,suspended   0xffffa99036b0  0xffffebb4c170  0xffffebb4c170  40  not recorded
 ```
 
 `msl.modules` lists the 11 modules of the gocryptfs process (`/usr/bin/gocryptfs`, libc, libcrypto and others). `msl.keyhints` prints only its header on these samples, which carry no KEY_HINT blocks.
@@ -277,17 +287,16 @@ TID	Name	State	Arch	Flags	PC	SP	FP	Regs	Started
 
 ```bash
 # Extract and prove the master key of the aes session
-vol -p "$P" -f samples/gocryptfs_aes.msl memdiver_gocryptfs.MemDiverSynthGocryptfs \
-    --oracle-sample samples/gocryptfs_aes.oracle
+vol -p "$P" -f samples/gocryptfs_aes.msl memdiver_gocryptfs.MemDiverSynthGocryptfs --oracle-sample samples/gocryptfs_aes.oracle
 ```
 
 ```
-Volatility 3 Framework 2.27.0
-
-KeyOffset	KeyHex	KeyEntropy	KeyLength	PatternOffset	StaticRatio	Proven	Detail	Scope
-
-0xc0000bc220	ee2813d66ee64fd0a1eb7b2efa58b92f5315fd27e6017d81693e552bf57859a2	4.9375	32	0xc0000bc1e0	0.8	oracle:gocryptfs-gcm	via anchor; aes-gcm block 0 authenticated	msl:65219
-0xc0000bc4a0	ee2813d66ee64fd0a1eb7b2efa58b92f5315fd27e6017d81693e552bf57859a2	4.9375	32	0xc0000bc460	0.8	oracle:gocryptfs-gcm	via anchor; aes-gcm block 0 authenticated	msl:65219
+Volatility 3 Framework 2.28.2
+Progress:  100.00       PDB scanning finished     
+KeyOffset   KeyHex  KeyEntropy  KeyLength   PatternOffset   StaticRatio Proven  Detail  Scope
+Progress:   94.12       Scanning layer_name using RegExScanner
+0xc0000bc220    ee2813d66ee64fd0a1eb7b2efa58b92f5315fd27e6017d81693e552bf57859a2    4.9375  32  0xc0000bc1e0    0.8 oracle:gocryptfs-gcm    via anchor; aes-gcm block 0 authenticated   msl:65219
+0xc0000bc4a0    ee2813d66ee64fd0a1eb7b2efa58b92f5315fd27e6017d81693e552bf57859a2    4.9375  32  0xc0000bc460    0.8 oracle:gocryptfs-gcm    via anchor; aes-gcm block 0 authenticated   msl:65219
 ```
 
 The same plugin on the second session, with another key and another cipher (2.3 s each):
@@ -299,12 +308,12 @@ vol -p "$P" -f samples/gocryptfs_xchacha.msl memdiver_gocryptfs.MemDiverSynthGoc
 ```
 
 ```
-Volatility 3 Framework 2.27.0
-
-KeyOffset	KeyHex	KeyEntropy	KeyLength	PatternOffset	StaticRatio	Proven	Detail	Scope
-
-0xc00001c2a0	b543ae0f4605f03ad252ec5953e6ad9a434676dec4e16daffa0a29b9785afd62	4.875	32	0xc00001c260	0.8	oracle:gocryptfs-gcm	via anchor; xchacha block 0 authenticated	msl:65361
-0xc00001c520	b543ae0f4605f03ad252ec5953e6ad9a434676dec4e16daffa0a29b9785afd62	4.875	32	0xc00001c4e0	0.8	oracle:gocryptfs-gcm	via anchor; xchacha block 0 authenticated	msl:65361
+Volatility 3 Framework 2.28.2
+Progress:  100.00       PDB scanning finished     
+KeyOffset   KeyHex  KeyEntropy  KeyLength   PatternOffset   StaticRatio Proven  Detail  Scope
+Progress:   94.12       Scanning layer_name using RegExScanner
+0xc00001c2a0    b543ae0f4605f03ad252ec5953e6ad9a434676dec4e16daffa0a29b9785afd62    4.875   32  0xc00001c260    0.8 oracle:gocryptfs-gcm    via anchor; xchacha block 0 authenticated   msl:65361
+0xc00001c520    b543ae0f4605f03ad252ec5953e6ad9a434676dec4e16daffa0a29b9785afd62    4.875   32  0xc00001c4e0    0.8 oracle:gocryptfs-gcm    via anchor; xchacha block 0 authenticated   msl:65361
 ```
 
 On the tamper demo the flipped copy fails the oracle. By default the plugin prints proven rows only. `--show-unverified` adds the rejected candidate:
@@ -316,12 +325,12 @@ vol -p "$P" -f samples/gocryptfs_aes_tampered.msl memdiver_gocryptfs.MemDiverSyn
 ```
 
 ```
-Volatility 3 Framework 2.27.0
-
-KeyOffset	KeyHex	KeyEntropy	KeyLength	PatternOffset	StaticRatio	Proven	Detail	Scope
-
-0xc0000bc4a0	ee2813d66ee64fd0a1eb7b2efa58b92f5315fd27e6017d81693e552bf57859a2	4.9375	32	0xc0000bc460	0.8	oracle:gocryptfs-gcm	via anchor; aes-gcm block 0 authenticated	msl:65219
-0xc0000bc220	ef2813d66ee64fd0a1eb7b2efa58b92f5315fd27e6017d81693e552bf57859a2	4.9375	32	0xc0000bc1e0	0.8	rejected	via anchor; aes-gcm tag mismatch on block 0	msl:65219
+Volatility 3 Framework 2.28.2
+Progress:  100.00       PDB scanning finished     
+KeyOffset   KeyHex  KeyEntropy  KeyLength   PatternOffset   StaticRatio Proven  Detail  Scope
+Progress:   94.12       Scanning layer_name using RegExScanner
+0xc0000bc4a0    ee2813d66ee64fd0a1eb7b2efa58b92f5315fd27e6017d81693e552bf57859a2    4.9375  32  0xc0000bc460    0.8 oracle:gocryptfs-gcm    via anchor; aes-gcm block 0 authenticated   msl:65219
+0xc0000bc220    ef2813d66ee64fd0a1eb7b2efa58b92f5315fd27e6017d81693e552bf57859a2    4.9375  32  0xc0000bc1e0    0.8 rejected    via anchor; aes-gcm tag mismatch on block 0 msl:65219
 ```
 
 The built-in `memdiver.gocryptfs.GocryptfsKeys` plugin returns no rows on these slices: it locates the key through the Go binary's pclntab, which a heap-only slice does not contain (it logs `no Go pcHeader (Go 1.18+ pclntab magic) in the searched memory`).
@@ -338,15 +347,15 @@ MEMDIVER_MSL_KEY_FILE=samples/gocryptfs_aes_encrypted.msl.key \
 ```
 
 ```
-Volatility 3 Framework 2.27.0
-
-KeyOffset	KeyHex	KeyEntropy	KeyLength	PatternOffset	StaticRatio	Proven	Detail	Scope
-
-0xc0000bc220	ee2813d66ee64fd0a1eb7b2efa58b92f5315fd27e6017d81693e552bf57859a2	4.9375	32	0xc0000bc1e0	0.8	oracle:gocryptfs-gcm	via anchor; aes-gcm block 0 authenticated	msl:65219
-0xc0000bc4a0	ee2813d66ee64fd0a1eb7b2efa58b92f5315fd27e6017d81693e552bf57859a2	4.9375	32	0xc0000bc460	0.8	oracle:gocryptfs-gcm	via anchor; aes-gcm block 0 authenticated	msl:65219
+Volatility 3 Framework 2.28.2
+Progress:  100.00       PDB scanning finished     
+KeyOffset   KeyHex  KeyEntropy  KeyLength   PatternOffset   StaticRatio Proven  Detail  Scope
+Progress:   94.12       Scanning layer_name using RegExScanner
+0xc0000bc220    ee2813d66ee64fd0a1eb7b2efa58b92f5315fd27e6017d81693e552bf57859a2    4.9375  32  0xc0000bc1e0    0.8 oracle:gocryptfs-gcm    via anchor; aes-gcm block 0 authenticated   msl:65219
+0xc0000bc4a0    ee2813d66ee64fd0a1eb7b2efa58b92f5315fd27e6017d81693e552bf57859a2    4.9375  32  0xc0000bc460    0.8 oracle:gocryptfs-gcm    via anchor; aes-gcm block 0 authenticated   msl:65219
 ```
 
-Without the key, the MSL layer refuses the file with one ERROR line and vol falls back to reading the raw file. The plugin then scans ciphertext: it prints 8 `rejected` rows with Scope `physical` and exits 0.
+Without the key, the MSL layer refuses the file with one ERROR line. The plugin then stops without scanning: it prints no rows and exits 1. Volatility adds a generic "faulty layer implementation" hint, which you can ignore here.
 
 ```
 ERROR    volatility3.plugins.msl_layer: gocryptfs_aes_encrypted.msl: dump is encrypted; no valid decryption key was supplied; set MEMDIVER_MSL_KEY_FILE (raw key file), MEMDIVER_MSL_PASSPHRASE or MEMDIVER_MSL_KEM_KEY_FILE, or the MslVasLayer key_file / kem_key_file option
@@ -362,6 +371,8 @@ vol -p "$P" -f samples/ssh_libssh_client.msl memdiver.ssh.SSHKeys
 ```
 
 ```text
+Volatility 3 Framework 2.28.2
+Progress:  100.00       PDB scanning finished     
 memdiver.ssh.SSHKeys
 
 Processes: 1 read, 1 analysed, 1 with recovered material
@@ -511,13 +522,13 @@ python3 -m venv /tmp/vol-bare && /tmp/vol-bare/bin/pip install volatility3
 ```
 
 ```
-Volatility 3 Framework 2.27.0
-
-KeyOffset	KeyHex	KeyEntropy	KeyLength	PatternOffset	StaticRatio	Proven	Detail	Scope
-
-0xc0000bc220	ee2813d66ee64fd0a1eb7b2efa58b92f5315fd27e6017d81693e552bf57859a2	4.9375	32	0xc0000bc1e0	0.8	oracle:gocryptfs-gcm	via anchor; aes-gcm block 0 authenticated	msl:65219
-0xc0000bc4a0	ee2813d66ee64fd0a1eb7b2efa58b92f5315fd27e6017d81693e552bf57859a2	4.9375	32	0xc0000bc460	0.8	oracle:gocryptfs-gcm	via anchor; aes-gcm block 0 authenticated	msl:65219
+Volatility 3 Framework 2.28.2
+     
+KeyOffset   KeyHex  KeyEntropy  KeyLength   PatternOffset   StaticRatio Proven  Detail  Scope
 WARNING  volatility3.plugins.memdiver_gocryptfs: oracle gocryptfs-gcm proves keys with pure-Python crypto (correct but slower); pip install cryptography or pycryptodome to speed it up
+Progress:   94.12       Scanning layer_name using RegExScanner
+0xc0000bc220    ee2813d66ee64fd0a1eb7b2efa58b92f5315fd27e6017d81693e552bf57859a2    4.9375  32  0xc0000bc1e0    0.8 oracle:gocryptfs-gcm    via anchor; aes-gcm block 0 authenticated   msl:65219
+0xc0000bc4a0    ee2813d66ee64fd0a1eb7b2efa58b92f5315fd27e6017d81693e552bf57859a2    4.9375  32  0xc0000bc460    0.8 oracle:gocryptfs-gcm    via anchor; aes-gcm block 0 authenticated   msl:65219
 ```
 
 The WARNING goes to stderr, but the result is the same. `volatility3[full]` brings `pycryptodome`, which the oracle uses when present. On the bare install `msl.verify` gives `valid` on every intact slice and `tampered` on the tamper demo, `memdiver.ssh.SSHKeys` and `memdiver.wireguard_go.WireGuardGo` print the same rows as above, and each run takes 0.4 to 1.2 s.

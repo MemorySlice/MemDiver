@@ -9,7 +9,7 @@ Verification checks, called *oracles*, use evidence such as stored key digests, 
 
 
 MemDiver can also discover keys without knowing their values in advance. It uses differential memory analysis to identify candidates across process dumps of the same program or multiple instances within one memory image. An oracle checks these candidates. 
-MemDiver then uses the verified key locations to learn stable byte patterns or pointer paths and generate a reusable Volatility 3 plugin. The generated plugin uses these patterns or paths to locate candidates in subsequent captures and an oracle to verify them. It can be tested on a separate process or capture that was not used to learn those patterns or paths. [Pointer paths](https://memoryslice.github.io/MemDiver/vol3/POINTER_PATHS.html#why-pointer-paths) explains the method.
+MemDiver then uses the verified key locations to learn stable byte patterns or pointer paths and generate a reusable Volatility 3 plugin. The generated plugin uses these [patterns](https://memoryslice.github.io/MemDiver/vol3/SYNTHESIS.html) or [paths](https://memoryslice.github.io/MemDiver/vol3/POINTER_PATHS.html#why-pointer-paths) to locate candidates in subsequent captures and an oracle to verify them. It can be tested on a separate process or capture that was not used to learn those patterns or paths.
 
 The [bundled samples](../samples/README.md) provide runnable examples with reference keys. The [validation guide](VALIDATION.md) documents key verification, decryption examples, and tests of generated plugins on held-out inputs.
 
@@ -628,7 +628,7 @@ For a worked example, download its required files from the [Linux dataset](https
 | Results differ between concurrent `vol` runs | Shared cache race. Give each run its own `--cache-path` |
 | `linux.pslist` and every plugin print empty tables on a 5-level-paging image | Stock Volatility lacks LA57. Pass `-p "$(memdiver vol3 plugin-dir)"` so the bundled stacker applies |
 | Rows `unverified` with offsets reported as `guessed` | No exact layout and no trusted in-memory BTF. Supply `--offsets` from `linux.btf_layouts --export` |
-| An encrypted `.msl` logs `dump is encrypted; no valid decryption key was supplied` and a synthesized plugin prints `rejected` rows with Scope `physical` | Volatility fell back to the raw file. Set `MEMDIVER_MSL_KEY_FILE`, `MEMDIVER_MSL_PASSPHRASE` or `MEMDIVER_MSL_KEM_KEY_FILE` |
+| An encrypted `.msl` logs `dump is encrypted; no valid decryption key was supplied` and a synthesized plugin stops with `the .msl is encrypted and was not opened with a valid key` | Set `MEMDIVER_MSL_KEY_FILE`, `MEMDIVER_MSL_PASSPHRASE` or `MEMDIVER_MSL_KEM_KEY_FILE`. A plugin synthesized by an older MemDiver prints `rejected` rows with Scope `physical` instead: synthesize it again |
 | `.msl` fails with `pip install memdiver (MemDiver's reader opens it)` | Encrypted or compressed capture under a bare `vol`. Install MemDiver in vol's environment |
 | `--pid` seems ignored by a synthesized plugin | Check the `Scope` column: `physical` means the raw layer was scanned |
 | Warning: `proves keys with pure-Python crypto (correct but slower)` | No crypto library in vol's environment. Install `cryptography` or `pycryptodome` for speed |

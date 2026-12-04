@@ -1034,7 +1034,8 @@ def test_C_MSL2_encrypted_slice(tree, vols, samples, claim):
     assert project(unlocked) == project(plain)
     locked, _out, result = vol.run(encrypted, [SAMPLE_PLUGIN, "--oracle-sample", str(oracle)],
                                    plugin_dirs=(PLUGINS, SAMPLE_PLUGINS), check=False)
-    assert result.returncode != 0 or not [r for r in locked if r["Proven"] == PROVEN]
+    assert result.returncode != 0, "an encrypted .msl without a key must stop the plugin"
+    assert '"KeyOffset"' not in locked, locked  # a failed run returns its stdout text, not rows
     claim.version(vol.version)
 
 

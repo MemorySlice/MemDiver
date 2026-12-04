@@ -251,6 +251,9 @@ PURE_PYTHON_BACKEND = "pure-python"
 DEFAULT_ORACLE_BUDGET_S = 120.0
 #: COST_US is measured on an accelerated backend; pure Python is about this much slower.
 PURE_PYTHON_COST_FACTOR = 20
+#: An ``.msl`` file header: magic, and the encrypted bit of the u32 LE flags at 0x0C.
+MSL_FILE_MAGIC = b"MEMSLICE"
+MSL_FLAG_ENCRYPTED = 1 << 2
 
 
 def error_code(detail):
@@ -608,6 +611,22 @@ class MemDiverSynthGocryptfs(interfaces.plugins.PluginInterface):
         for candidate in candidates.values():
             for site in candidate.sites:
                 candidate.site_scopes.setdefault(site[0], scope)
+
+    def _refuse_locked_msl(self):
+        """Raise when an encrypted ``.msl`` was stacked as a raw file: that is ciphertext."""
+        base = self._base_layer()
+        if self.context.layers[base].metadata.get("msl"):
+            return  # opened by the MSL layer (the file beneath it stays encrypted)
+        name = self._lowest_layer(base)
+        layer = self.context.layers[name]
+        # ``pad`` does not cover a read past the end of a file layer: check the size first.
+        header = layer.read(0, 16, pad=True) if layer.is_valid(0, 16) else b""
+        if (header.startswith(MSL_FILE_MAGIC)
+                and int.from_bytes(header[0x0C:0x10], "little") & MSL_FLAG_ENCRYPTED):
+            raise exceptions.LayerException(
+                name, "the .msl is encrypted and was not opened with a valid key; set "
+                "MEMDIVER_MSL_KEY_FILE, MEMDIVER_MSL_PASSPHRASE or MEMDIVER_MSL_KEM_KEY_FILE "
+                "for MemDiver's MSL layer")
 
     def _scan_targets(self):
         """``[(layer_name, is_virtual_slice, sections|None)]``, per the module docstring."""
@@ -1122,6 +1141,7 @@ class MemDiverSynthGocryptfs(interfaces.plugins.PluginInterface):
                        row[5], row[6], row[7], row[8]))
 
     def run(self):
+        self._refuse_locked_msl()
         return renderers.TreeGrid(_COLUMNS, self._generator())
 
 

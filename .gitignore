@@ -5,6 +5,7 @@ __pycache__/
 .hypothesis/
 *.egg-info/
 *.msl
+*.txt
 dist/
 symbols/
 synth/
