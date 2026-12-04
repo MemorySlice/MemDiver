@@ -107,6 +107,26 @@ def write_runs(root: Path) -> List[str]:
     return paths
 
 
+def write_large_app_run(path: Path) -> Path:
+    """Run 0 laid out like a large app: a file mapping below the heap, the state on the heap.
+
+    In address order the two apk pages come first, so a proof read capped at two pages
+    reads only them. The AES schedule lives on a second ``[anon:scudo:primary]`` page,
+    as BoringSSL's record state does in a real app."""
+    from memdiver.msl.enums import ArchType, OSType, RegionType
+
+    apk = STATE_0 - 0x100000
+    return write_scudo_msl(
+        path,
+        [(apk, b"\x5a" * (2 * PAGE), {"region_type": RegionType.MAPPED_FILE}),
+         (STATE_0, _state_page(0), {}), (HEAP_0, _heap_page(0), {})],
+        os_type=OSType.ANDROID, arch_type=ArchType.ARM64,
+        vas_entries=[vas_entry(apk, 2 * PAGE, "/data/app/base.apk",
+                               region_type=RegionType.MAPPED_FILE),
+                     vas_entry(STATE_0, PAGE, PRIMARY_NAME),
+                     vas_entry(HEAP_0, PAGE, PRIMARY_NAME)])
+
+
 @pytest.fixture(scope="module")
 def runs(tmp_path_factory) -> List[str]:
     return write_runs(tmp_path_factory.mktemp("scudo_e2e"))

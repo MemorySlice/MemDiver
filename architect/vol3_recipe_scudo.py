@@ -18,6 +18,9 @@ and the key's offset inside the block. This module learns exactly those, per ver
    label's oracle list (``label_oracles``). The mapping names that hold the derived state
    become the site's ``proof_mappings``: the plugin reads them first. A site whose key no
    chain proves keeps its candidates as ``unverified`` (``scudo.plugin.no_memory_proof``).
+   The proof reads at most ``FIND_MAX_BYTES``, in the plugin's order: the Scudo heap,
+   then the other anonymous memory, then file-backed memory (:func:`proof_runs`). A read
+   the cap stopped adds ``scudo.plugin.proof_read_capped``.
 
 Only the reference decides signature, offset and chains, so every other dump of the run
 is held-out data for the plugin's test (``app.pipeline.emit_scudo``). The optional byte
@@ -28,11 +31,13 @@ Key bytes never enter the recipe: the provenance records ``key_id`` only.
 
 from __future__ import annotations
 
+import bisect
 import json
 import logging
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple, Union
+from typing import (Any, Callable, Dict, Iterator, List, Mapping, Optional, Sequence,
+                    Tuple, Union)
 
 from memdiver.architect.vol3_recipe import (
     SCUDO_BLOCK_MAX_BLOCKS,
@@ -49,7 +54,10 @@ from memdiver.heap.allocators.scudo_header import (
     SCUDO_PRIMARY_MAPPING,
     scudo_header_needle,
     scudo_parse_signature,
+    scudo_read_tiers,
     scudo_signature,
+    scudo_split_runs,
+    scudo_tiered_runs,
 )
 
 logger = logging.getLogger("memdiver.architect.vol3_recipe_scudo")
@@ -65,6 +73,10 @@ MEMORY_CHAINS: Tuple[str, ...] = ("aes", "tls13-sha256", "tls13-sha384", "ovpn-e
 HIT_NOT_IN_BLOCK = "scudo.plugin.hit_not_in_block"
 NO_MEMORY_PROOF = "scudo.plugin.no_memory_proof"
 NO_SITES = "scudo.plugin.no_sites"
+PROOF_READ_CAPPED = "scudo.plugin.proof_read_capped"
+#: Bytes of the reference the memory proof reads: ``engine.oracle_memory.FIND_MAX_BYTES``,
+#: the plugin's cap too (a test pins them). Read at call time, so a test can lower it.
+PROOF_READ_BYTES = 1 << 30
 
 PathOrData = Union[str, Path, Mapping[str, Any]]
 
@@ -246,6 +258,86 @@ def _name_at(maps: Sequence[Tuple[int, int, str]], address: int) -> Optional[str
     return None
 
 
+@dataclass
+class ProofRead:
+    """How much of the reference the memory proof read, and whether the cap stopped it."""
+
+    total: int = 0
+    heap: int = 0
+    read: int = 0
+    capped: bool = False
+
+    def diagnostics(self) -> List[Dict[str, Any]]:
+        """One ``proof_read_capped`` diagnostic when the cap stopped the read."""
+        if not self.capped:
+            return []
+        heap_read = self.read >= self.heap
+        what = ("It read the whole Scudo heap first, so only other memory was left out"
+                if heap_read else
+                "It did not read the whole Scudo heap, so a derived state there can be missed")
+        return [_diagnostic(
+            PROOF_READ_CAPPED,
+            f"the memory proof read {self.read} of {self.total} bytes of the reference, "
+            f"the cap is {PROOF_READ_BYTES}. {what}.",
+            severity="info" if heap_read else "warning",
+            read=self.read, total=self.total, heap=self.heap, cap=PROOF_READ_BYTES)]
+
+
+def proof_runs(source: Any, maps: Sequence[Tuple[int, int, str]],
+               read: ProofRead) -> Iterator[Tuple[int, bytes]]:
+    """``(va, bytes)`` of *source* in the plugin's read order, up to :data:`PROOF_READ_BYTES`.
+
+    The order is ``scudo_read_tiers``: the Scudo heap first, then the other anonymous
+    memory, then file-backed memory. In address order a large app fills the cap with
+    its ART heap and apk before the Scudo heap, where the derived state lives. *read*
+    records the bytes read, the bytes in all and in the heap, and whether the cap
+    stopped the read.
+    """
+    tiers = scudo_read_tiers([(start, end, name, name.startswith("/"))
+                              for start, end, name in maps],
+                             set(), {SCUDO_PRIMARY_MAPPING})
+    pieces, read_piece = _source_pieces(source)
+    order = scudo_tiered_runs(pieces, tiers)
+    read.total = sum(length for _start, length in order)
+    heap, _rest = scudo_split_runs(pieces, tiers[0] + tiers[1])
+    read.heap = sum(length for _start, length in heap)
+    cap = PROOF_READ_BYTES
+    for start, length in order:
+        take = min(length, cap - read.read)
+        if take < length:
+            read.capped = True
+        if take <= 0:
+            return
+        data = read_piece(start, take)
+        read.read += take
+        yield start, data
+
+
+def _source_pieces(source: Any) -> Tuple[List[Tuple[int, int]], Callable[[int, int], bytes]]:
+    """``([(va, length)], read(va, length))`` of *source*'s captured runs.
+
+    A Memory Slice source lists its runs without reading them (``captured_runs``), so
+    only the pieces the proof takes are read. Other sources are read once, in full."""
+    table = getattr(source, "captured_runs", None)
+    if callable(table):
+        runs = sorted(table())
+        starts = [va for va, _avail, _vas in runs]
+
+        def read_msl(start: int, length: int) -> bytes:
+            va, _avail, vas = runs[bisect.bisect_right(starts, start) - 1]
+            return bytes(source.read_range(vas + start - va, length, view="vas"))
+        return [(va, avail) for va, avail, _vas in runs], read_msl
+    from memdiver.engine.oracle_memory import source_runs
+
+    data = sorted(source_runs(source))
+    data_starts = [va for va, _data in data]
+
+    def read_data(start: int, length: int) -> bytes:
+        va, run = data[bisect.bisect_right(data_starts, start) - 1]
+        return run[start - va:start - va + length]
+    return [(va, len(run)) for va, run in data], read_data
+
+
 def prove_from_memory(ctx: Dict[str, Any], key: bytes, key_va: int,
                       maps: Sequence[Tuple[int, int, str]],
                       chains: Sequence[str] = MEMORY_CHAINS) -> Tuple[List[str], List[str]]:
@@ -411,7 +503,7 @@ def recipe_from_scudo_hits(
     already-learned sites (e.g. after the mask pass) without reading the dump again.
     """
     from memdiver.core.dump_source import open_dump
-    from memdiver.engine.oracle_memory import oracle_context, source_runs
+    from memdiver.engine.oracle_memory import oracle_context
 
     opener = opener or open_dump
     diagnostics: List[Dict[str, Any]] = []
@@ -424,11 +516,13 @@ def recipe_from_scudo_hits(
             diagnostics.extend(found)
             proofs: Dict[int, Tuple[List[str], List[str]]] = {}
             if blocks:
-                ctx = oracle_context(runs=source_runs(source))
                 maps = mapping_names(source)
+                read = ProofRead()
+                ctx = oracle_context(runs=proof_runs(source, maps, read))
                 for block in blocks:
                     proofs[block.hit_index] = prove_from_memory(
                         ctx, block.key, block.user_va + block.key_offset, maps, chains)
+                diagnostics.extend(read.diagnostics())
             sites = build_sites(blocks, proofs)
             keys = [block.key for block in blocks]
         else:
@@ -458,7 +552,8 @@ def recipe_from_scudo_hits(
 
 __all__ = [
     "GENERATOR", "HIT_NOT_IN_BLOCK", "HitBlock", "MEMORY_CHAINS", "NO_MEMORY_PROOF",
-    "NO_SITES", "SCUDO_RECIPE_VERSION", "ScudoSite", "blocks_from_hits", "build_sites",
-    "check_blocks", "dump_scope", "learn_mask", "mapping_names", "prove_from_memory",
+    "NO_SITES", "PROOF_READ_BYTES", "PROOF_READ_CAPPED", "ProofRead", "SCUDO_RECIPE_VERSION",
+    "ScudoSite", "blocks_from_hits", "build_sites", "check_blocks", "dump_scope",
+    "learn_mask", "mapping_names", "proof_runs", "prove_from_memory",
     "recipe_from_scudo_hits", "recipe_from_sites", "site_label",
 ]

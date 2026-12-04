@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Sequence
 
 import pytest
 
@@ -30,6 +30,7 @@ from tests.test_emit_scudo_e2e import (
     _state_page,
     decoy,
     real_key,
+    write_large_app_run,
     write_runs,
 )
 
@@ -39,13 +40,14 @@ LABEL = "c3:o0:s40#0x0"
 
 
 def _source(*, fallback: str = "anonymous", max_blocks: int = 1000,
-            mask: Optional[str] = None, scope: Optional[Dict[str, Any]] = None) -> str:
+            mask: Optional[str] = None, scope: Optional[Dict[str, Any]] = None,
+            proof_mappings: Sequence[str] = ("[anon:cipher_state]",)) -> str:
     from memdiver.architect.vol3_recipe import render
     from memdiver.architect.vol3_recipe_scudo import ScudoSite, recipe_from_sites
 
     site = ScudoSite(class_id=3, origin=0, size=40,
                      keys=[{"label": LABEL, "offset": 0, "length": 32}],
-                     chains={LABEL: ["aes"]}, proof_mappings=["[anon:cipher_state]"],
+                     chains={LABEL: ["aes"]}, proof_mappings=list(proof_mappings),
                      mask=mask)
     recipe = recipe_from_sites([site], name="scudo_tmpl", max_blocks=max_blocks,
                                provenance={"scope": scope or {"arch": "arm64"}})
@@ -145,3 +147,19 @@ def test_the_flat_self_test_scans_the_whole_buffer():
     result = self_test(_source(), data, None)
     assert result.error is None, result.error
     assert (result.rows, result.proven) == (1, 1)  # unproven rows hidden once one is proven
+
+
+def test_the_proof_reads_the_scudo_heap_before_file_memory(tmp_path, caplog):
+    """Nothing learned, a cap of two pages: the apk pages come first in address order.
+
+    The plugin reads the Scudo heap first, so the key is still proven, and the size cap
+    is announced."""
+    dump = write_large_app_run(tmp_path / "large_app.msl")
+    source = _source(proof_mappings=())
+    cap = "FIND_MAX_BYTES = 1 << 30"
+    assert source.count(cap) == 1
+    source = source.replace(cap, "FIND_MAX_BYTES = %d" % (2 * PAGE))
+    with caplog.at_level(logging.WARNING):
+        rows = _rows(source, dump)
+    assert _verdicts(rows)[real_key(0)] == "oracle:derived-state"
+    assert "size cap" in caplog.text

@@ -1430,17 +1430,17 @@ class MemDiverSynthGocryptfs(interfaces.plugins.PluginInterface):
         return runs
 
     def _proof_first(self, layer_name, pieces):
-        """*pieces* with the parts inside a ``scudo_block`` proof mapping read first.
+        """*pieces* of a ``scudo_block`` recipe in the order the capped proof read takes them.
 
-        The learner records where the derived state of each key was found; reading those
-        mappings first keeps it inside the FIND_MAX_BYTES cap of a large process. Other
-        recipes keep the address order."""
+        First the mappings where the learner found the derived state of each key, then
+        the Scudo heap, then the other anonymous memory, and file-backed memory last. In
+        a large app the file-backed memory alone can fill FIND_MAX_BYTES before the heap
+        is read. Other recipes keep the address order."""
         if not any(loc.get("kind") == "scudo_block" for loc in RECIPE["locators"]):
             return pieces
-        names = proof_mapping_names(RECIPE)
-        intervals = [(start, end) for start, end, name, _file in self._mappings(layer_name)
-                     if name in names]
-        return prioritized_runs(pieces, intervals)
+        tiers = scudo_read_tiers(self._mappings(layer_name), proof_mapping_names(RECIPE),
+                                 scudo_block_mapping_names(RECIPE))
+        return scudo_tiered_runs(pieces, tiers)
 
     @staticmethod
     def _readable_runs(layer, spans):

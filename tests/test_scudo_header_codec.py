@@ -89,15 +89,46 @@ def test_mask_literals_score_and_rank_only():
     assert site.score(b"\x00\x00\x00\x00") == 0.5
 
 
-def test_prioritized_runs_reads_the_proof_mappings_first():
+def test_split_runs_cuts_the_runs_at_the_intervals():
     runs = [(0x1000, 0x3000), (0x8000, 0x1000)]
     intervals = [(0x2000, 0x2800), (0x8800, 0x9000)]
-    assert sh.prioritized_runs(runs, intervals) == [
-        (0x2000, 0x800), (0x8800, 0x800),
-        (0x1000, 0x1000), (0x2800, 0x1800), (0x8000, 0x800)]
-    assert sh.prioritized_runs(runs, []) == runs
-    covered = sum(length for _start, length in sh.prioritized_runs(runs, intervals))
+    inside, outside = sh.scudo_split_runs(runs, intervals)
+    assert inside == [(0x2000, 0x800), (0x8800, 0x800)]
+    assert outside == [(0x1000, 0x1000), (0x2800, 0x1800), (0x8000, 0x800)]
+    covered = sum(length for _start, length in inside + outside)
     assert covered == sum(length for _start, length in runs)
+
+
+def test_tiered_runs_read_each_tier_in_turn():
+    runs = [(0x1000, 0x4000)]
+    tiers = [[(0x4000, 0x5000)], [(0x2000, 0x3000)], []]
+    assert sh.scudo_tiered_runs(runs, tiers) == [
+        (0x4000, 0x1000), (0x2000, 0x1000), (0x1000, 0x1000), (0x3000, 0x1000)]
+    assert sh.scudo_tiered_runs(runs, []) == runs
+    assert sh.scudo_split_runs(runs, []) == ([], runs)
+
+
+def test_read_tiers_put_the_scudo_heap_first_and_files_last():
+    """Proof mappings, then every Scudo mapping, then other anonymous memory, files last."""
+    maps = [(0x1000, 0x2000, "/data/app/base.apk", True),
+            (0x2000, 0x3000, "[anon:dalvik-main space]", False),
+            (0x3000, 0x4000, "[anon:scudo:primary]", False),
+            (0x4000, 0x5000, "[anon:scudo:secondary]", False),
+            (0x5000, 0x6000, "[anon:cipher_state]", False)]
+    proof, heap, anon = sh.scudo_read_tiers(maps, {"[anon:cipher_state]"},
+                                            {"[anon:scudo:primary]"})
+    assert proof == [(0x5000, 0x6000)]
+    assert heap == [(0x3000, 0x4000), (0x4000, 0x5000)]
+    assert anon == [(0x2000, 0x3000)]
+    order = sh.scudo_tiered_runs([(0x1000, 0x5000)], [proof, heap, anon])
+    assert [start for start, _length in order] == [0x5000, 0x3000, 0x4000, 0x2000, 0x1000]
+
+
+def test_block_mapping_names_default_to_the_primary():
+    recipe = {"locators": [{"kind": "scudo_block", "params": {"mapping_names": ["[anon:x]"]}},
+                           {"kind": "scudo_block", "params": {}},
+                           {"kind": "entropy", "params": {}}]}
+    assert sh.scudo_block_mapping_names(recipe) == {"[anon:x]", "[anon:scudo:primary]"}
 
 
 def test_proof_mapping_names_collects_every_site():

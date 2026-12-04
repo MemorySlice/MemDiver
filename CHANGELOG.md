@@ -11,8 +11,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   cookie-free header bytes at a 16-byte-aligned address in
   `[anon:scudo:primary]` (no size-class table, no region grid; announced fallback
   to all anonymous memory, then the whole layer), reads the key at the learned
-  offset, and proves it from memory alone with `derived-state`. A byte mask only
-  ranks (`StaticRatio`); no block is ever dropped and no candidate rejected. The
+  offset, and proves it from memory alone with `derived-state`. The proof reads at
+  most `FIND_MAX_BYTES` (1 GiB): the learner and the plugin read the learned proof
+  mappings first, then the Scudo heap, then the other anonymous memory, and
+  file-backed memory last (a large app has more than 1 GiB of ART heap and apk below
+  its Scudo heap); a capped learner read adds `scudo.plugin.proof_read_capped`. A
+  byte mask only ranks (`StaticRatio`); no block is ever dropped and no candidate
+  rejected. The
   plugin is learned from the run's reference `hits.json` / `candidates.json`
   (`architect/vol3_recipe_scudo.py`), then run in-process on every dump and each
   candidate checked with that dump's oracle (a BYO oracle, or a capture per dump:

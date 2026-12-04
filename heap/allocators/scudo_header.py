@@ -39,6 +39,8 @@ SCUDO_STATE_QUARANTINED = 2
 #: The exact ``/proc/<pid>/maps`` label of a primary region (never a prefix match:
 #: ``[anon:scudo:primary_reserve]`` holds no blocks).
 SCUDO_PRIMARY_MAPPING = "[anon:scudo:primary]"
+#: The label prefix of every Scudo mapping (primary, secondary).
+SCUDO_MAPPING_PREFIX = "[anon:scudo:"
 
 
 def scudo_pack_header(class_id, size, origin=0, state=1, offset=0, checksum=0):
@@ -145,13 +147,22 @@ def proof_mapping_names(recipe):
     return names
 
 
-def prioritized_runs(runs, intervals):
-    """``(start, length)`` *runs* split at *intervals*: the parts inside them first.
+def scudo_block_mapping_names(recipe):
+    """Mapping names the ``scudo_block`` locators of *recipe* scan for blocks."""
+    names = set()
+    for locator in recipe.get("locators") or ():
+        if locator.get("kind") == "scudo_block":
+            params = locator.get("params") or {}
+            names.update(params.get("mapping_names") or (SCUDO_PRIMARY_MAPPING,))
+    return names
 
-    Each part keeps its address order within its group. The derived state of a key is
-    then read before a size cap can stop the read (``FIND_MAX_BYTES``)."""
+
+def scudo_split_runs(runs, intervals):
+    """``(inside, outside)``: ``(start, length)`` *runs* split at *intervals*.
+
+    Each list keeps the address order of the runs."""
     if not intervals:
-        return list(runs)
+        return [], list(runs)
     ordered = sorted(intervals)
     inside, outside = [], []
     for start, length in runs:
@@ -167,7 +178,35 @@ def prioritized_runs(runs, intervals):
             cursor = high
         if cursor < end:
             outside.append((cursor, end - cursor))
-    return inside + outside
+    return inside, outside
+
+
+def scudo_tiered_runs(runs, tiers):
+    """*runs* split at each tier of intervals in turn: tier 1 parts first, the rest last."""
+    ordered, rest = [], list(runs)
+    for intervals in tiers:
+        inside, rest = scudo_split_runs(rest, intervals)
+        ordered.extend(inside)
+    return ordered + rest
+
+
+def scudo_read_tiers(mappings, proof_names, block_names):
+    """The intervals of *mappings* in the order a size-capped proof read takes them.
+
+    *mappings* is ``[(start, end, name, file_backed)]``. Tier 1 is the learned proof
+    mappings. Tier 2 is the Scudo heap: the mappings the locator scans and every other
+    ``[anon:scudo:`` mapping. Tier 3 is the other anonymous memory. File-backed memory
+    (apk, odex, libraries) is not in a tier, so :func:`scudo_tiered_runs` reads it last.
+    In a large app it can fill ``FIND_MAX_BYTES`` before the heap is read."""
+    tiers = ([], [], [])
+    for start, end, name, file_backed in mappings:
+        if name in proof_names:
+            tiers[0].append((start, end))
+        elif name in block_names or name.startswith(SCUDO_MAPPING_PREFIX):
+            tiers[1].append((start, end))
+        elif not file_backed:
+            tiers[2].append((start, end))
+    return list(tiers)
 # memdiver-scudo-runtime: end
 
 

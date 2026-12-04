@@ -19,7 +19,8 @@ import pytest
 
 from memdiver.architect import vol3_recipe_scudo as learner
 from memdiver.architect.vol3_recipe import PluginRecipe, RecipeError
-from tests.test_emit_scudo_e2e import real_key, write_runs
+from tests.fixtures.generate_scudo_msl_fixtures import PRIMARY_NAME
+from tests.test_emit_scudo_e2e import PAGE, real_key, write_large_app_run, write_runs
 
 N_RUNS = 3
 
@@ -119,3 +120,40 @@ def test_a_key_without_derived_state_keeps_its_site_unproven(run):
     codes = {d["code"] for d in extras["diagnostics"]}
     assert learner.NO_MEMORY_PROOF in codes
     assert not recipe.label_oracles.get("c3:o0:s40#0x0")
+
+
+def test_the_proof_cap_is_the_plugin_cap():
+    from memdiver.engine.oracle_memory import FIND_MAX_BYTES
+
+    assert learner.PROOF_READ_BYTES == FIND_MAX_BYTES
+
+
+def test_the_proof_reads_the_scudo_heap_before_file_memory(run, tmp_path, monkeypatch):
+    """The apk pages fill the cap in address order: the heap goes first, the key is proven."""
+    reference = write_large_app_run(tmp_path / "large_app.msl")
+    monkeypatch.setattr(learner, "PROOF_READ_BYTES", 2 * PAGE)
+    _recipe, extras = learner.recipe_from_scudo_hits(str(reference), run["hits"],
+                                                     run["candidates"], name="large_app")
+    (site,) = extras["sites"]
+    assert site.chains == {"c3:o0:s40#0x0": ["aes"]}
+    assert site.proof_mappings == [PRIMARY_NAME]
+    (capped,) = [d for d in extras["diagnostics"] if d["code"] == learner.PROOF_READ_CAPPED]
+    assert capped["severity"] == "info"
+    assert capped["details"] == {"read": 2 * PAGE, "total": 4 * PAGE, "heap": 2 * PAGE,
+                                 "cap": 2 * PAGE}
+    assert learner.NO_MEMORY_PROOF not in {d["code"] for d in extras["diagnostics"]}
+
+
+def test_a_cap_inside_the_heap_is_a_warning(run, tmp_path, monkeypatch):
+    reference = write_large_app_run(tmp_path / "large_app.msl")
+    monkeypatch.setattr(learner, "PROOF_READ_BYTES", PAGE)
+    _recipe, extras = learner.recipe_from_scudo_hits(str(reference), run["hits"],
+                                                     run["candidates"], name="large_app")
+    (capped,) = [d for d in extras["diagnostics"] if d["code"] == learner.PROOF_READ_CAPPED]
+    assert capped["severity"] == "warning"
+    assert "did not read the whole Scudo heap" in capped["message"]
+
+
+def test_an_uncapped_read_adds_no_cap_diagnostic(run):
+    _recipe, extras = _learn(run)
+    assert learner.PROOF_READ_CAPPED not in {d["code"] for d in extras["diagnostics"]}

@@ -513,6 +513,19 @@ The proof chains of the plugin read memory only:
 A 48-byte candidate that ends in 16 zero bytes is not a SHA-384 secret.
 The `tls13-sha384` chain refuses it.
 
+The proof reads at most 1 GiB of the dump (`FIND_MAX_BYTES`).
+The learner and the plugin read the memory in this order:
+
+1. The mappings where the learner found the derived state (`proof_mappings`)
+2. The Scudo heap: `[anon:scudo:primary]` and the other `[anon:scudo:` mappings
+3. The other anonymous memory, for example the ART heap
+4. File-backed memory, for example the apk, odex files and libraries
+
+A large app can have more than 1 GiB of ART heap and apk before the Scudo heap in address order.
+The derived state of a TLS key is on the Scudo heap.
+When the cap stops the learner's read, the learner adds `scudo.plugin.proof_read_capped`.
+The plugin warns "read stopped after N bytes (size cap)".
+
 ### Training and test
 
 1. **Training.** The plugin is learned from the `hits.json` and `candidates.json` of the run. The run already verified these hits with its oracle. The learner reads the header of each hit block in the reference dump again.
