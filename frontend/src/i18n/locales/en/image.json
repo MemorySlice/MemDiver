@@ -300,6 +300,7 @@
       "action": "Find and prove keys",
       "hint": "Runs the differential over this group, then checks every key-sized window with a memory-only oracle against the member it came from. No ground truth is used.",
       "running": "Finding and proving keys...",
+      "elapsed": "{{seconds}}s elapsed",
       "cancelled": "Key discovery cancelled.",
       "verdict": {
         "recovered": "Keys proven.",

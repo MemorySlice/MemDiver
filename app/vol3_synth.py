@@ -591,7 +591,7 @@ def _synth_verify_msl(source_text: str, *, paths: Sequence[Path], keys: Sequence
         override = _synth_paths(sample)[0] if index and sample else None
         extra = ["--oracle-sample", override] if override else []
         dump_steps = steps.within(index / len(paths), (index + 1) / len(paths))
-        label = f"Verifying on dump {index + 1}/{len(paths)}: {_synth_dump_label(path)}"
+        label = f"verifying on dump {index + 1}/{len(paths)}: {_synth_dump_label(path)}"
         dump_steps.step(0.0, label)
         routed = route(index, path, dump_steps) if route is not None else None
         if routed is not None:

@@ -81,12 +81,11 @@ def test_a_peer_whose_sample_is_another_vaults_gets_no_key(pair):
 def _vol_rows(plugin_dir: Path, dump: str, cache: Path, *extra: str) -> list:
     cache.mkdir(exist_ok=True)
     proc = subprocess.run(
-        [shutil.which("vol"), "-q", "--cache-path", str(cache), "-p",
+        [shutil.which("vol"), "-q", "-r", "json", "--cache-path", str(cache), "-p",
          "%s;%s" % (REPO / "vol3plugins", plugin_dir), "-f", dump, "memdiver_plugin",
          *extra], capture_output=True, text=True, timeout=600)
     assert proc.returncode == 0, proc.stderr[-2000:]
-    head, *rows = [line.split("\t") for line in proc.stdout.splitlines() if "\t" in line]
-    return [dict(zip(head, row)) for row in rows]
+    return json.loads(proc.stdout)
 
 
 def test_the_sample_pair_emits_a_proven_plugin_by_default(pair, tmp_path):
@@ -105,7 +104,7 @@ def test_the_sample_pair_emits_a_proven_plugin_by_default(pair, tmp_path):
         rows = _vol_rows(plugin.parent, dump, tmp_path / "cache")
         assert rows and all(r["Proven"].startswith("oracle:") for r in rows), rows
         rows = _vol_rows(plugin.parent, dump, tmp_path / "cache", *extra)
-        assert all(r["Proven"].startswith("oracle:") for r in rows)
+        assert rows and all(r["Proven"].startswith("oracle:") for r in rows), rows
 
 
 def test_cli_per_dump_samples_one_audit_line_and_the_plugin_line(pair, tmp_path):

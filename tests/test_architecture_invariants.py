@@ -1187,6 +1187,8 @@ def test_mcp_pipeline_tools_expose_all_producer_params():
         "capture_verify_result": tools_pcap_capture,
     }
 
+    # CLI and job callers select whether a coded synthesis refusal retains discovery.
+    internal_by_producer = {"discover_keys_result": {"report_synthesis_failure"}}
     problems = []
     for tool_name, producer_attr in _MCP_TOOL_PRODUCERS.items():
         assert tool_name in tools, f"MCP tool {tool_name!r} is not registered"
@@ -1199,6 +1201,7 @@ def test_mcp_pipeline_tools_expose_all_producer_params():
             if p.kind not in (p.VAR_KEYWORD, p.VAR_POSITIONAL)
         }
         expected = (producer_params - _INTERNAL_PRODUCER_PARAMS
+                    - internal_by_producer.get(producer_attr, set())
                     - _MCP_ALLOWED_OMISSIONS.get(tool_name, set()))
         missing = expected - tool_params
         if missing:

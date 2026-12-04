@@ -64,7 +64,7 @@ python -m pip install -e ".[image]"
 vol -p "$(memdiver vol3 plugin-dir)" -h
 ```
 
-The recorded walkthroughs used MemDiver 1.3.0, Volatility 3 Framework 2.27.0, and Wireshark/TShark 4.6.10. Volatility 2.28.2 is also supported. See [Compatibility](../docs/vol3/COMPATIBILITY.md) for version coverage. Timings below are measurements from the recorded environment, not runtime guarantees.
+Use MemDiver 1.3.4 to follow these examples. The recorded walkthroughs used MemDiver 1.3.0 with Volatility 3 Framework 2.27.0 and Wireshark/TShark 4.6.10. Volatility 2.28.2 is also supported. See [Compatibility](../docs/vol3/COMPATIBILITY.md) for version coverage. Timings below are measurements from the recorded environment, not runtime guarantees.
 
 ### Download only the data for your example
 

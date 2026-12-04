@@ -250,7 +250,7 @@ def test_a_decanonicalized_task_stack_is_masked_to_the_kernel_layer(monkeypatch)
     plugin._kernel_module = lambda: SimpleNamespace(layer_name="kernel")
     candidates, stats = {}, {"hits": 0}
     plugin._pointer_path_locator("proc", {"paths": [T._thread_path()]}, candidates, stats)
-    assert list(candidates) == [T.KEY]
+    assert [candidate.key for candidate in candidates.values()] == [T.KEY]
 
 
 def test_a_frame_modules_bases_are_looked_up_once_and_mismatches_still_counted(monkeypatch):
