@@ -65,7 +65,7 @@ python -m pip install -e ".[image]"
 vol -p "$(memdiver vol3 plugin-dir)" -h
 ```
 
-Use MemDiver 1.3.4 to follow these examples. The original walkthroughs used MemDiver 1.3.0, Volatility 3 Framework 2.27.0, and Wireshark/TShark 4.6.10. The terminal reports in Examples 1 to 8 were checked with the submission checkout and Volatility 3 Framework 2.28.2. Example 9 retains its recorded browser run. See [Compatibility](../docs/vol3/COMPATIBILITY.md) for version coverage. Timings below are measurements from the recorded environment, not runtime guarantees.
+Use MemDiver 1.3.4 to follow these examples. The original walkthroughs used MemDiver 1.3.0, Volatility 3 Framework 2.27.0, and Wireshark/TShark 4.6.10. The terminal reports in Examples 1 to 8 were checked with the submission checkout and Volatility 3 Framework 2.28.2. Example 9 retains its recorded browser run. See [Compatibility](https://memoryslice.github.io/MemDiver/vol3/COMPATIBILITY.html) for version coverage. Timings below are measurements from the recorded environment, not runtime guarantees.
 
 ### Download only the data for your example
 
@@ -80,7 +80,7 @@ Each Linux image used here is about 4.3 GB uncompressed. The Windows raw image i
 
 The commands use paths relative to a working directory containing the unpacked inputs. `symbols` is the Volatility symbol directory and `out` is a writable output directory. Set them to your actual paths or arrange the files as shown. Run the independent examples in separate working directories to keep similarly named outputs separate.
 
-For Linux, put the matching ISF under `symbols/linux/`. Pass the parent directory `symbols` to `-s`. The Windows examples use the `symbols/windows/ntkrnlmp.pdb/...` layout included with that dataset. The exact filenames are in the [inventory](#sample-artifacts). See [full-image setup](../docs/vol3/USAGE.md) for a reusable command pattern.
+For Linux, put the matching ISF under `symbols/linux/`. Pass the parent directory `symbols` to `-s`. The Windows examples use the `symbols/windows/ntkrnlmp.pdb/...` layout included with that dataset. The exact filenames are in the [inventory](#sample-artifacts). See [full-image setup](https://memoryslice.github.io/MemDiver/vol3/USAGE.html) for a reusable command pattern.
 
 Commands containing `<plugin dir>`, `<MemDiver>`, or similar markers show a path to substitute. In particular, use the directory reported by synthesis when loading a generated plugin. The plugin-directory separator is `;` on every operating system.
 
@@ -156,7 +156,7 @@ vol -q --offline -p "$(memdiver vol3 plugin-dir)" \
     -s symbols -f "$image" -r json -o out memdiver.ssh.SSHKeys --export wireshark > rows.json
 ```
 
-`--export wireshark` writes an SSH key log to the directory set by `-o`. Use `--pid` or `--comm` to limit the scan. [SSHKeys options](../docs/vol3/plugins/memdiver_ssh.md)
+`--export wireshark` writes an SSH key log to the directory set by `-o`. Use `--pid` or `--comm` to limit the scan. [SSHKeys options](https://memoryslice.github.io/MemDiver/vol3/plugins/memdiver_ssh.html)
 
 The all-process warning is expected when you omit `--pid` and `--comm`. The plugin checks each process for an SSH identification string or key exchange name before analysing it. This command writes `out/ssh_keys.wireshark.log`, and `-r json` gives the flat rows in `rows.json`. Without `-r json` the plugin prints a short session overview instead. A repeat run with Volatility 3 Framework 2.28.2 exported 10 `SHARED_SECRET` entries. TShark 4.6.7 verified good MACs on 59 frames across nine streams using that log.
 
@@ -328,7 +328,7 @@ vol -q -p "$(memdiver vol3 plugin-dir)" -s symbols -f ubuntu-24.04-secrets-x86-4
     -o out memdiver.wireguard_go --export keylog
 ```
 
-`--export keylog` writes the WireGuard key log and transport JSON to `out`. [wireguard-go options](../docs/vol3/plugins/memdiver_wireguard_go.md)
+`--export keylog` writes the WireGuard key log and transport JSON to `out`. [wireguard-go options](https://memoryslice.github.io/MemDiver/vol3/plugins/memdiver_wireguard_go.html)
 
 The default terminal report starts as follows. Use `--details` for the individual checks and their source addresses. Use `-r json` before the plugin name to save the structured rows.
 
@@ -510,7 +510,7 @@ vol -q -p "$(memdiver vol3 plugin-dir)" -s symbols --offline -f ubuntu-24.04-sec
     -o out linux.dmcrypt --export dmsetup --verbose
 ```
 
-`--export dmsetup` writes one table line per device with a proven key. `--verbose` adds verification details. [dm-crypt options](../docs/vol3/plugins/linux_dmcrypt.md)
+`--export dmsetup` writes one table line per device with a proven key. `--verbose` adds verification details. [dm-crypt options](https://memoryslice.github.io/MemDiver/vol3/plugins/linux_dmcrypt.html)
 
 The default renderer prints a mapping overview. This excerpt from the verbose run ends after the three mappings.
 
@@ -657,7 +657,7 @@ vol -q -p "$(memdiver vol3 plugin-dir)" -s symbols -f ubuntu-24.04-secrets-x86-4
     -o out linux.wireguard --export keylog
 ```
 
-`--export keylog` writes the key log and transport JSON to `out`. [Kernel WireGuard options](../docs/vol3/plugins/linux_wireguard.md)
+`--export keylog` writes the key log and transport JSON to `out`. [Kernel WireGuard options](https://memoryslice.github.io/MemDiver/vol3/plugins/linux_wireguard.html)
 
 The default terminal report starts as follows. Use `--details` for the individual checks and their source addresses. Use `-r json` before the plugin name to save the structured rows.
 
@@ -857,7 +857,7 @@ memdiver vol3 discover --image win10_x64.raw -s symbols \
     --comm ssh.exe --case case --synthesize win10_img --hold-out 5996 --json -o discover_image.json
 ```
 
-`--comm ssh.exe` selects the SSH processes. `--isf` supplies the matching Windows symbols, and `--case` sets the case directory for process views. `--hold-out 5996` selects PID 5996 for verification and excludes it from locator learning. Discovery suggests a verifier from the first capture. `--json -o` writes the JSON and prints a completion report to stderr. [Discovery options and oracle selection](../docs/vol3/plugins/memdiver_sibling_diff.md#memdiver-vol3-discover)
+`--comm ssh.exe` selects the SSH processes. `--isf` supplies the matching Windows symbols, and `--case` sets the case directory for process views. `--hold-out 5996` selects PID 5996 for verification and excludes it from locator learning. Discovery suggests a verifier from the first capture. `--json -o` writes the JSON and prints a completion report to stderr. [Discovery options and oracle selection](https://memoryslice.github.io/MemDiver/vol3/plugins/memdiver_sibling_diff.html#memdiver-vol3-discover)
 
 The following excerpt comes from the completion report on stderr. The JSON file records the evidence for each finding.
 
@@ -1026,7 +1026,7 @@ memdiver: label enc_c2s has no common module-rooted pointer path; the plugin fin
 memdiver: label enc_s2c has no common module-rooted pointer path; the plugin finds it by its value path
 ```
 
-`--keys-file` supplies the labeled learner keys. `--keys-kind ssh` selects the SSH oracle preset. `--prove-path` tests the plugin on the fourth slice, which is outside the learner list. [Synthesis and verification guide](../docs/vol3/SYNTHESIS.md#self-test-verify-on-msl-verify-on-a-full-image)
+`--keys-file` supplies the labeled learner keys. `--keys-kind ssh` selects the SSH oracle preset. `--prove-path` tests the plugin on the fourth slice, which is outside the learner list. [Synthesis and verification guide](https://memoryslice.github.io/MemDiver/vol3/SYNTHESIS.html#self-test-verify-on-msl-verify-on-a-full-image)
 
 The first three targets are the learning slices. The last target names the slice passed to `--prove-path`. The hit count includes matches under more than one label. To run blind discovery on these four slices, use `memdiver vol3 discover ssh_session[1-4]_pid*.msl --residue`. This check recovers all eight keys.
 
@@ -1062,24 +1062,213 @@ The generated plugin finds two distinct keys at two locations in both the minidu
 
 ## 7. Linux Full Image: Sibling Processes and a Second Capture
 
-| What you need to know | Details |
-|---|---|
-| **Question** | Can a plugin learned from one Linux image recover verified session keys in an excluded process and a separate capture? |
-| **Required files** | v2b image (`ubuntu-24.04-secrets-x86-4level-v2b_6.8.0-136-generic.lime`) and v2c image (`ubuntu-24.04-secrets-x86-la57-v2c_6.8.0-136-generic.lime`), the shared Linux ISF, and the `.secrets.json` reference files. |
-| **Additional tool** | Use `jq` to select the records shown below from Volatility's JSON output. |
-| **Learning and evaluation** | Learn on three v2b OpenSSH sessions. Test the fourth v2b session and all four v2c sessions. |
-| **Reference** | Keys logged by the Paramiko peers. The blind discovery command receives a process name, not those key values. |
-| **Recorded result** | The held-out v2b session yields its four expected key slots. On v2c the same plugin verifies all 16 expected key slots across four sessions. |
-| **Boundary** | The second image changes addresses and paging depth. It uses the same application setup. This is not evidence of compatibility with an arbitrary new OpenSSH version. |
+Can three OpenSSH sessions teach a plugin to identify the four session keys in a fourth process and in a second capture? The v2b and v2c images contain OpenSSH 9.6p1 sessions using AES-256-CTR and HMAC-SHA-256. Use the decompressed images and their shared Linux ISF. The reference files are needed only for the independent check at the end.
 
+### Discover the slots on v2b
+
+Run these commands from a working directory containing the images and the `symbols` directory. The first run creates `synth/memdiver_disc1_openssh.py`. Use a fresh destination when repeating synthesis. The report below abbreviates the absolute working directory as `/work/example7`.
+
+```bash
+v2b=ubuntu-24.04-secrets-x86-4level-v2b_6.8.0-136-generic.lime
+v2c=ubuntu-24.04-secrets-x86-la57-v2c_6.8.0-136-generic.lime
+plugins="$(memdiver vol3 plugin-dir)"
+vol -q --offline -s symbols -p "$plugins" -f "$v2b" memdiver.discover \
+    --comm sshd --synthesize-dir synth --synth-name memdiver_disc1_openssh
+```
+
+```text
+Volatility 3 Framework 2.28.2
+
+memdiver.discover
+
+Result: RECOVERED
+  a key was proven by an oracle from memory alone
+
+Discovery (sshd:0)
+  28 key observations across 4 processes
+  16 observations in 4 matched slots
+  Additional observations: 12 (AES schedule (keyscan))
+  Ranked differential regions: 13
+  Verification: AES key schedule, HMAC-SHA256 derived state, AES schedule (keyscan)
+
+Processes
+  PID 11794: 7 observations, 4 matched, locator learner
+  PID 11848: 7 observations, 4 matched, locator learner
+  PID 11892: 7 observations, 4 matched, locator learner
+  PID 11948: 7 observations, 4 matched, held out of locator learning
+
+Synthesis
+  Plugin written: /work/example7/synth/memdiver_disc1_openssh.py
+  Pairing: rank   Labels: mac_1, mac_2, enc_1, enc_2
+  Learned locators: pointer_path
+  Held-out verification (11948): PASS
+
+Diagnostics
+  module_relative alignment compared 1044480 bytes per dump; 3489792 bytes (45.5% of the input) were present in some dumps but not all and were not compared.
+  module_relative_unkeyed: module_relative alignment left 3461120 captured bytes unaligned: anonymous memory outside heap and module .bss has no ASLR-invariant key across independent processes
+  consensus_private_frames: frames=private: 7667712 of 28741632 captured bytes lie in frames private to one member; 21073920 bytes in shared/special frames were excluded from the comparison (they cannot hold a per-instance value, but may hold a group secret)
+  vol3_recipe.pointer_path: 12 pointer path(s) for 4 label(s) are identical in all 3 sources
+```
+
+Discovery inspected all four session processes. Each supplied four observations in shared slots and three further AES observations with a valid key schedule and an unknown session role. Only PIDs 11794, 11848, and 11892 supplied locator-learning examples. The four slot labels identify encryption or MAC roles. The peer records below establish their directions.
+
+### Test the generated plugin on the held-out v2b process
+
+```bash
+plugin_dirs="$plugins;synth"
+plugin=memdiver_disc1_openssh.MemDiverSynthDisc1Openssh
+vol -q --offline -s symbols -p "$plugin_dirs" -f "$v2b" "$plugin" --pid 11948
+```
+
+The grouped rows from the default renderer show how four key values account for six addresses.
+
+```text
+Scope          Label  Bytes  Key ID            Locations  Locator       Verification
+process:11948  enc_1  32     a56cafc22ec46d51  2          pointer_path  Derived state
+process:11948  enc_2  32     8daf32a8cd3060e5  2          pointer_path  Derived state
+process:11948  mac_1  32     9e2d584214d8c204  1          pointer_path  Derived state
+process:11948  mac_2  32     8036f8be96fda9e1  1          pointer_path  Derived state
+```
+
+The verification basis in the same report identifies the evidence for each label.
+
+```text
+Verification basis
+  enc_1: AES key-schedule match
+  enc_2: AES key-schedule match
+  mac_1: HMAC-SHA256 derived-state match
+  mac_2: HMAC-SHA256 derived-state match
+```
+
+### Test the same plugin on v2c
+
+The second capture uses five-level paging and different process addresses. Run the file written on v2b against the four v2c session PIDs.
+
+```bash
+vol -q --offline -s symbols -p "$plugin_dirs" -f "$v2c" "$plugin" \
+    --pid 11827 11869 11917 11967
+```
+
+```text
+Summary
+  Processes:           4
+  Expected labels:     enc_1, enc_2, mac_1, mac_2
+  Label coverage:      4/4 labels recovered in each process
+  Distinct key values: 16
+  Memory locations:    24
+  Locator:             pointer_path
+  Verification:        Derived state
+
+Recovered keys
+
+Scope          Label  Bytes  Key ID            Locations  Locator       Verification
+process:11827  enc_1  32     15a2b415bb80e0ee  2          pointer_path  Derived state
+process:11827  enc_2  32     e57b2af198b7b54f  2          pointer_path  Derived state
+process:11827  mac_1  32     a8ea116847ac934c  1          pointer_path  Derived state
+process:11827  mac_2  32     6ed9cf5d3e730fc4  1          pointer_path  Derived state
+process:11869  enc_1  32     4c1d625e1eb1cdf1  2          pointer_path  Derived state
+process:11869  enc_2  32     66cd7ace7d58b94d  2          pointer_path  Derived state
+process:11869  mac_1  32     4c6fe44eb1c86873  1          pointer_path  Derived state
+process:11869  mac_2  32     32e7fef8e51fd68d  1          pointer_path  Derived state
+process:11917  enc_1  32     2e0d39f200f20122  2          pointer_path  Derived state
+process:11917  enc_2  32     e7505a3b380a2b8a  2          pointer_path  Derived state
+process:11917  mac_1  32     a9c44d99f33416c2  1          pointer_path  Derived state
+process:11917  mac_2  32     00d39719a62e8775  1          pointer_path  Derived state
+process:11967  enc_1  32     e1a30002c8289efd  2          pointer_path  Derived state
+process:11967  enc_2  32     e07c334d61871208  2          pointer_path  Derived state
+process:11967  mac_1  32     104cbaab6f203491  1          pointer_path  Derived state
+process:11967  mac_2  32     2c0451838c8dcd44  1          pointer_path  Derived state
+```
+
+Each process has two addresses for each encryption key and one for each MAC key. The 24 locations contain 16 distinct key values. Both captures use the same application setup.
+
+### Inspect the detailed evidence
+
+Append `--details` to a generated-plugin command to see full key values, addresses and oracle evidence.
+
+```bash
+vol -q --offline -s symbols -p "$plugin_dirs" -f "$v2c" "$plugin" \
+    --pid 11827 11869 11917 11967 --details
+```
+
+The `enc_2` row for PID 11917 includes address `0x56ba59750060`. The AES oracle found one matching schedule in natural byte order.
+
+Discovery also accepts `--details`. Its report uses SHA-256 fingerprints throughout. To repeat the learning and held-out checks, give the detailed run its own destination. Omit both synthesis options to inspect discovery alone.
+
+```bash
+vol -q --offline -s symbols -p "$plugins" -f "$v2b" memdiver.discover \
+    --comm sshd --details --synthesize-dir synth-details --synth-name memdiver_disc1_openssh
+```
+
+The summary comes first. Two of the seven detailed observations for PID 11948 follow. The state-hit count is available when the oracle records it.
+
+```text
+  PID 11948  0x62bd4b358dc0  32 bytes  9e2d584214d8c204  mac_1
+    ds:hmac-sha256@r8+0/32  sources=differential  state hits=2
+    derived-state:hmac-sha256:le; 2 hit(s)
+  PID 11948  0x62bd4b33e410  32 bytes  52b5bed5089472be  additional
+    ks:aes@va/32  sources=keyscan  state hits=unavailable
+    live key, role unknown (aes-schedule natural)
+```
+
+The slot definitions give the differential rank, offset, length, member PIDs and verification chain.
+
+```text
+Slot definitions
+  mac_1  mac@r8+0/32  members=11794,11848,11892,11948  distinct values=4  verification=ds:hmac-sha256
+  mac_2  mac@r9+0/32  members=11794,11848,11892,11948  distinct values=4  verification=ds:hmac-sha256
+  enc_1  enc@r11+0/32  members=11794,11848,11892,11948  distinct values=4  verification=ds:aes
+  enc_2  enc@r12+0/32  members=11794,11848,11892,11948  distinct values=4  verification=ds:aes
+```
+
+The coverage lines use a separate denominator for each search.
+
+```text
+Coverage
+  Private frames selected for differential: 7,667,712 / 28,741,632 bytes (26.7%)
+  Frames excluded from differential: 21,073,920 / 28,741,632 bytes (73.3%)
+  Initial differential alignment (module_relative): 1,044,480 bytes/member × 4 = 4,177,920 / 7,667,712 bytes (54.5%)
+  Outside initial alignment: 3,489,792 / 7,667,712 bytes (45.5%)
+  Keyscan of readable memory: 28,741,632 / 28,741,632 bytes (100.0%)
+```
+
+Initial alignment compared the common part of the private frames selected for the differential. The `module_relative_unkeyed` diagnostic accounts for 3,461,120 bytes of anonymous memory without a stable alignment key. Keyscan separately read all 28,741,632 readable bytes across the four processes.
+
+The final lines give the generated plugin’s per-label results on the excluded process.
+
+```text
+Held-out verification by label
+  PID 11948  mac_1: PASS  hits=1  oracle:derived-state
+  PID 11948  mac_2: PASS  hits=1  oracle:derived-state
+  PID 11948  enc_1: PASS  hits=2  oracle:derived-state
+  PID 11948  enc_2: PASS  hits=2  oracle:derived-state
+```
+
+### Optional structured output
+
+To save discovery rows and keep the terminal summary, use Volatility’s `-o` before the plugin name and discovery’s `--json` after it. Add the same options to the original synthesis invocation to save the `plugin` row in that execution. A second synthesis invocation with the same destination reports `output_exists` before learning begins.
+
+```bash
+mkdir -p out
+vol -q --offline -s symbols -p "$plugins" -f "$v2b" -o out memdiver.discover \
+    --comm sshd --json v2b-discovery.json
+jq 'group_by(.Row) | map({row: .[0].Row, count: length})' out/v2b-discovery.json
+```
+
+The discovery-only export contains 28 `key` rows and one `verdict` row. For scripts, Volatility’s stock `-r json` renderer writes the flat rows to stdout. The generated plugin also supports `--export --export-path FILE` with the default renderer. Its JSON file contains per-location evidence under `rows`. This example uses the stock renderer to select one v2c row.
+
+```bash
+vol -q -r json --offline -s symbols -p "$plugin_dirs" -f "$v2c" "$plugin" \
+    --pid 11827 11869 11917 11967 > out/v2c-transfer.json
+jq '.[] | select(.Scope == "process:11917" and .KeyOffset == 95358364745824)
+    | {Scope, KeyOffset, KeyLength, Proven, Detail}' out/v2c-transfer.json
+```
 
 <a id="ground-truth-6"></a>
 
-### Reference Evidence
+### Reference evidence
 
-The v2b image contains four OpenSSH 9.6p1 session processes. Each process served one Paramiko 2.12.0 client. The sessions used `curve25519-sha256@libssh.org`, AES-256-CTR, and HMAC-SHA-256.
-
-The Paramiko clients recorded their session keys during capture preparation. In each image's `.secrets.json` file, select the `siblings[]` entries with group `openssh` and role `session`. The `ssh.session_keys` field contains the encryption and MAC keys for both directions. Use these values only after the run to check the output. The table shows the first 16 hexadecimal digits of SHA-256 for each reference key.
+Each OpenSSH session served one Paramiko 2.12.0 client. The clients used `curve25519-sha256@libssh.org` for key exchange and recorded the session keys during capture preparation. In each image’s `.secrets.json`, the `siblings[]` entries with group `openssh` and role `session` contain `ssh.session_keys` for both directions. The table gives the first 16 hexadecimal digits of SHA-256 over each v2b reference key.
 
 | PID (v2b) | Role | enc c2s | enc s2c | MAC c2s | MAC s2c |
 |-----------|------|---------|---------|---------|---------|
@@ -1088,86 +1277,9 @@ The Paramiko clients recorded their session keys during capture preparation. In 
 | 11892 | learner | 74c2b35f6a283445 | 22276a840dee0712 | 3bfd14b1ac8b1d85 | bf7d1edc12232ec7 |
 | 11948 | held out | a56cafc22ec46d51 | 8daf32a8cd3060e5 | 8036f8be96fda9e1 | 9e2d584214d8c204 |
 
-### Running Discovery and Synthesis
+The four held-out fingerprints and all 16 v2c fingerprints match the peer records for their respective PIDs. On PID 11948, for example, `mac_1` matches the recorded server-to-client MAC key and `mac_2` matches the client-to-server MAC key. The corpus test also checks for rows outside the reference set. [Held-out and transfer checks (C-DISC1)](../tests/test_vol3plugins_corpus_gate.py#L5407)
 
-Run discovery on v2b. Supply the process name and the matching Linux symbols. The plugin checks candidates against memory, learns locators from three processes, and tests the generated plugin on the fourth process.
-
-```bash
-# Blind discovery over the sshd processes of v2b, plugin synthesis with one held-out process
-vol -q -r json --offline -s symbols -p "$(memdiver vol3 plugin-dir)" \
-    -f ubuntu-24.04-secrets-x86-4level-v2b_6.8.0-136-generic.lime -o out \
-    memdiver.discover --comm sshd --synthesize-dir synth --synth-name memdiver_disc1_openssh > v2b-discovery.json
-```
-
-`--comm sshd` selects the sibling group. `--synthesize-dir` sets the plugin output directory, and `--synth-name` names the plugin. `-r json` selects Volatility’s JSON renderer. [Volatility discovery plugin options](../docs/vol3/plugins/memdiver_discover.md)
-
-On Volatility 3 Framework 2.28.2, discovery returned 28 key records. Sixteen records matched the four expected key slots in each of four sessions. Each of the other 12 records contained an AES key with a matching key schedule. The role of those keys is unknown.
-
-To see which processes the plugin used to learn the locators, select these fields from the synthesis record.
-
-```bash
-jq '.[] | select(.Row == "plugin") | {Row, Status, Proven, Detail}' v2b-discovery.json
-```
-
-```json
-{
-  "Row": "plugin",
-  "Status": "written",
-  "Proven": true,
-  "Detail": "labels mac_1,mac_2,enc_1,enc_2; learners [11794, 11848, 11892]; held out 11948; held_out_proven True; pairing rank"
-}
-```
-
-Run the generated plugin on the excluded process in v2b. Then use the same plugin file on v2c. Supply the process IDs and the matching symbols for each image. The commands below use the shared Linux ISF.
-
-```bash
-plugin_dirs="$(memdiver vol3 plugin-dir);synth"
-plugin=memdiver_disc1_openssh.MemDiverSynthDisc1Openssh
-
-vol -q -r json --offline -s symbols -p "$plugin_dirs" \
-    -f ubuntu-24.04-secrets-x86-4level-v2b_6.8.0-136-generic.lime \
-    "$plugin" --pid 11948 > v2b-held-out.json
-
-vol -q -r json --offline -s symbols -p "$plugin_dirs" \
-    -f ubuntu-24.04-secrets-x86-la57-v2c_6.8.0-136-generic.lime \
-    "$plugin" --pid 11827 11869 11917 11967 > v2c-transfer.json
-```
-
-Select the transfer record at the recorded virtual address in PID 11917.
-
-```bash
-jq '.[] | select(.Scope == "process:11917" and .KeyOffset == 95358364745824) | {Scope, KeyOffset, KeyLength, Proven, Detail}' v2c-transfer.json
-```
-
-```json
-{
-  "Scope": "process:11917",
-  "KeyOffset": 95358364745824,
-  "KeyLength": 32,
-  "Proven": "oracle:derived-state",
-  "Detail": "via pointer_path; path enc_2; derived-state:aes:natural; 1 hit(s)"
-}
-```
-
-The generated plugin returned 6 verified records for the excluded process in v2b and 24 for the four processes in v2c. Compare each `KeyHex` with the guest keys for the PID in `Scope`. Count repeated copies of a key once per process and direction. The comparison gives four distinct session key slots for each process.
-
-### Validation of Extracted Keys
-
-[check: held-out process and second image (C-DISC1)](../tests/test_vol3plugins_corpus_gate.py#L5407 "test_C_DISC1_plugin_from_blind_keys_proves_the_held_out_and_another_image")
-
-| Field | Reference | Plugin | Match |
-|-------|--------------|--------|-------|
-| Session keys, v2b blind run | 16 (4 sessions x enc/MAC x c2s/s2c) | 16 of 16 expected slots verified | Yes |
-| Learner 11794 enc c2s / s2c | 57dc6eca1767bbe8 / 85d07c2fa9d4eda7 | 57dc6eca1767bbe8 / 85d07c2fa9d4eda7 | Yes |
-| Learner 11794 MAC c2s / s2c | e67b90328e60199f / 6d3b66258bf45ec1 | e67b90328e60199f / 6d3b66258bf45ec1 | Yes |
-| Held-out 11948 enc c2s / s2c | a56cafc22ec46d51 / 8daf32a8cd3060e5 | a56cafc22ec46d51 / 8daf32a8cd3060e5 | Yes |
-| Held-out 11948 MAC c2s / s2c | 8036f8be96fda9e1 / 9e2d584214d8c204 | 8036f8be96fda9e1 / 9e2d584214d8c204 | Yes |
-| Held-out 11948, generated plugin | 4 keys | 6 verified records match all 4 keys | Yes |
-| v2c pid 11827 enc c2s / s2c | 15a2b415bb80e0ee / e57b2af198b7b54f | 15a2b415bb80e0ee / e57b2af198b7b54f | Yes |
-| v2c pid 11827 MAC c2s / s2c | 6ed9cf5d3e730fc4 / a8ea116847ac934c | 6ed9cf5d3e730fc4 / a8ea116847ac934c | Yes |
-| v2c, all four sessions | 16 keys | 16 of 16 proven, no row outside the ground truth | Yes |
-
-The same procedure with `--comm dropbear --residue` (four Dropbear sessions, 16 of 16 keys on v2b, v2c and v2b to v2c) and `--comm gocryptfs` (4 of 4 master keys each) gives the same result. [docs/vol3/VALIDATION.md](../docs/vol3/VALIDATION.md) lists those runs and the timings on Volatility 2.28.2.
+The same procedure recovered 16 of 16 keys for the four Dropbear sessions on v2b and v2c and four of four gocryptfs master keys on each image. [Additional capture results and timings](https://memoryslice.github.io/MemDiver/vol3/VALIDATION.html)
 
 ---
 
@@ -1248,12 +1360,12 @@ do
 done
 ```
 
-- `--oracle-kind packet-residue` checks whether a candidate key authenticates a packet retained in the capture. `--oracle-param protocol=wireguard` selects WireGuard packets. [How to choose an oracle](../docs/vol3/plugins/memdiver_sibling_diff.md#choosing-an-oracle)
+- `--oracle-kind packet-residue` checks whether a candidate key authenticates a packet retained in the capture. `--oracle-param protocol=wireguard` selects WireGuard packets. [How to choose an oracle](https://memoryslice.github.io/MemDiver/vol3/plugins/memdiver_sibling_diff.html#choosing-an-oracle)
 - `--length 32` tests 32-byte candidates. `--top 100000` keeps up to 100,000 ranked regions for the differential search.
 - `--synthesize` names the generated plugin for each role. `--hold-out 3` reserves the fourth input in filename order, from `run_20260821_141224_copyfate2`, for plugin verification. Discovery still examines all five inputs. The fourth capture is excluded from locator learning.
 - `--json -o wg_initiator.json` saves the full JSON and prints a completion report on stderr. Omit both options for readable output on stdout. Add `--details` for per-capture verification.
 
-See the [`memdiver vol3 discover` command guide](../docs/vol3/plugins/memdiver_sibling_diff.md#memdiver-vol3-discover) for all options.
+See the [`memdiver vol3 discover` command guide](https://memoryslice.github.io/MemDiver/vol3/plugins/memdiver_sibling_diff.html#memdiver-vol3-discover) for all options.
 
 The following excerpt comes from the initiator run on stderr.
 
@@ -1364,7 +1476,7 @@ memdiver vol3 discover ssh-msl-corpus/S_libssh_r[1-5]/*_client_*.small.msl \
     --residue --synthesize memdiver_libssh_synth --hold-out 4 --json -o discover.json
 ```
 
-`--residue` enables packet-residue verification alongside the suggested verifier. `--hold-out 4` selects the fifth input, the r5 slice. Discovery examines it, and synthesis excludes it from locator learning before testing the plugin on it. `--synthesize` names the plugin. `--json -o` saves the JSON and prints a completion report to stderr. [Discovery options and oracle selection](../docs/vol3/plugins/memdiver_sibling_diff.md#memdiver-vol3-discover)
+`--residue` enables packet-residue verification alongside the suggested verifier. `--hold-out 4` selects the fifth input, the r5 slice. Discovery examines it, and synthesis excludes it from locator learning before testing the plugin on it. `--synthesize` names the plugin. `--json -o` saves the JSON and prints a completion report to stderr. [Discovery options and oracle selection](https://memoryslice.github.io/MemDiver/vol3/plugins/memdiver_sibling_diff.html#memdiver-vol3-discover)
 
 The completion report on stderr gives the learning split and the verification result. A hit is an observation. Multiple observations can identify the same bytes.
 
@@ -1482,7 +1594,7 @@ The recorded run used copies of the four files in `/tmp/memdiver-walkthrough/sam
 13. Set **Dump** to `gocryptfs_xchacha.msl (2 proven hit(s))`. Select **Run under vol** (Figure 20).
 14. Set **Dump** to `gocryptfs_aes.msl (2 proven hit(s))`. Select **Run under vol** again.
 
-`gocryptfs-gcm` checks a candidate key against the encrypted sample for each capture. **Arm oracle** enables that check for the run. [Oracle reference](../docs/vol3/SYNTHESIS.md#the-nine-format-kinds)
+`gocryptfs-gcm` checks a candidate key against the encrypted sample for each capture. **Arm oracle** enables that check for the run. [Oracle reference](https://memoryslice.github.io/MemDiver/vol3/SYNTHESIS.html#the-nine-format-kinds)
 
 The **Enable oracle uploads** panel stays off in step 6. A built-in format oracle runs no uploaded code, so it needs no upload consent. The **Emit a Volatility 3 plugin from the best hit** box is not ticked by default. Without it, the run produces no plugin.
 
@@ -1575,7 +1687,7 @@ Can a plugin learned from three SSH sessions find a key in a fourth session? Thi
 7. Enter the path of the matching `.isf.json` file.
 8. Select **Apply**.
 9. Enter a case name.
-10. Select **Open kernel view**. [Memory image guide](../docs/quickstart/image.md)
+10. Select **Open kernel view**. [Memory image guide](https://memoryslice.github.io/MemDiver/quickstart/image.html)
 
 ### Find the key
 
@@ -1598,7 +1710,7 @@ The workbench found the 32-byte key at virtual address `0x5950e9320dc0` in PID 1
 4. Enter `memdiver_disc1_openssh_mac_1` for the plugin name.
 5. Check that **Oracle** shows **derived-state**.
 6. Check that **Derived-state chain** shows **hmac-sha256**.
-7. Select **Synthesize**. [Plugin synthesis and verification](../docs/vol3/SYNTHESIS.md#the-generated-plugin)
+7. Select **Synthesize**. [Plugin synthesis and verification](https://memoryslice.github.io/MemDiver/vol3/SYNTHESIS.html#the-generated-plugin)
 
 ![Figure 22. Three process views and the HMAC check in the synthesis dialog](figures/ui_sibling_training.png)
 
@@ -1618,7 +1730,7 @@ The workbench found the 32-byte key at virtual address `0x5950e9320dc0` in PID 1
 2. In the **Case** group, select `memdiver_disc1_openssh_mac_1`.
 3. Enter `--pid 11948` in **Plugin arguments**.
 4. Select **Run under vol**.
-5. Read the result in **VOL3 RUNS**. [Run a case plugin](../docs/user_guide/vol3.md#run-any-plugin-from-the-vol3-tab)
+5. Read the result in **VOL3 RUNS**. [Run a case plugin](https://memoryslice.github.io/MemDiver/user_guide/vol3.html#run-any-plugin-from-the-vol3-tab)
 
 ![Figure 24. The generated plugin returns one verified row for the excluded process](figures/ui_sibling_heldout.png)
 
@@ -1769,7 +1881,7 @@ The five libssh sessions were made by the `ssh_corpus_m7` rig (`rig/run_all.sh`,
 
 ### Web UI figures
 
-Run the browser tests from the repository root. Activate the Python environment from [Install the source and tools](#install-the-source-and-tools). Check that `vol` is on your `PATH`. Use a Node.js version supported by the frontend and install the locked npm packages. [Node.js version](../frontend/package.json) · [npm workspace setup](../docs/contributing/index.md#js-install-npm-workspaces)
+Run the browser tests from the repository root. Activate the Python environment from [Install the source and tools](#install-the-source-and-tools). Check that `vol` is on your `PATH`. Use a Node.js version supported by the frontend and install the locked npm packages. [Node.js version](../frontend/package.json) · [npm workspace setup](https://memoryslice.github.io/MemDiver/contributing/index.html#js-install-npm-workspaces)
 
 ```bash
 npm ci

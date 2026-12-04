@@ -36,7 +36,7 @@
 
 MemDiver is an interactive workbench for identifying and analyzing data structures in memory dumps. It brings hex inspection, entropy analysis, known-key search, heap inspection, and differential analysis into a browser-based workspace. With its optional image integration, you can also explore full memory images, inspect individual processes, and run Volatility 3 plugins.
 
-The [full-memory-image walkthrough](docs/user_guide/web_ui_tour.md#memory-image-wizard-and-profile) shows the Linux and Windows workflows, from choosing symbols to locating a process or plugin result in hex.
+The [full-memory-image walkthrough](https://memoryslice.github.io/MemDiver/user_guide/web_ui_tour.html#memory-image-wizard-and-profile) shows the Linux and Windows workflows, from choosing symbols to locating a process or plugin result in hex.
 
 A central workflow is **cryptographic key recovery**. Compare captures of the same program, narrow down candidate locations, and check candidates against evidence such as captured traffic, encrypted files, or cryptographic relationships within memory. For supported targets, MemDiver can turn verified key locations into reusable Volatility 3 plugins for subsequent captures.
 
@@ -153,7 +153,7 @@ memdiver brute-force \
     --pcap traffic.pcap --key-sizes 32 -o hits.json
 ```
 
-Choose the candidate length for the session secret being recovered. Confirmed secrets can be exported as an NSS key log for Wireshark. See the [packet-capture oracle guide](https://github.com/MemorySlice/MemDiver/blob/main/docs/oracle/pcap_oracle.md) and [key-log export guide](https://github.com/MemorySlice/MemDiver/blob/main/docs/user_guide/keylog_export.md) for supported sessions and the export format.
+Choose the candidate length for the session secret being recovered. Confirmed secrets can be exported as an NSS key log for Wireshark. See the [packet-capture oracle guide](https://memoryslice.github.io/MemDiver/oracle/pcap_oracle.html) and [key-log export guide](https://memoryslice.github.io/MemDiver/user_guide/keylog_export.html) for supported sessions and the export format.
 
 ## Full memory images
 
@@ -192,7 +192,7 @@ vol -p "$(memdiver vol3 plugin-dir)" -h
 
 Generated plugins use learned byte patterns or pointer paths to locate candidates in subsequent captures. When a verifying template is available, the plugin also checks those candidates with an included oracle. An anchor-only plugin reports its matches as unverified.
 
-See the [plugin guide](https://github.com/MemorySlice/MemDiver/blob/main/vol3plugins/README.md) for targets, commands, verification states, and limitations, and the [synthesis guide](https://github.com/MemorySlice/MemDiver/blob/main/docs/vol3/SYNTHESIS.md) for generated plugins.
+See the [plugin guide](https://github.com/MemorySlice/MemDiver/blob/main/vol3plugins/README.md) for targets, commands, verification states, and limitations, and the [synthesis guide](https://memoryslice.github.io/MemDiver/vol3/SYNTHESIS.html) for generated plugins.
 
 ## Automation and research
 
@@ -231,7 +231,7 @@ Start the MCP server with `memdiver mcp`. For clients that accept an `mcpServers
 }
 ```
 
-See the [MCP quickstart](https://memoryslice.github.io/MemDiver/quickstart/mcp.html) for client setup and available workflows. The optional [agent chat panel](https://github.com/MemorySlice/MemDiver/blob/main/docs/user_guide/agent_chat.md) brings assistant-driven analysis into the web UI.
+See the [MCP quickstart](https://memoryslice.github.io/MemDiver/quickstart/mcp.html) for client setup and available workflows. The optional [agent chat panel](https://memoryslice.github.io/MemDiver/user_guide/agent_chat.html) brings assistant-driven analysis into the web UI.
 
 ### Python
 
@@ -257,12 +257,12 @@ MemDiver reads and writes **Memory Slice (`.msl`)**, an open format for process 
 Raw dumps, ELF cores, Minidumps, and supported debugger dumps can be converted with `memdiver import`. The format is specified separately so other tools can implement it without depending on MemDiver.
 
 - [Memory Slice specification and conformance fixtures](https://github.com/MemorySlice/memslice-spec)
-- [Format summary used by MemDiver](https://github.com/MemorySlice/MemDiver/blob/main/docs/file_formats/msl_v1_1_0.md)
+- [Format summary used by MemDiver](https://memoryslice.github.io/MemDiver/file_formats/msl_v1_1_0.html)
 
 ## Requirements and limitations
 
 - **Capture quality matters.** A method can search only the bytes that were captured. Heap analysis and structure-based plugins also need the relevant allocator or runtime metadata.
-- **Differential analysis needs suitable inputs.** Two dumps support the entropy fallback; variance filtering needs at least three (see [how many dumps you need](https://github.com/MemorySlice/MemDiver/blob/main/docs/vol3/POINTER_PATHS.md#how-many-dumps-you-need)). Comparing unrelated layouts can invalidate the comparison.
+- **Differential analysis needs suitable inputs.** Two dumps support the entropy fallback; variance filtering needs at least three (see [how many dumps you need](https://memoryslice.github.io/MemDiver/vol3/POINTER_PATHS.html#how-many-dumps-you-need)). Comparing unrelated layouts can invalidate the comparison.
 - **Plugin verification depends on evidence.** Emitting a verifying plugin from the pipeline requires a supported built-in format oracle and at least two captures containing a key. When verification cannot be established, `--template auto` falls back to an anchor-only plugin.
 - **Heap methods have different controls.** They do not build positional consensus, so positional N-sweep, escalation, and region filters do not apply. Automatic selection uses `positional` for encrypted captures.
 - **Some sample slices are deliberately partial.** The bundled gocryptfs slices contain only the heap and omit the runtime metadata required by `memdiver.gocryptfs.GocryptfsKeys`. Use the synthesized plugin demonstrated in the sample guide.
@@ -277,7 +277,7 @@ The web service binds to localhost by default. Set `MEMDIVER_API_TOKEN` to requi
 | Start here | [Full documentation](https://memoryslice.github.io/MemDiver/) · [Quickstarts](https://memoryslice.github.io/MemDiver/quickstart/index.html) |
 | Interactive workspace | [Web UI tour](https://memoryslice.github.io/MemDiver/user_guide/web_ui_tour.html) |
 | Known-key analysis | [Locating a known key](https://memoryslice.github.io/MemDiver/user_guide/locate_key.html) |
-| Plugins and synthesis | [Plugin guide](https://github.com/MemorySlice/MemDiver/blob/main/vol3plugins/README.md) · [Synthesis](https://github.com/MemorySlice/MemDiver/blob/main/docs/vol3/SYNTHESIS.md) |
+| Plugins and synthesis | [Plugin guide](https://github.com/MemorySlice/MemDiver/blob/main/vol3plugins/README.md) · [Synthesis](https://memoryslice.github.io/MemDiver/vol3/SYNTHESIS.html) |
 | Reproduce the examples | [Bundled samples](https://github.com/MemorySlice/MemDiver/blob/main/samples/README.md) · [Full validation](https://github.com/MemorySlice/MemDiver/blob/main/vol3plugins/VALIDATION.md) |
 | Understand the implementation | [Architecture](https://memoryslice.github.io/MemDiver/architecture/index.html) · [Algorithms](https://memoryslice.github.io/MemDiver/algorithms/index.html) |
 | Follow development | [Changelog](https://github.com/MemorySlice/MemDiver/blob/main/CHANGELOG.md) · [Issues](https://github.com/MemorySlice/MemDiver/issues) |

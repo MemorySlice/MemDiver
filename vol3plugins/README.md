@@ -1,5 +1,22 @@
 # MemDiver Volatility 3 Plugins
 
+Cryptographic key recovery, verification, and plugin synthesis for Linux and Windows memory images and Memory Slices (.msl).
+
+## Overview
+
+The plugins recover cryptographic keys from kernel and process memory. Supported targets include encrypted volumes and filesystems, SSH, and WireGuard. For each candidate, the output reports the verification status and explains which check passed or failed, or why verification was not possible. 
+Verification checks, called *oracles*, use evidence such as stored key digests, authentication tags, decrypted filesystem structures, or cryptographic relationships within the capture. 
+
+
+MemDiver can also discover keys without knowing their values in advance. It uses differential memory analysis to identify candidates across process dumps of the same program or multiple instances within one memory image. An oracle checks these candidates. 
+MemDiver then uses the verified key locations to learn stable byte patterns or pointer paths and generate a reusable Volatility 3 plugin. The generated plugin uses these patterns or paths to locate candidates in subsequent captures and an oracle to verify them. It can be tested on a separate process or capture that was not used to learn those patterns or paths. [Pointer paths](https://memoryslice.github.io/MemDiver/vol3/POINTER_PATHS.html#why-pointer-paths) explains the method.
+
+The [bundled samples](../samples/README.md) provide runnable examples with reference keys. The [validation guide](VALIDATION.md) documents key verification, decryption examples, and tests of generated plugins on held-out inputs.
+
+
+The [Memory Slice paper](https://doi.org/10.1145/3848418) describes the format and the original synthesis method which has since then evolved.
+
+
 ## Forensic Applications
 
 Use this guide to select a plugin and interpret its findings. The [validation guide](VALIDATION.md#choose-an-example) gives the dataset, command, observed result, independent check, and limits for each worked example.
@@ -7,7 +24,7 @@ Use this guide to select a plugin and interpret its findings. The [validation gu
 | Investigation question | Evidence needed | Plugin or tool | Worked example |
 |---|---|---|---|
 | Can I read the files in this encrypted volume? | A Linux memory image from when the volume was open, its kernel symbols, and the encrypted container. | `linux.dmcrypt` | [Open VeraCrypt read-only and check four file hashes](VALIDATION.md#example-3) |
-| Does this gocryptfs process hold the keys for file contents and filenames in my vault? | A Linux image or process slice that includes the Go runtime metadata, and the encrypted vault directory. | `memdiver.gocryptfs` | [Check both derived keys on Linux v2b](../docs/vol3/plugins/memdiver_gocryptfs.md#examples) |
+| Does this gocryptfs process hold the keys for file contents and filenames in my vault? | A Linux image or process slice that includes the Go runtime metadata, and the encrypted vault directory. | `memdiver.gocryptfs` | [Check both derived keys on Linux v2b](https://memoryslice.github.io/MemDiver/vol3/plugins/memdiver_gocryptfs.html#examples) |
 | Can I recover the master key for a gocryptfs vault? | Memory from the gocryptfs process and an encrypted file block from the same vault. | Bundled synthesized plugin `memdiver_gocryptfs` | [Verify the master key against a file block](VALIDATION.md#example-9) |
 | Which SSH connections can I decrypt? | Process memory from an SSH endpoint and the recorded traffic. Stock Wireshark also needs the shared secret for the connection. | `memdiver.ssh.SSHKeys` | [Check the AES and ChaCha connections](VALIDATION.md#example-1) |
 | Which WireGuard packets can I read? | Memory from a tunnel endpoint and the recorded traffic. Identity keys can decrypt parts of a handshake. Transport keys can authenticate and decrypt data packets from a matching key generation. | `memdiver.wireguard_go`, `linux.wireguard` | [Userspace tunnel](VALIDATION.md#example-2) and [kernel tunnel](VALIDATION.md#example-4) |
@@ -18,7 +35,7 @@ Use this guide to select a plugin and interpret its findings. The [validation gu
 
 Each recovery plugin reports the check that supports a finding. For example, an authentication tag links a candidate key to specific encrypted data. A matching AES key schedule supports the key value. The connection and the role of that key require other evidence. See [How to read the results](VALIDATION.md#how-to-read-the-results).
 
-For an application without a dedicated plugin, MemDiver can compare process memory and test the candidates. A generated plugin uses a byte pattern or a pointer path to locate candidates and repeats the verification check. See the [key hunt pipeline](../docs/user_guide/keyfinders.md#key-hunt-pipeline) and [locator selection](../docs/vol3/SYNTHESIS.md#choose-a-locator).
+For an application without a dedicated plugin, MemDiver can compare process memory and test the candidates. A generated plugin uses a byte pattern or a pointer path to locate candidates and repeats the verification check. See the [key hunt pipeline](https://memoryslice.github.io/MemDiver/user_guide/keyfinders.html#key-hunt-pipeline) and [locator selection](https://memoryslice.github.io/MemDiver/vol3/SYNTHESIS.html#choose-a-locator).
 
 | Extracted data | Plugin | Forensic application |
 |---|---|---|
@@ -30,7 +47,7 @@ For an application without a dedicated plugin, MemDiver can compare process memo
 | wireguard-go keys (also tailscaled, wireguard-android/apple) | `memdiver.wireguard_go` | Identify userspace WireGuard peers, check retained transport keys, and export a key log |
 | SSH session keys (client and server) | `memdiver.ssh.SSHKeys` | Decryption of SSH traffic, plus OpenSSH keylog and Wireshark key log export |
 | OpenSSH shielded host and agent keys | `memdiver.ssh_hostkeys` | Recovery of private keys as OpenSSH key files, with `SHA256:` fingerprints |
-| gocryptfs content key and EME filename key | `memdiver.gocryptfs` | Check the content key against an encrypted file block. Check the filename key against encrypted names in the vault. See the [plugin reference](../docs/vol3/plugins/memdiver_gocryptfs.md#proof). |
+| gocryptfs content key and EME filename key | `memdiver.gocryptfs` | Check the content key against an encrypted file block. Check the filename key against encrypted names in the vault. See the [plugin reference](https://memoryslice.github.io/MemDiver/vol3/plugins/memdiver_gocryptfs.html#proof). |
 | gocryptfs master key | Bundled synthesized plugin `memdiver_gocryptfs` | Authenticate a file block using the content key derived from the master key. Use the recovered master key with the [gocryptfs `-masterkey` option](https://github.com/rfjakob/gocryptfs/blob/master/Documentation/MANPAGE.md#-masterkey-string) to mount the vault. |
 | AES and ChaCha20 keys with resident state | `memdiver.keyscan` | Protocol-blind sweep for live keys of unknown role |
 | Keys of an application without a dedicated plugin | `memdiver.discover` | Blind key discovery over several processes or captures of one program, proven by memory-only oracles. `--synthesize-dir` writes a plugin for that program, checked on a held-out process |
@@ -85,7 +102,7 @@ The suite includes 22 plugins and two stackers. The tables give selectors you ca
 
 ### Stackers
 
-A stacker is a Volatility 3 automagic that recognises an input file when `vol` opens it and builds the translation layers on top of it, so every plugin reads the file as ordinary memory without extra options. The [MSL layer guide](../docs/vol3/MSL_LAYER.md) describes the `.msl` stacker and the [upstream notes](../docs/vol3/UPSTREAM.md) the LA57 stacker. The [Volatility 3 basics](https://volatility3.readthedocs.io/en/latest/basics.html) explain layers and automagic in general.
+A stacker is a Volatility 3 automagic that recognises an input file when `vol` opens it and builds the translation layers on top of it, so every plugin reads the file as ordinary memory without extra options. The [MSL layer guide](https://memoryslice.github.io/MemDiver/vol3/MSL_LAYER.html) describes the `.msl` stacker and the [upstream notes](https://memoryslice.github.io/MemDiver/vol3/UPSTREAM.html) the LA57 stacker. The [Volatility 3 basics](https://volatility3.readthedocs.io/en/latest/basics.html) explain layers and automagic in general.
 
 | Stacker | Purpose |
 |---|---|
@@ -322,7 +339,7 @@ In the output below, the intact copy authenticates block 0. The copy with the ch
 
 Volatility accepts a short plugin name when it has one match. For example, `linux.dmcrypt` selects `linux.dmcrypt.DmCrypt`. Use `memdiver.ssh.SSHKeys` for SSH session keys because `memdiver.ssh` also matches the host key plugin.
 
-Use Volatility's `-o` option before the plugin name to set the directory for exports such as a dm-crypt table or an SSH key log. KeyScan writes its JSON file to `--export-file`. A relative KeyScan path starts in the current working directory. See the [plugin reference](../docs/vol3/USAGE.md).
+Use Volatility's `-o` option before the plugin name to set the directory for exports such as a dm-crypt table or an SSH key log. KeyScan writes its JSON file to `--export-file`. A relative KeyScan path starts in the current working directory. See the [plugin reference](https://memoryslice.github.io/MemDiver/vol3/USAGE.html).
 
 ### linux.dmcrypt
 
@@ -399,7 +416,7 @@ Use Volatility's `-o` option before the plugin name to set the directory for exp
 |---|---|
 | `--pid PID ...` | Scan these processes of a kernel image |
 | `--oracle-sample PATH` | Oracle evidence: packed sample, raw artefact file, or artefact directory |
-| `--oracle-param KEY=VALUE [KEY=VALUE ...]` | Put all overrides after one `--oracle-param`. See the [synthesized plugin options](../docs/vol3/plugins/synthesized.md#options-of-a-synthesized-plugin). |
+| `--oracle-param KEY=VALUE [KEY=VALUE ...]` | Put all overrides after one `--oracle-param`. See the [synthesized plugin options](https://memoryslice.github.io/MemDiver/vol3/plugins/synthesized.html#options-of-a-synthesized-plugin). |
 | `--oracle-budget SECONDS` | Oracle time per scan target (default 120, 0 = unlimited) |
 | `--exhaustive` | Run every locator even after a proof |
 | `--show-unverified` | Print unproven candidates too |
@@ -478,7 +495,7 @@ Restrict access to the output directory when the exported files contain keys.
 | Windows x64 full images | `memdiver.ssh.SSHKeys`, `memdiver.keyscan`, `memdiver.extract`, `memdiver.discover`, `memdiver.ssh_hostkeys`, `memdiver.wireguard_go` and synthesized pointer-path plugins. Select the process by PID. The `page_sharing` and `sibling_diff` plugins require a Linux image. |
 | Windows ARM64 full images, macOS kernel images | Not supported |
 
-The gocryptfs recovery tests use the Linux Go program. The plugin needs Go runtime metadata from that program. The Windows implementation, cppcryptfs, uses C++. Its process is outside the scope of this locator. See the [upstream platform list](https://nuetzlich.net/gocryptfs/) and the [plugin limits](../docs/vol3/plugins/memdiver_gocryptfs.md#limits).
+The gocryptfs recovery tests use the Linux Go program. The plugin needs Go runtime metadata from that program. The Windows implementation, cppcryptfs, uses C++. Its process is outside the scope of this locator. See the [upstream platform list](https://nuetzlich.net/gocryptfs/) and the [plugin limits](https://memoryslice.github.io/MemDiver/vol3/plugins/memdiver_gocryptfs.html#limits).
 
 Kernel module layouts: `linux.wireguard` has exact built-in layouts for 60 x86_64 distribution kernels, and `linux.dmcrypt` has an exact entry for 6.8.0-136. Other kernels use the kernel's in-memory BTF or an `--offsets` file (for example from `linux.btf_layouts --export`).
 
@@ -508,7 +525,7 @@ A synthesized plugin is produced from a key that is known or proven in N capture
 4. Render one `.py` file. The oracle's source is copied in between marker lines with its SHA-256. At load time the plugin re-hashes each block and runs it only on a match.
 5. Self-test the plugin on the source captures and report `proven` only when the plugin's own `Proven` column says so on every verify target.
 
-Design rule: the anchor only proposes candidates, and the oracle alone decides `Proven`. Locator kinds are `anchor_regex`, an `entropy` fallback, and `pointer_path` (chains from a module global, a static-data value or a thread stack frame to the key, see [Pointer paths](../docs/vol3/POINTER_PATHS.md#the-oracle-inside-every-synthesized-plugin)). Generated plugins stay under a 262,144-byte source cap. Each plugin carries only the crypto primitives its oracles use.
+Design rule: the anchor only proposes candidates, and the oracle alone decides `Proven`. Locator kinds are `anchor_regex`, an `entropy` fallback, and `pointer_path` (chains from a module global, a static-data value or a thread stack frame to the key, see [Pointer paths](https://memoryslice.github.io/MemDiver/vol3/POINTER_PATHS.html#the-oracle-inside-every-synthesized-plugin)). Generated plugins stay under a 262,144-byte source cap. Each plugin carries only the crypto primitives its oracles use.
 
 Oracle kinds available to synthesis:
 
@@ -572,7 +589,7 @@ Discovery
 
 Use `vol -p vol3plugins -f samples/ssh_libssh_client.msl memdiver.keyscan` to scan one slice with stock Volatility. It verifies five keys on the libssh slice and two on the wolfSSH slice. `memdiver.discover` (`-f a.msl --peer b.msl ...`, needs MemDiver) always runs both sources, the differential and the key scan, and names the proving source per row.
 
-Recipe format, locators, the anchor guards and the inlined-oracle contract are described in [docs/vol3/SYNTHESIS.md](../docs/vol3/SYNTHESIS.md).
+Recipe format, locators, the anchor guards and the inlined-oracle contract are described in [docs/vol3/SYNTHESIS.md](https://memoryslice.github.io/MemDiver/vol3/SYNTHESIS.html).
 
 ## Validation
 
@@ -582,7 +599,7 @@ Choose the guide that fits your evidence and the result you want to check.
 |---|---|---|
 | [First run](../samples/README.md#blind-key-recovery) | Two process captures and encrypted samples in the repository | Find a gocryptfs key, authenticate a file block, and run a generated plugin. |
 | [Worked validation examples](VALIDATION.md#choose-an-example) | Selected reference images, process captures, and encrypted evidence | Reproduce the commands. Compare the output with the guest records, file hashes, or packet authentication results. Test a generated plugin on a separate process or capture. |
-| [Recorded validation results](../docs/vol3/VALIDATION.md#latest-validation) | Full corpus and documented controls | Check the recorded coverage for Volatility 3 versions 2.27.0 and 2.28.2, including bare Volatility. |
+| [Recorded validation results](https://memoryslice.github.io/MemDiver/vol3/VALIDATION.html#latest-validation) | Full corpus and documented controls | Check the recorded coverage for Volatility 3 versions 2.27.0 and 2.28.2, including bare Volatility. |
 
 For a worked example, download its required files from the [Linux dataset](https://doi.org/10.5281/zenodo.24723019) or the [Windows dataset](https://doi.org/10.5281/zenodo.24726133). See the [file inventory](VALIDATION.md#sample-artifacts) for names, sizes, and the examples that use each file.
 
@@ -591,7 +608,7 @@ For a worked example, download its required files from the [Linux dataset](https
 - Stock Volatility 3 has no AArch64 Linux layer, so AArch64 kernel images are not supported. The page-cache proof (O3) for dm-crypt does not apply there either.
 - `memdiver.gocryptfs.GocryptfsKeys` returns 0 rows on the bundled gocryptfs slices. They hold only the Go heap, and the plugin needs the binary's pclntab in captured memory (warning: `no Go pcHeader`). On the samples, only the synthesized plugin demonstrates gocryptfs.
 - gocryptfs AES-SIV vaults are not supported by `memdiver.gocryptfs.GocryptfsKeys`. Their keys stay `unverified`.
-- `memdiver pipeline run` emits a self-proving plugin only with a first-party format oracle (`--oracle-kind`) and at least two dumps that hold a key (see [How many dumps you need](../docs/vol3/POINTER_PATHS.md#how-many-dumps-you-need)). Otherwise it emits the oracle-less anchor plugin, whose rows are `unverified`.
+- `memdiver pipeline run` emits a self-proving plugin only with a first-party format oracle (`--oracle-kind`) and at least two dumps that hold a key (see [How many dumps you need](https://memoryslice.github.io/MemDiver/vol3/POINTER_PATHS.html#how-many-dumps-you-need)). Otherwise it emits the oracle-less anchor plugin, whose rows are `unverified`.
 - `memdiver vol3 discover --source keyscan` proves live AES key schedules of unknown role. On the gocryptfs samples these are not the vault master key.
 - WireGuard transport keys are proven only when a data message sealed with them is still in memory. Without such residue they stay `unverified`. Absence is not evidence against the key. The kernel preshared key is reported as `PSK:bound-to-proven-peer`, not oracle-proven.
 - `linux.wireguard` has no no-symbols mode. `linux.dmcrypt --nosymbols` proves only LUKS keys whose header is resident. VeraCrypt and plain dm-crypt keys stay `unverified:nosymbols`.
@@ -626,4 +643,4 @@ For a worked example, download its required files from the [Linux dataset](https
 3. T. Ylonen, C. Lonvick. "The Secure Shell (SSH) Transport Layer Protocol." RFC 4253, 2006. https://www.rfc-editor.org/rfc/rfc4253
 4. J. A. Donenfeld. "WireGuard: Next Generation Kernel Network Tunnel." NDSS 2017. https://www.wireguard.com/papers/wireguard.pdf
 5. gocryptfs. https://github.com/rfjakob/gocryptfs
-6. MemDiver documentation: [USAGE](../docs/vol3/USAGE.md), [TECHNICAL_DETAILS](../docs/vol3/TECHNICAL_DETAILS.md), [SYNTHESIS](../docs/vol3/SYNTHESIS.md), [SIBLINGS](../docs/vol3/SIBLINGS.md), [MSL_LAYER](../docs/vol3/MSL_LAYER.md), [COMPATIBILITY](../docs/vol3/COMPATIBILITY.md), [VALIDATION](../docs/vol3/VALIDATION.md), [Volatility 3 inside MemDiver](../docs/user_guide/vol3.md), [Web UI tour](../docs/user_guide/web_ui_tour.md).
+6. MemDiver documentation: [USAGE](https://memoryslice.github.io/MemDiver/vol3/USAGE.html), [TECHNICAL_DETAILS](https://memoryslice.github.io/MemDiver/vol3/TECHNICAL_DETAILS.html), [SYNTHESIS](https://memoryslice.github.io/MemDiver/vol3/SYNTHESIS.html), [SIBLINGS](https://memoryslice.github.io/MemDiver/vol3/SIBLINGS.html), [MSL_LAYER](https://memoryslice.github.io/MemDiver/vol3/MSL_LAYER.html), [COMPATIBILITY](https://memoryslice.github.io/MemDiver/vol3/COMPATIBILITY.html), [VALIDATION](https://memoryslice.github.io/MemDiver/vol3/VALIDATION.html), [Volatility 3 inside MemDiver](https://memoryslice.github.io/MemDiver/user_guide/vol3.html), [Web UI tour](https://memoryslice.github.io/MemDiver/user_guide/web_ui_tour.html).

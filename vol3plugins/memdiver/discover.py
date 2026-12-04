@@ -53,6 +53,7 @@ path and the ISF are taken from this Volatility run, as ``memdiver.sibling_diff`
 
 Import rule of this directory: standard library, ``volatility3`` and sibling modules only.
 """
+import json
 import logging
 import os
 import shutil
@@ -63,7 +64,7 @@ from volatility3.framework import exceptions, interfaces, renderers
 from volatility3.framework.configuration import requirements
 from volatility3.framework.renderers import format_hints
 
-from . import extract, process_scope
+from . import cli_epilogue, discover_report, extract, process_scope
 from .sibling_diff import Refusal, image_location, isf_location, selections
 
 vollog = logging.getLogger(__name__)
@@ -290,6 +291,12 @@ class Discover(interfaces.plugins.PluginInterface):
                 name="hold_out", optional=True,
                 description="Member that proves the plugin without teaching it: a process PID "
                             "(image), or the 0-based dump index / the dump's PID (.msl peers)"),
+            requirements.BooleanRequirement(
+                name="details", optional=True, default=False,
+                description="Append fingerprinted observations, slot definitions, coverage and held-out checks"),
+            requirements.StringRequirement(
+                name="json", optional=True,
+                description="Also write the structured discovery rows to FILE in the -o directory"),
         ]
 
     # -- inputs
@@ -333,7 +340,7 @@ class Discover(interfaces.plugins.PluginInterface):
             if self.config.get(option, None) is not None:
                 kwargs[name] = self.config[option]
         if self.config.get("synthesize_dir", None):
-            kwargs.update(synthesize=True, synth_name=self._synth_name())
+            kwargs.update(synthesize=True, synth_name=self._synth_name(), report_synthesis_failure=True)
         return kwargs
 
     def _synth_name(self) -> str:
@@ -405,44 +412,76 @@ class Discover(interfaces.plugins.PluginInterface):
 
     # -- run
 
-    def _rows(self) -> List[Tuple]:
+    def _groups(self):
+        """Yield each producer payload with its final write or refusal row."""
         self._slices: Dict[str, Tuple[int, str]] = {}
         try:
             from memdiver.app.tools_discover import discover_keys_result
             from memdiver.core.service_errors import CapabilityError
         except ImportError as err:
-            raise Refusal(MEMDIVER_MISSING, "MemDiver is not installed (%s): pip install "
-                                            "memdiver" % err)
+            yield None, refusal_row(MEMDIVER_MISSING, "MemDiver is not installed (%s): "
+                                    "pip install memdiver" % err)
+            return
         try:
             calls = self._calls()
             self._check_synthesis(calls)
-            rows: List[Tuple] = []
             for call in calls:
                 try:
                     payload = label_slice_members(
-                    discover_keys_result(on_progress=_log_progress, **call).payload,
-                    self._slices)
+                        discover_keys_result(on_progress=_log_progress, **call).payload,
+                        self._slices)
                 except CapabilityError as err:
-                    rows.append(refusal_row(getattr(err, "code", None) or "capability_error",
-                                            str(err), call.get("comm") or "-"))
+                    yield None, refusal_row(getattr(err, "code", None) or "capability_error",
+                                            str(err), call.get("comm") or "-")
                     continue
                 log_warnings(payload)
-                rows += payload_rows(payload)
+                write = None
                 if call.get("synthesize"):
-                    rows.append(synthesis_row(payload, self.config["synthesize_dir"],
-                                              self._synth_name()))
-            return rows
+                    write = synthesis_row(payload, self.config["synthesize_dir"], self._synth_name())
+                yield payload, write
+        except Refusal as refusal:
+            yield None, refusal_row(refusal.code, refusal.detail)
         finally:
             self._drop_scratch()
 
+    def _write_json(self, filename, rows):
+        if os.path.basename(filename) != filename or filename in (".", ".."):
+            raise ValueError("--json takes a filename in the -o directory")
+        columns = [name for name, _ in COLUMNS]
+        records = [dict(zip(columns, row), __children=[]) for row in rows]
+        with self.open(filename) as handle:
+            handle.write(json.dumps(records, indent=2, sort_keys=True).encode("utf-8") + b"\n")
+        return handle.preferred_filename
+
     def run(self):
-        try:
-            rows = self._rows()
-        except Refusal as refusal:
-            rows = [refusal_row(refusal.code, refusal.detail)]
+        human = cli_epilogue.text_output_wanted() and not cli_epilogue.flat_columns_requested()
+        rows, summaries, details = [], [], []
+        for payload, write in self._groups():
+            if payload is None:
+                rows.append(write)
+                summaries.extend(discover_report.refused(write))
+                continue
+            rows.extend(payload_rows(payload))
+            if write:
+                rows.append(write)
+            if human:
+                summary, extra = discover_report.group_report(
+                    _group_label(payload), payload, write, self.config.get("details", False))
+                summaries.extend(summary)
+                details.extend(extra)
+        filename = self.config.get("json", None)
+        if filename:
+            try:
+                summaries.append("JSON written: %s" % self._write_json(filename, rows))
+            except (OSError, ValueError) as err:
+                row = refusal_row("json_write_failed", str(err))
+                rows.append(row)
+                summaries.append("JSON export failed: %s" % err)
         for row in rows:
             if row[0] == "refused":
                 vollog.error("%s refused (%s): %s", PLUGIN, row[1], row[-1])
+        if human:
+            return renderers.TreeGrid([(PLUGIN, str)], ((0, (line,)) for line in summaries + details))
         return renderers.TreeGrid(COLUMNS, ((0, row) for row in rows))
 
 

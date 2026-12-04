@@ -739,6 +739,10 @@ def _proof_row(chain: Chain, window: Window, result: MemoryVerdict) -> Dict[str,
            "role": "%s@r%d+%d/%d" % (chain.label, window.rank, window.offset, window.length),
            "key_id": key_id(window.key), "entropy": round(entropy, 3),
            "low_entropy": entropy < LOW_ENTROPY_BITS, "_key": window.key}
+    if chain.kind == DERIVED_STATE:
+        hits = result.verdict.derived.get("hits")
+        if isinstance(hits, dict):
+            row["state_hits"] = sum(hits.values())
     role = result.verdict.derived.get("role") if chain.kind == PACKET_RESIDUE else None
     if role is not None:  # additive: ssh modes A / C name the role; mode P, wireguard do not
         row[VERDICT_ROLE] = str(role)

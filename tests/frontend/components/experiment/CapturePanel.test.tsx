@@ -100,9 +100,9 @@ it("warns when capture tools are missing and preserves the form", async () => {
   )));
   render(<CapturePanel />);
   fillAndSubmit();
-  expect(await screen.findByRole("dialog", { name: "Capture tools required" })).toBeInTheDocument();
-  expect(screen.getByText("python -m pip install 'memdiver[capture]'")).toBeInTheDocument();
+  const warning = await screen.findByRole("dialog", { name: "Capture tools required" });
   fireEvent.keyDown(document, { key: "Escape" });
   expect(screen.queryByTestId("capture-install-warning")).not.toBeInTheDocument();
   expect(screen.getByTestId("capture-target")).toHaveValue("com.example.app");
+  expect(warning).toHaveTextContent("python -m pip install 'memdiver[capture]'");
 });

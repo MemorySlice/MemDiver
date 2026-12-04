@@ -3,6 +3,7 @@
 Use a synthetic Volatility context and discovery result.
 The acquired-image runs are documented in the J6 report.
 """
+import json
 import os
 import subprocess
 import sys
@@ -265,6 +266,84 @@ def test_synthesis_refusal_from_the_producer_is_the_plugin_row(env):
 def test_synthesize_dir_needs_one_group(env):
     (row,) = _rows(env, comm=["dropbear", "sshd"], synthesize_dir=str(env.tmp / "out"))
     assert list(row[:2]) == ["refused", "synthesize_needs_one_group"] and not env.calls
+
+
+def test_terminal_details_and_export_share_the_producer_call(env, monkeypatch):
+    from volatility3.cli import CommandLine
+
+    cli = CommandLine()
+    cli.output_dir = str(env.tmp)
+    monkeypatch.setattr(_Plugin, "_file_handler", cli.file_handler_class_factory(), raising=False)
+    monkeypatch.setattr(DI.cli_epilogue, "text_output_wanted", lambda: True)
+    env.payload = _payload()
+    slot = env.payload["key_slots"][0]
+    slot.update(rank=17, offset=0, length=32, key_kind="enc", label="enc_1",
+                agreed=True, pids=[11642, 11653], distinct_keys=2)
+    for member in env.payload["members"]:
+        key = member["proven"][0]
+        # A second proof site still describes one observation at this VA.
+        key.update(regions=[{"rank": 3, "offset": 0}, {"rank": 17, "offset": 0}])
+        member["keyscan"] = {"bytes_scanned": 25, "bytes_total": 100, "complete": False}
+    env.payload["members"][0]["proven"][0]["state_hits"] = 2
+    env.payload["differential"]["alignment"] = {
+        "method": "module_relative", "n_sources": 2, "bytes_compared": 25, "bytes_discarded": 30}
+    (env.tmp / "rows.json").write_text("existing")
+    report = "\n".join(row[0] for row in _rows(env, comm=["dropbear"], details=True, json="rows.json"))
+    assert len(env.calls) == 1
+    assert "Result: RECOVERED / PARTIAL COVERAGE" in report
+    assert report.index("Synthesis") < report.index("Key observations")
+    assert "2 observations in 1 matched slot" in report and "Not requested" in report
+    assert "50 / 80 bytes (62.5%)" in report and "50 / 200 bytes (25.0%)" in report
+    assert "state hits=2" in report and "state hits=unavailable" in report
+    assert "00010203" not in report and "ab12cd34" in report
+    assert "JSON written: rows-1.json" in report
+    records = json.loads((env.tmp / "rows-1.json").read_text())
+    assert [r["Row"] for r in records] == ["key", "key", "verdict"]
+    assert all(r["__children"] == [] for r in records)
+
+
+def test_held_out_status_requires_target_and_label_evidence(env, monkeypatch):
+    monkeypatch.setattr(DI.cli_epilogue, "text_output_wanted", lambda: True)
+    directory = env.tmp / "written"
+    synth = _synthesis(_emitted(env))
+    env.payload = _payload(synthesis=synth)
+    synth["result"]["verdicts"] = [{"held_out": False, "proven": True}]
+    report = "\n".join(row[0] for row in _rows(env, comm=["dropbear"], synthesize_dir=str(directory)))
+    assert "PARTIAL SYNTHESIS" in report
+    assert "Held-out verification (11653): unavailable" in report
+    assert f"Plugin written: {directory / (DI.DEFAULT_SYNTH_NAME + '.py')}" in report
+    prior_calls = len(env.calls)
+    refused = _rows(env, comm=["dropbear"], synthesize_dir=str(directory))
+    assert "REFUSED (output_exists)" in refused[0][0] and len(env.calls) == prior_calls
+
+    _emitted(env)
+    synth["result"]["verdicts"].append({
+        "held_out": True, "proven": True,
+        "labels": {"enc_1": {"proven": True, "hits": 2}, "mac_1": {"proven": False, "hits": 0}}})
+    report = "\n".join(row[0] for row in _rows(env, comm=["dropbear"], details=True,
+                                               synthesize_dir=str(env.tmp / "partial")))
+    assert "Held-out verification (11653): FAIL" in report
+    assert "enc_1: PASS  hits=2" in report and "mac_1: FAIL  hits=0" in report
+
+
+def test_terminal_counts_groups_independently_and_keeps_all_summaries_first(env, monkeypatch):
+    from memdiver.app import tools_discover
+
+    def produce(comm, **kwargs):
+        payload = _payload(comm=comm)
+        if comm == "second":
+            payload["members"][1]["proven"] = []
+        return SimpleNamespace(payload=payload)
+
+    monkeypatch.setattr(tools_discover, "discover_keys_result", produce)
+    monkeypatch.setattr(DI.cli_epilogue, "text_output_wanted", lambda: True)
+    report = "\n".join(row[0] for row in _rows(env, comm=["first", "second"], details=True))
+    assert "Discovery (first:0)\n  2 key observations" in report
+    assert "Discovery (second:0)\n  1 key observation" in report
+    assert "Result: PARTIAL RECOVERY" in report
+    assert report.index("Discovery (second:0)") < report.index("Details (first:0)")
+    monkeypatch.setattr(DI.cli_epilogue, "flat_columns_requested", lambda: True)
+    assert [r[0] for r in _rows(env, comm=["second"], details=True)] == ["key", "verdict"]
 
 
 # --- import rule --------------------------------------------------------------------------

@@ -23,6 +23,8 @@ MemDiver installed (`pip install memdiver`). MemDiver is imported only inside `r
 | `--group N` | index of the sibling group when the selection has several |
 | `--include-parent` | also compare the listener and intermediate processes |
 | `--peer PATH [PATH ...]` | peer `.msl` slices of the `-f` slice. Space-separated after ONE `--peer`, because Volatility keeps only the last of a repeated list option |
+| `--details` | append fingerprinted observations, slot definitions, coverage calculations and held-out verification to the terminal summary |
+| `--json FILE` | also write the structured discovery rows under Volatility’s `-o` directory |
 | `--residue` | also use the packet-residue oracle |
 | `--top N` | ranked regions swept (default 1000) |
 | `--budget SECONDS` | per member (default 120, `<= 0` unlimited) |
@@ -40,6 +42,12 @@ vol -p "$P" -f ubuntu.lime -s symbols memdiver.discover --comm dropbear --residu
 ```
 
 Measured 2026-11-20 on capture v2b, the Dropbear group (4 forked sessions), with `--comm dropbear --residue`. The verdict was `recovered` with 16 key rows across the 4 members. Derived-state `aes` on the word-swapped schedule found the encryption keys. Packet residue found the MAC keys. The result was identical under Volatility 2.27.0 and 2.28.2, 107 s each. With `--synthesize-dir` the run wrote a plugin (247 KB) and proved it on the held-out session (418 s).
+
+## Terminal and structured output
+
+The default renderer summarizes each group's discovery, member counts, synthesis outcome and diagnostics. A successful write includes the plugin path. The detailed view identifies observations by the first 16 hexadecimal digits of SHA-256 over the stored bytes. A role label identifies a slot. Assigning a protocol direction takes independent session evidence.
+
+Use `-o out` before the plugin name and `--json discovery.json` after it to save the structured rows during the same run. Volatility's `-r json` renderer writes those rows to stdout. Library callers, column filters and other renderers also receive the flat table.
 
 ## Output Columns (Table Format)
 

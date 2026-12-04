@@ -4,7 +4,7 @@
  * The caller supplies the body, footer, and optional initial focus.
  */
 
-import { useCallback, useEffect, useEffectEvent, useId, useRef } from "react";
+import { useCallback, useEffectEvent, useId, useLayoutEffect, useRef } from "react";
 import { useTranslation } from "react-i18next";
 import { SessionIcon } from "./SessionIcon";
 
@@ -59,7 +59,7 @@ export function Modal({
   const focusInitial = useEffectEvent(() => {
     (initialFocusRef?.current ?? closeRef.current)?.focus();
   });
-  useEffect(() => {
+  useLayoutEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
     focusInitial();
     return () => previous?.focus?.();
@@ -68,14 +68,19 @@ export function Modal({
   // Escape closes from anywhere, not just from inside the dialog subtree: a
   // click on the backdrop moves focus to <body>, and someone who lands there
   // still expects Escape to work.
-  useEffect(() => {
+  const closeFromEscape = useEffectEvent(onClose);
+  useLayoutEffect(() => {
     const onEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
       const topmost = Array.from(document.querySelectorAll('[aria-modal="true"]')).at(-1);
-      if (event.key === "Escape" && topmost === dialogRef.current) onClose();
+      if (topmost === dialogRef.current) {
+        event.preventDefault();
+        closeFromEscape();
+      }
     };
     document.addEventListener("keydown", onEscape);
     return () => document.removeEventListener("keydown", onEscape);
-  }, [onClose]);
+  }, []);
 
   const handleKeyDown = useCallback(
     (event: React.KeyboardEvent<HTMLDivElement>) => {

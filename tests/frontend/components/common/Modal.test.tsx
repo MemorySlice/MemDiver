@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { describe, it, expect, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 // See the comment in `ErrorBoundary.test.tsx` -- needed so `tsc -b` sees
@@ -93,6 +93,44 @@ describe("Modal", () => {
 
     fireEvent.click(screen.getByTestId("modal-overlay"));
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("handles Escape at layout commit and calls the current close handler", () => {
+    function Harness({ onClose }: { onClose: () => void }) {
+      useLayoutEffect(() => {
+        document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+      }, [onClose]);
+      return <Modal title="Warning" onClose={onClose}>body</Modal>;
+    }
+    const first = vi.fn();
+    const second = vi.fn();
+    const view = render(<Harness onClose={first} />);
+    expect(first).toHaveBeenCalledTimes(1);
+    view.rerender(<Harness onClose={second} />);
+    expect(first).toHaveBeenCalledTimes(1);
+    expect(second).toHaveBeenCalledTimes(1);
+  });
+
+  it("dismisses only the top dialog and restores focus inside the first", () => {
+    function Harness() {
+      const [warning, setWarning] = useState(false);
+      return <>
+        <Modal title="Capture" onClose={closeCapture}>
+          <button onClick={() => setWarning(true)}>Submit</button>
+        </Modal>
+        {warning && <Modal title="Warning" onClose={() => setWarning(false)}>body</Modal>}
+      </>;
+    }
+    const closeCapture = vi.fn();
+    render(<Harness />);
+    const opener = screen.getByRole("button", { name: "Submit" });
+    opener.focus();
+    fireEvent.click(opener);
+    expect(screen.getAllByRole("dialog")).toHaveLength(2);
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
+    expect(closeCapture).not.toHaveBeenCalled();
+    expect(opener).toHaveFocus();
   });
 
   it("ignores the backdrop when the choice must be deliberate", () => {
