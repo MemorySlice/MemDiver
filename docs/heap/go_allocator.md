@@ -1,8 +1,11 @@
 # Go runtime allocator
 
 MemDiver parses the heap of a 64-bit Go process from the dump alone, without
-symbols. It finds the arenas, the spans and the object slots, and gives each slot an
-allocation state. It also reads the Go runtime metadata to name and rank the slots.
+symbols. Go organizes its heap into fixed-size regions called *arenas*. To
+allocate objects, the runtime groups consecutive pages into *spans* and divides
+each span into object slots. MemDiver identifies these structures in the dump
+and determines the allocation state of each slot. It also reads the Go runtime
+metadata to name and rank the slots.
 The `go_heap` heap method uses this parse to compare heap slots, not addresses,
 across dumps of separately started Go processes. Live and freed slots both take
 part.
@@ -1027,7 +1030,7 @@ again:
 | Anchor labels that won conflicts lost the master key at N = 20. | Go 1.22.1 dataset |
 | The **itab route on the library side** (`interface_values`, not the vol3 plugin) found the module in 20/20 dumps. 25 % of live slots were named and 91 % were reachable (90–96 % for each dump). It found exactly one live hit for each cipher in each dump, with the derived key of that dump: **20/20, no false hits**. | 20 Go 1.22.1 dumps |
 | wireguard-go: the module was found in 140/140 dumps. 866 key copies that previously had no span are now in `freed_span` (806) or `stale_entry` (60) page runs. | Go 1.25 arm64 |
-| On 5 of 20 gocryptfs dumps, the vote did not find the second arena table. The `mheap_.arenas` recovery finds it. | Go 1.22.1 dataset |
+| On 5 of 20 gocryptfs dumps, the vote did not find the page-to-span table for the second arena. The `mheap_.arenas` recovery finds it. | Go 1.22.1 dataset |
 
 The `go_heap` and positional numbers are results of the full method (span
 pairing, anchors and fallback together). They do not measure span pairing alone.

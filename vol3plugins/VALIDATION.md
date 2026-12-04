@@ -50,9 +50,13 @@ The Windows examples have no acquisition-time keylog. Their reference fingerprin
 
 An oracle is a candidate-checking routine. Its `proven` label means that its named check succeeded. Authentication of ciphertext, agreement with a digest, and consistency with a stored key schedule support different conclusions. A key schedule alone does not establish a connection identity or continued use of the key.
 
-**Units matter.** A row may be one memory copy of a key. A key slot is a role within a session, such as the client-to-server encryption key. The same key bytes may also occur at both peers. Rows, distinct key values, slots, sessions, and packets are counted separately below. The tables often show `key_id`: the first 16 hexadecimal digits of SHA-256, not the key bytes. Output is shortened where `...` appears.
+The examples give separate counts for rows, distinct key values, key slots, sessions, and packets. A row can represent one copy of a key in memory. Both peers can have a copy of the same key. A key slot identifies the function of a key in a session. For example, one slot holds the key that encrypts data from the client to the server.
 
-**Learning and evaluation are also distinct.** A self-test uses inputs that contributed to learning. A held-out process or capture is excluded from learning the locators. A transfer test applies the same generated plugin to a separate capture. Discovery can inspect all selected processes or captures. The held-out input supplies no examples for locator learning. Known-key synthesis accepts learner keys, while the blind-discovery examples do not receive known keys.
+In the tables, `key_id` shows the first 16 hexadecimal digits of the SHA-256 hash of the key bytes. Three dots (`...`) show where an example omits part of the output.
+
+A self-test uses inputs that MemDiver used to learn the locators. A held-out test uses a process or capture that supplied no examples for locator learning. Before locator learning, discovery can examine all selected inputs, including the held-out input. A transfer test uses the same generated plugin on a separate capture.
+
+Known-key synthesis accepts known keys for the inputs that MemDiver uses to learn the locators. The blind-discovery examples start without known keys.
 
 ## Before running a full-image example
 
@@ -62,7 +66,7 @@ In an activated Python 3.11-or-later virtual environment install memdiver:
 
 ```bash
 python -m pip install -e "memdiver[image]"
-# or clone it with at least tag:
+# or clone it with at least the following version: https://github.com/MemorySlice/MemDiver/releases/tag/v1.3.5
 python -m pip install -e ".[image]"
 vol -p "$(memdiver vol3 plugin-dir)" -h
 ```
