@@ -175,7 +175,7 @@ class BtfLayouts(interfaces.plugins.PluginInterface):
                 architectures=["Intel32", "Intel64", "AArch64"]),
             requirements.StringRequirement(
                 name="module", optional=True, default="wireguard",
-                description="Kernel module whose BTF to read (vmlinux = the base BTF)"),
+                description="Kernel module whose BTF to read (default: wireguard, vmlinux = the base BTF)"),
             requirements.ListRequirement(
                 name="struct", element_type=str, optional=True,
                 description="Struct names (default: the plugin set for wireguard/dm_crypt/dm_mod)"),

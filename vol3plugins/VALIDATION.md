@@ -224,9 +224,8 @@ d887521869f18d6159abd93a50ea8642 SHARED_SECRET 5b364cccb5e57d76b1fa901d6fa053247
 Extract the packet capture in the same working directory. Use the first command for the downloaded archive or the second for an unpacked tar:
 
 ```bash
-tar -xJf "$corpus/$stem.traffic.tar.xz" ./ssh_lo.pcap
-# If you already unpacked the tar:
-# tar -xf "$corpus/$stem.traffic.tar" ./ssh_lo.pcap
+tar -xf "$corpus/$stem.traffic.tar.xz" ./ssh_lo.pcap
+
 ```
 
 Opening `ssh_lo.pcap` without keys shows the key exchange in clear and every later packet as an encrypted payload. Figure 1 shows the libssh connection (TCP stream 2).
@@ -395,8 +394,10 @@ REMOTE_STATIC_PUBLIC_KEY = <b64>
 Extract the capture from the v2g traffic archive.
 
 ```bash
-tar -xf ubuntu-24.04-secrets-x86-4level-v2g-wggo-traffic_6.8.0-136-generic.traffic.tar.xz ./wggo_gtgvA.pcap
-```
+tar -xJf ubuntu-24.04-secrets-x86-4level-v2g-wggo-traffic_6.8.0-136-generic.traffic.tar.xz ./wggo_gtgvA.pcap
+# Alternatively, if you already decompressed the .xz file into a .tar file:
+# tar -xf ubuntu-24.04-secrets-x86-4level-v2g-wggo-traffic_6.8.0-136-generic.traffic.tar ./wggo_gtgvA.pcap
+ ```
 
 Open `wggo_gtgvA.pcap` in Wireshark. Before key import, the static key and timestamp are encrypted in each of the seven handshake initiations. All 1661 transport payloads are also encrypted (Figure 6).
 
@@ -516,6 +517,7 @@ gt_veracrypt: 0 130560 crypt aes-xts-plain64 <d9c158feff10f3b2> 256 7:2 256
 
 The table maps 130560 sectors on loop device 7:2. The IV offset and the data offset are each 256 sectors. The 128 KiB header and 128 KiB backup header lie outside the mapped data area.
 
+
 ### Running the Plugin
 
 ```bash
@@ -594,10 +596,15 @@ Use the directory that contains the v2b archive and the plugin's `out/dmcrypt_dm
 ```bash
 repo=/path/to/MemDiver
 mkdir -p containers
-tar -xf ubuntu-24.04-secrets-x86-4level-v2b_6.8.0-136-generic.containers.tar \
-    -C containers veracrypt.hc samples.sha256
+# Extract the container directly from the xz-compressed archive:
+tar -xJf ubuntu-24.04-secrets-x86-4level-v2b_6.8.0-136-generic.containers.tar.xz -C containers veracrypt.hc samples.sha256
+
+# Alternatively, if you already decompressed the .xz file into a .tar file:
+# tar -xf ubuntu-24.04-secrets-x86-4level-v2b_6.8.0-136-generic.containers.tar -C containers veracrypt.hc samples.sha256
+
 docker build -t memdiver-mount-proof:1 "$repo/tools/vol3_capture/mount_proof"
 ```
+
 
 Run the check in a privileged Linux container with loop devices and device-mapper. The helper replaces the guest's backing device number with the loop device number for this run. The exit handlers release the mount, mapping, and loop device.
 

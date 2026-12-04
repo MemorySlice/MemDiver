@@ -67,7 +67,7 @@ All plugins that recover keys print a proof status next to every key: `proven` o
 | `linux.keyring` | kernel keyring payloads (user, logon, fscrypt v1, cryptsetup, eCryptfs tokens) | [keyring, fscrypt, eCryptfs](plugins/linux_keyring_fscrypt_ecryptfs.md#linuxkeyring) |
 | `linux.fscrypt` | fscrypt v1 master keys and v2 HKDF state | [keyring, fscrypt, eCryptfs](plugins/linux_keyring_fscrypt_ecryptfs.md#linuxfscrypt) |
 | `linux.ecryptfs` | eCryptfs per-file encryption keys (FEK) | [keyring, fscrypt, eCryptfs](plugins/linux_keyring_fscrypt_ecryptfs.md#linuxecryptfs) |
-| `linux.btf_layouts` | module structure layouts from the kernel's in-memory BTF (no keys) | [linux.btf_layouts](plugins/linux_btf_layouts.md) |
+| `linux.btf_layouts` | layouts of selected structs of one kernel module (default `wireguard`) from the kernel's in-memory BTF (no keys) | [linux.btf_layouts](plugins/linux_btf_layouts.md) |
 | `memdiver.ssh` | SSH session keys, IVs and MAC keys of processes | [memdiver.ssh](plugins/memdiver_ssh.md) |
 | `memdiver.wireguard_go` | keys of userspace WireGuard (`wireguard-go` and programs built on it) | [memdiver.wireguard_go](plugins/memdiver_wireguard_go.md) |
 | `memdiver.page_sharing` | page share classes per process, sibling groups, patched code pages (no keys) | [memdiver.page_sharing](plugins/memdiver_page_sharing.md) |

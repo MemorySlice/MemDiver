@@ -84,7 +84,7 @@ The suite includes 22 plugins and two stackers. The tables give selectors you ca
 | `linux.keyring` | Linux | Every key in `key_serial_tree`, decoded payloads, cross-check with `linux.dmcrypt` | No |
 | `linux.fscrypt` | Linux | fscrypt v1 raw keys and v2 HKDF state, checked against inodes | No |
 | `linux.ecryptfs` | Linux | Per-file FEKs and FEKEKs | No |
-| `linux.btf_layouts` | Linux | Module struct offsets from the kernel's in-memory BTF. `--export` writes an `--offsets` file | No |
+| `linux.btf_layouts` | Linux | Struct offsets of one kernel module (default `wireguard`) from the kernel's in-memory BTF. `--export` writes an `--offsets` file | No |
 
 ### memdiver: process plugins
 

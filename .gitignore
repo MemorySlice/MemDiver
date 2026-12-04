@@ -9,6 +9,7 @@ __pycache__/
 *.txt
 *.tsv
 dist/
+containers/
 symbols/
 synth/
 out/
