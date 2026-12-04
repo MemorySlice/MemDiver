@@ -55,16 +55,19 @@ function emitBody(form: RunRequestForm): Pick<PipelineRunRequest, "emit"> {
   const { test_pcaps: testPcaps, ...emit } = form.emit;
   // A heap method's own plugin (Scudo) has one template. Per-dump test captures:
   // only for its pcap run, and only once one is set.
-  // An empty field then leaves its dump untested (``null``).
+  // An empty field then leaves its dump untested (``null``). Dump 1 is the
+  // reference: an empty entry for it means the run's own capture.
   const captures = (testPcaps ?? []).map((path) => path?.trim() || null);
   const heapPlugin = heapMethodEmitsPlugin(form);
-  const sendCaptures = heapPlugin && Boolean(form.pcapPath?.trim())
+  const runCapture = form.pcapPath?.trim() || null;
+  const sendCaptures = heapPlugin && runCapture !== null
     && captures.some((path) => path !== null);
+  const captureOf = (i: number): string | null => captures[i] ?? (i === 0 ? runCapture : null);
   return {
     emit: {
       ...emit,
       template: heapPlugin ? "auto" : emit.template ?? "auto",
-      ...(sendCaptures ? { test_pcaps: form.sourcePaths.map((_path, i) => captures[i] ?? null) } : {}),
+      ...(sendCaptures ? { test_pcaps: form.sourcePaths.map((_path, i) => captureOf(i)) } : {}),
     },
   };
 }

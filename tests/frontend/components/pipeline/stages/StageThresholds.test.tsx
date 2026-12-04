@@ -16,13 +16,15 @@ import { usePipelineStore } from "@/stores/pipeline-store";
  * selected. Omit each field when its option is clear.
  */
 
-const { runPipelineMock } = vi.hoisted(() => ({
+const { runPipelineMock, uploadPcapMock } = vi.hoisted(() => ({
   runPipelineMock: vi.fn(),
+  uploadPcapMock: vi.fn(),
 }));
 
 vi.mock("@/api/pipeline", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/api/pipeline")>()),
   runPipeline: runPipelineMock,
+  uploadPcap: uploadPcapMock,
 }));
 
 const DUMPS = ["/dumps/run-1/gcore.core", "/dumps/run-2/gcore.core"];
@@ -647,20 +649,71 @@ describe("StageThresholds Android Scudo method", () => {
     expect(body.emit).not.toHaveProperty("test_pcaps");
   });
 
-  it("sends one test capture per dump on a pcap run once one is set", async () => {
+  /** Drop *name* on the capture row of dump *index*; the mock answers with *stored*. */
+  async function dropCapture(index: number, name: string, stored: string): Promise<void> {
+    uploadPcapMock.mockResolvedValueOnce({ pcap_path: stored, filename: name, size: 4 });
+    fireEvent.drop(screen.getByTestId(`emit-test-pcap-${index}`), {
+      dataTransfer: { files: [new File(["\xd4\xc3\xb2\xa1"], name)] },
+    });
+    await waitFor(() => expect(screen.getByTestId(`emit-test-pcap-name-${index}`)).toHaveTextContent(name));
+  }
+
+  it("uploads one test capture per dump on a pcap run and sends it once one is set", async () => {
+    uploadPcapMock.mockReset();
     usePipelineStore.getState().updateForm({ pcapPath: "/caps/run-0.pcap", oracleId: null });
     await chooseScudo();
     fireEvent.click(screen.getByTestId("emit-enable"));
     expect(screen.getByTestId("emit-test-pcaps")).toBeInTheDocument();
-    // Typed and cleared again: all empty sends no list (each dump pairs by name).
-    fireEvent.change(screen.getByTestId("emit-test-pcap-0"), { target: { value: "/caps/a.pcap" } });
-    fireEvent.change(screen.getByTestId("emit-test-pcap-0"), { target: { value: "" } });
+    // Dump 1 shows the run's capture; the others pair by name while none is chosen.
+    expect(screen.getByTestId("emit-test-pcap-name-0")).toHaveTextContent("run-0.pcap");
+    expect(screen.getByTestId("emit-test-pcap-name-1")).toHaveTextContent(/same name/);
+
+    // Uploaded and removed again: all empty sends no list (each dump pairs by name).
+    await dropCapture(0, "a.pcap", "/srv/uploads/pcaps/0001.pcap");
+    fireEvent.click(screen.getByTestId("emit-test-pcap-clear-0"));
     expect(usePipelineStore.getState().form.emit?.test_pcaps).toBeNull();
 
-    fireEvent.change(screen.getByTestId("emit-test-pcap-1"), { target: { value: " /caps/b.pcap " } });
+    // The row shows the picked name, not the stored uuid name.
+    await dropCapture(1, "run-2.pcap", "/srv/uploads/pcaps/0002.pcap");
+    expect(uploadPcapMock).toHaveBeenCalledTimes(2);
+    expect(screen.getByTestId("emit-test-pcap-name-1")).not.toHaveTextContent("0002");
     const body = await submit();
     expect(body.pcap_path).toBe("/caps/run-0.pcap");
-    expect(body.emit?.test_pcaps).toEqual([null, "/caps/b.pcap"]);
+    // Dump 1 keeps the run's capture.
+    expect(body.emit?.test_pcaps).toEqual(["/caps/run-0.pcap", "/srv/uploads/pcaps/0002.pcap"]);
+  });
+
+  it("opens the file dialog for a pcap from the capture button", async () => {
+    uploadPcapMock.mockReset();
+    usePipelineStore.getState().updateForm({ pcapPath: "/caps/run-0.pcap", oracleId: null });
+    await chooseScudo();
+    fireEvent.click(screen.getByTestId("emit-enable"));
+    const click = vi.spyOn(HTMLInputElement.prototype, "click").mockImplementation(function (
+      this: HTMLInputElement,
+    ) {
+      expect(this.type).toBe("file");
+      expect(this.accept).toBe(".pcap,.pcapng,.cap");
+    });
+    try {
+      fireEvent.click(screen.getByTestId("emit-test-pcap-pick-1"));
+      expect(click).toHaveBeenCalledTimes(1);
+    } finally {
+      click.mockRestore();
+    }
+  });
+
+  it("shows a failed capture upload on its row and keeps the list empty", async () => {
+    uploadPcapMock.mockReset();
+    uploadPcapMock.mockRejectedValueOnce(new Error("unsupported capture suffix '.txt'"));
+    usePipelineStore.getState().updateForm({ pcapPath: "/caps/run-0.pcap", oracleId: null });
+    await chooseScudo();
+    fireEvent.click(screen.getByTestId("emit-enable"));
+    fireEvent.drop(screen.getByTestId("emit-test-pcap-1"), {
+      dataTransfer: { files: [new File(["x"], "notes.txt")] },
+    });
+    await waitFor(() => expect(screen.getByTestId("emit-test-pcap-error-1"))
+      .toHaveTextContent(/unsupported capture suffix/));
+    expect(usePipelineStore.getState().form.emit?.test_pcaps ?? null).toBeNull();
   });
 
   it("shows no such note on the positional method", async () => {

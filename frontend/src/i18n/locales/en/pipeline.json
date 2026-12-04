@@ -360,7 +360,15 @@
         "emitTemplate": "Plugin template",
         "emitTemplateHelp": "Automatic (the default) writes the proven plugin when the run's oracle and keys allow it, else the anchor plugin with the reason. Anchor always writes the variance-anchor plugin. Proven writes a plugin that carries the run's format oracle and proves the key on every dump, or nothing.",
         "testPcaps": "Capture of each dump (optional)",
-        "testPcapsHelp": "For a pcap run: one capture path per line, in dump order. '-' leaves a dump untested. Empty: each dump uses the capture with the same name (run-3.msl uses run-3.pcap)."
+        "testPcapsHelp": "For a pcap run: choose the capture of each dump. Dump 1 uses the capture from the Oracle step. With no capture chosen, each other dump uses the capture with the same name next to it (run-3.msl uses run-3.pcap). After you choose one capture, a dump without a capture is not tested."
+      },
+      "testPcap": {
+        "choose": "Choose capture…",
+        "change": "Change…",
+        "clear": "Remove this capture",
+        "runCapture": "Capture from the Oracle step: {{name}}",
+        "sameName": "Capture with the same name, if there is one",
+        "untested": "No capture: not tested"
       },
       "chainSweep": " → sweep",
       "chainEmit": " → emit",

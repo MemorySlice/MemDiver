@@ -355,7 +355,8 @@ block is `missing`, because run 3 has no `s8` block.
 3. Add two or more `.msl` dumps. Dump 1 is the reference.
 4. Set **Allocator** to **Detect on dump 1 and require Scudo** or **Force Scudo (skip detection)**.
 5. Give an oracle or a capture that belongs to the run of dump 1.
-6. Start the run.
+6. Optional: select **Emit a Volatility 3 plugin from the best hit**. On a run with a capture, choose the capture of each dump with **Choose capture…**.
+7. Start the run.
 
 The **Scudo chunk verdicts** table shows the verdict funnel. The region
 filter that you select when you open a dump does not apply to this method.

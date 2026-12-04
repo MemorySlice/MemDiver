@@ -39,7 +39,6 @@ import {
   pipelineMethodOf,
   usePipelineStore,
 } from "@/stores/pipeline-store";
-import { baseName } from "@/utils/path";
 import { imageExtractionEvidence, runRequestFromForm } from "@/stores/pipeline-run-request";
 import { useOracleStore } from "@/stores/oracle-store";
 import type { HeapPolicy } from "@/api/types";
@@ -49,6 +48,7 @@ import { defaultFloorForN } from "@/utils/variance-floor";
 
 import { EXPECTED_KEYS_BY_RECIPE, recipeForOracle, type ExpectedKeysRecipe } from "./recipes";
 import { ScudoMethodPanel } from "./ScudoMethodPanel";
+import { TestPcapPicker } from "./TestPcapPicker";
 
 /** Caption + hover-help bubble shared by every field control below. */
 function FieldLabel({ label, help }: { label: string; help: string }) {
@@ -564,18 +564,12 @@ export function StageThresholds({ onAdvance, runBlocked = false }: Props) {
                   label={t("stages.thresholds.fields.testPcaps")}
                   help={t("stages.thresholds.fields.testPcapsHelp")}
                 />
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-                  {form.sourcePaths.map((path, index) => (
-                    <TextField
-                      key={path}
-                      label={baseName(path)}
-                      help={path}
-                      value={form.emit?.test_pcaps?.[index] ?? ""}
-                      testId={`emit-test-pcap-${index}`}
-                      onChange={(v) => setTestPcap(index, v)}
-                    />
-                  ))}
-                </div>
+                <TestPcapPicker
+                  sourcePaths={form.sourcePaths}
+                  captures={form.emit?.test_pcaps ?? []}
+                  runCapture={form.pcapPath?.trim() ?? ""}
+                  onChange={(index, path) => setTestPcap(index, path ?? "")}
+                />
               </fieldset>
             )}
           </div>

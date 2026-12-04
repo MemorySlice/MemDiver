@@ -289,7 +289,10 @@ After an Android cold boot Scudo has placed every heap chunk somewhere else, so 
 - **Key sizes**: the window sizes brute-force tries, for example `48` for a SHA-384 TLS 1.3 traffic secret. The reduction also cuts the kept blocks down to the windows of these sizes that can hold a new key. This window refinement keeps only windows whose 8-byte words no other run holds and whose entropy is high enough. It is always on in the web UI. It adds a small probability of missing a key: about 1.4e-4 for a 32-byte key and 9e-6 for a 48-byte key. The CLI can turn it off with `search-reduce --no-window-refine`.
 - **Scudo chunk verdicts** replaces the funnel: every chunk of the reference gets one verdict and counts as kept, dropped or *not judged*. A chunk whose signature is absent from another run was never compared, so it is not judged rather than ruled out. Warnings about the scan appear below the table.
 
-The method stops at brute-force. **The Scudo method does not yet support Volatility 3 plugin generation**, because a plugin is built from the per-byte variance around a hit. This method compares whole chunks across runs instead of byte positions. The N-sweep, escalation and Refine need the positional consensus for the same reason. See also [Scudo allocator](../heap/scudo_allocator.md).
+- **Volatility 3 plugin**: *Emit a Volatility 3 plugin from the best hit* writes the [Scudo block plugin](../heap/scudo_allocator.md#volatility-3-plugin). The run then tests the plugin on every dump with the oracle of that dump.
+- **Capture of each dump**: this list shows only on a run with a capture. *Choose capture…* opens the file dialog, and you can also drop a file on the row. The file uploads like the capture on the Oracle step. Dump 1 uses the capture from the Oracle step until you choose another one. With no capture chosen, each other dump uses the capture with the same name next to it. After you choose one capture, a dump without a capture is not tested.
+
+The N-sweep, escalation and Refine need the positional consensus, because this method compares whole chunks across runs instead of byte positions. See also [Scudo allocator](../heap/scudo_allocator.md).
 
 ### Windows heap across processes
 
