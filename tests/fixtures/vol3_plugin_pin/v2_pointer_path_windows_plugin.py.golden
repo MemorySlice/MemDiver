@@ -92,9 +92,9 @@ which is also the only one ``--oracle-sample`` / ``--oracle-param`` change.
 Options: ``--exhaustive`` runs every locator even after the anchor proved a
 key (to count candidates); ``--export`` writes a JSON report via the
 framework's file handler (name: ``--export-path`` or ``<stem>.json``).
-``--oracle-param key=value`` (repeatable) overrides an oracle parameter, e.g.
-``cipher=aes-gcm`` when ``--oracle-sample`` is a raw content file without
-its gocryptfs.conf. The entropy locator warns, with the covered fraction of
+Put all overrides after one ``--oracle-param``. For example, use
+``--oracle-param cipher=aes-gcm`` for a raw content file without its
+gocryptfs.conf. The entropy locator warns, with the covered fraction of
 the layer, whenever its candidate cap stops it early.
 
 Oracle budget
@@ -698,7 +698,7 @@ class MemDiverSynthWindowsPin(interfaces.plugins.PluginInterface):
                 optional=True),
             requirements.ListRequirement(
                 name="oracle_param", element_type=str,
-                description="Oracle parameter override key=value (repeatable)",
+                description="Oracle parameters as key=value pairs after one --oracle-param",
                 optional=True),
             requirements.StringRequirement(
                 name="oracle_budget",

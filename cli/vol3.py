@@ -561,8 +561,15 @@ def _cmd_vol3_synthesize(args: argparse.Namespace) -> int:
     from memdiver.app.tools_pipeline import synthesize_vol3_plugin
     payload = synthesize_vol3_plugin(**_synth_kwargs(args))
     verdicts = payload["verdicts"]
+    prove_paths = {Path(path).expanduser().resolve() for path in args.prove_paths}
+    targets = []
+    for verdict in verdicts:
+        target = verdict["target"]
+        if prove_paths and Path(verdict["dump_path"]).resolve() in prove_paths:
+            target = verdict["name"]
+        targets.append(f"{target}:{verdict['status']}")
     print(f"memdiver: proven={payload['proven']} proven_hits={payload['proven_hits']} "
-          f"targets={[v['target'] + ':' + v['status'] for v in verdicts]}", file=sys.stderr)
+          f"targets={targets}", file=sys.stderr)
     for diagnostic in payload["diagnostics"]:
         print(f"memdiver: {diagnostic.get('message', diagnostic)}", file=sys.stderr)
     emit(args, payload)

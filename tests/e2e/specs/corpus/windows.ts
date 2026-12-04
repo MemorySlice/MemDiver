@@ -93,11 +93,22 @@ export function expectSshRows(rows: Row[], dump: WinDump, scope: string): string
 
 /** A synthesized plugin's rows on the held-out process: exactly its two enc keys, proven, in *scope*
  *  (the gate's `_xos_assert_held_out`). */
-export function expectHeldOutRows(rows: Row[], dump: WinDump, scope: string): string {
+export function expectHeldOutRows(rows: Row[], dump: WinDump, scope: string, labels: string[]): string {
   const { oracle } = winPins();
   const proven = provenRows(rows);
-  const got = proven.map((r) => sha256OfHex(String(r.KeyHex))).sort();
+  const got = [...new Set(proven.map((r) => sha256OfHex(String(r.KeyHex))))].sort();
   expect(got, `held-out pid ${dump.pid}: ${rows.length} rows`).toEqual([dump.pins["c2s/key"], dump.pins["s2c/key"]].sort());
-  for (const r of proven) expect([r.Proven, r.Scope]).toEqual([oracle, scope]);
+  for (const r of rows) expect(r.Scope).toBe(scope);
+  const observations = new Set<string>();
+  for (const r of proven) {
+    expect(r.Proven).toBe(oracle);
+    const paths = String(r.Detail).split("; ").filter((field) => field.startsWith("path "));
+    expect(paths.length).toBeLessThanOrEqual(1);
+    const label = paths[0]?.slice(5);
+    if (label !== undefined) expect(labels).toContain(label);
+    const observation = JSON.stringify([r.KeyOffset, sha256OfHex(String(r.KeyHex)), label]);
+    expect(observations.has(observation), `duplicate observation at ${r.KeyOffset}`).toBe(false);
+    observations.add(observation);
+  }
   return got.map((s) => s.slice(0, 16)).join(" ");
 }

@@ -5805,10 +5805,35 @@ def _xos_assert_held_out(rows: list, pins: dict, cipher: str, scope: str) -> Non
     """The plugin proves exactly the held-out dump's two enc keys, by the cipher's memory-only oracle."""
     proven = _xos_proven(rows)
     wanted = {pins[(d, "key")] for d in XOS_DIRECTIONS}
-    assert sorted(_xos_sha(r["KeyHex"]) for r in proven) == sorted(wanted), (
+    assert {_xos_sha(r["KeyHex"]) for r in proven} == wanted, (
         [(_xos_sha(r["KeyHex"])[:8], r["Proven"]) for r in proven], len(rows))
-    assert all(r["Proven"] == XOS_ORACLE[cipher] and r["Scope"] == scope for r in proven), [
-        (r["Proven"], r["Scope"]) for r in proven]
+    assert all(r["Scope"] == scope for r in rows), [r["Scope"] for r in rows]
+    assert all(r["Proven"] == XOS_ORACLE[cipher] for r in proven), [r["Proven"] for r in proven]
+    # Two learned labels can describe the same pointer path. The oracle proves the
+    # value at the address. It does not distinguish the two traffic directions.
+    observations = set()
+    for row in proven:
+        labels = [field[5:] for field in row["Detail"].split("; ") if field.startswith("path ")]
+        assert len(labels) <= 1 and set(labels) <= {"enc_" + d for d in XOS_DIRECTIONS}, labels
+        observation = (row["KeyOffset"], row["KeyHex"], tuple(labels))
+        assert observation not in observations, (row["KeyOffset"], labels)
+        observations.add(observation)
+
+
+def test_xos_held_out_accepts_shared_locators_and_rejects_duplicate_observations():
+    cipher = next(iter(XOS_ORACLE))
+    keys = {"c2s": "11" * 32, "s2c": "22" * 32}
+    pins = {(direction, "key"): _xos_sha(key) for direction, key in keys.items()}
+    rows = [{"KeyOffset": index * 64, "KeyHex": key, "Scope": "msl:9",
+             "Proven": XOS_ORACLE[cipher], "Detail": "via pointer_path; path enc_" + label}
+            for index, key in enumerate(keys.values()) for label in keys]
+    _xos_assert_held_out(rows, pins, cipher, "msl:9")
+    with pytest.raises(AssertionError):
+        _xos_assert_held_out(rows + rows[:1], pins, cipher, "msl:9")
+    for field, value in (("KeyHex", "33" * 32), ("Scope", "msl:10"),
+                         ("Proven", "oracle:other"), ("Detail", "via pointer_path; path mac_1")):
+        with pytest.raises(AssertionError):
+            _xos_assert_held_out([dict(rows[0], **{field: value}), *rows[1:]], pins, cipher, "msl:9")
 
 
 def _xos_held_out_row(claim_id: str, tree: str, case: str, vols, xos, claim) -> tuple:

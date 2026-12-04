@@ -341,7 +341,7 @@ Related options of the plugin (see [Options of a synthesized plugin](plugins/syn
 | Option | Effect |
 |---|---|
 | `--oracle-sample PATH` | replaces the embedded sample with a packed sample, a raw file or a directory |
-| `--oracle-param KEY=VALUE` | overrides an oracle parameter (repeatable) |
+| `--oracle-param KEY=VALUE [KEY=VALUE ...]` | Put all overrides after one `--oracle-param` when you run the plugin with `vol`. |
 | `--oracle-budget SECONDS` | bounds the oracle time per scan target. The default is 120 s, and 0 means no limit |
 
 There is one exception. The pipeline's anchor plugin has no oracle inside, so every row is `unverified`.

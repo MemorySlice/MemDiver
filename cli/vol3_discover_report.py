@@ -17,7 +17,8 @@ def format_report(payload, *, output=None, details=False):
     protocol = (oracle.get("params") or {}).get("protocol")
     kind = oracle.get("kind") or "automatic"
     verification = " ".join(filter(None, [protocol, kind]))
-    proven = sum(len(member.get("proven", ())) for member in members)
+    key_records = [row for member in members for row in member.get("proven", ())
+                   if row.get("schedule_of") is None]
     lines = [
         "memdiver vol3 discover",
         "",
@@ -26,7 +27,7 @@ def format_report(payload, *, output=None, details=False):
         "",
         "Discovery",
         f"  Input captures:      {len(members)}",
-        f"  Proven key records:  {proven}",
+        f"  Proven key records:  {len(key_records)}",
         f"  Verification:        {verification}",
     ]
     synthesis = payload.get("synthesis") or {}
@@ -55,7 +56,7 @@ def format_report(payload, *, output=None, details=False):
             lines.append("  Locator:             value paths")
         elif families:
             lines.append(f"  Locator:             {', '.join(families)}")
-        lengths = sorted({length for member in members for row in member.get("proven", ())
+        lengths = sorted({length for row in key_records
                           if (length := row.get("length")) is not None})
         if lengths:
             lines.append(f"  Proven key lengths:  {', '.join(map(str, lengths))} bytes")

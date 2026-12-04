@@ -50,6 +50,8 @@ Measured on the public captures v2b and v2c (Volatility 2.27.0, warm symbol cach
 
 ## Output Columns (Table Format)
 
+The default terminal report groups the fields for each recovery record on labeled lines. Use `-r json` before the plugin name to get these columns.
+
 `PID`, `Process`, `ShieldVA` (the address of the struct's `shielded_private` member), `KeyType` (for example `ssh-ed25519`, `ecdsa-sha2-nistp256`, `ssh-rsa`), `Size` (bits, or the curve name), `Verdict` (`proven`, `rejected`, `unverified`, plus `summary`, `none`, `written` and `refused`), `Checks` (the checks run, a failed one marked `!`, for example `!struct-pk`), `Fingerprint` (the public key's `SHA256:` fingerprint as `ssh-keygen -l` prints it), `Detail`. There is one row per key.
 
 Each process ends with a `summary` row (bytes read, shield candidates, keys, seconds). Rows never hold private key bytes. Refusal codes (`Verdict` `refused`, `Detail` `<code>: ...`): `no_kernel`, `pid_not_found`, `comm_not_found`, `output_exists`, `export_failed`. Refusals are rows, not tracebacks.

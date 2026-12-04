@@ -31,7 +31,7 @@
 import { expect, test, type Locator, type Page, type Response, type TestInfo } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import { isTaskResult, ticketOf, taskResultPayload } from "../../fixtures/jobs";
@@ -185,15 +185,12 @@ export async function openImageInCase(page: Page, stem: string, caseName: string
   await page.goto("/");
   await dismissFtueIfPresent(page);
   await page.getByRole("button", { name: /New Session/i }).first().click();
-  await page.getByPlaceholder("Enter path to file or directory").fill(corpusPath(stem, ".lime"));
+  await page.getByPlaceholder("Enter path to file or directory").fill(realpathSync(corpusPath(stem, ".lime")));
   await page.getByRole("group", { name: "Treat as" }).getByRole("button", { name: "Memory image" }).click();
   await page.getByRole("button", { name: /^Next$/ }).click();
   await page.getByPlaceholder("/path/to/kernel.json.xz").fill(corpusPath(stem, ".isf.json"));
-  await page.getByRole("button", { name: "Find or build profile" }).click();
-  const profile = page.getByTestId("probe-profile");
-  await waitWithSessionGuard(page, hasText(profile, /^Found /), "the profile probe", 600_000);
-  await expect(profile).toHaveText(/^Found /);
-  await page.getByRole("button", { name: /^Next$/ }).click();
+  // Apply validates the explicit ISF and advances directly to the view step.
+  await page.getByRole("button", { name: "Apply", exact: true }).click();
   // A bare case NAME: the backend puts it under its (e2e) home. A path outside the read roots is a 403.
   await page.getByPlaceholder("optional, default ~/.memdiver/cases/<name>").fill(caseName);
   await page.getByRole("button", { name: /^Open kernel view$/ }).click();
@@ -490,11 +487,17 @@ export async function runPlugin(page: Page, plugin: string, args: readonly strin
   const submitted = page.waitForResponse((r) => r.url().endsWith("/api/vol3/exec-view") && r.request().method() === "POST");
   await form.getByTestId("vol3-exec-view-run").click();
   const run = toPluginRun(plugin, await awaitJobResult(page, submitted, "vol3-exec-view-error"));
-  await expectExecTable(page, run, form);
-  await expect(form.getByTestId("vol3-exec-view-command")).toContainText(plugin);
-  const scopedTo = await form.getByTestId("vol3-exec-view-command").innerText();
-  run.command = scopedTo;
-  run.exportedFiles = await downloadExports(form, run);
+  // The image workspace puts output in the bottom pane. Image-only views show it inline.
+  const output = page.locator("body");
+  await expectExecTable(page, run, output);
+  const details = output.locator("details").filter({ has: page.getByTestId("vol3-exec-view-command") });
+  const opensDetails = await details.count() > 0 && !await details.evaluate((el) => (el as HTMLDetailsElement).open);
+  if (opensDetails) await details.locator("summary").click();
+  const command = output.getByTestId("vol3-exec-view-command");
+  await expect(command).toContainText(plugin);
+  run.command = await command.innerText();
+  run.exportedFiles = await downloadExports(output, run);
+  if (opensDetails) await details.locator("summary").click();
   return run;
 }
 

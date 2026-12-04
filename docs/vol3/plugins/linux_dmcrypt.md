@@ -27,7 +27,7 @@ To save a dmsetup table, add `--export dmsetup` after the plugin name. With
 | `--offsets FILE` | JSON with `crypt_config` (and optional dm core) member offsets (use the offset file supplied with the capture, if available) |
 | `--export {masterkey,dmsetup,json,cryptsetup}` | write raw key files or `dmsetup` lines (both proven keys only), a JSON report, or open scripts |
 | `--export-unverified` | with `--export masterkey` or `dmsetup`, also write keys that are not proven (each `dmsetup` line then follows a `# status: <name> <status> (<oracle>)` comment) |
-| `--verbose` | add `Status`, `Driver`, `Detail`, `O2` and `O3` columns |
+| `--verbose` | include driver and check details for each mapping. Structured output adds the `Status`, `Driver`, `Detail`, `O2`, and `O3` columns |
 | `--btf-method {auto,symbols,both,off}` | module struct offsets from in-memory BTF: `auto`/`symbols` = walk only. `both` = walk plus a physical header scan that must agree. `off` = table or `--offsets` only |
 | `--nosymbols` | do not walk device-mapper: scan physical memory for AES key schedules and Serpent/Twofish contexts, pair them, and prove them against LUKS headers found in memory (see below). Runs with or without a matching ISF |
 | `--nosymbols-max-bytes N` | with `--nosymbols`, scan at most `N` bytes of physical memory (default 0 = all) |

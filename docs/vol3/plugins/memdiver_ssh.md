@@ -9,7 +9,7 @@ Recovers SSH session keys from processes and proves them from memory. It reads t
 | Tier | Meaning | `Proven` |
 |---|---|---|
 | A | The exchange secret `K`, hash `H` and `session_id` are in memory, and at least two RFC 4253 keys derived from them are found in the same memory. Paramiko drops its `K` int at NEWKEYS, so the encoded `K` that its exchange-hash input left resident is tried first | `oracle:ssh-kdf-consistency` |
-| B | OpenSSH `newkeys`/`sshenc` structure is valid and client and sshd agree per direction, but `K` is wiped | AES keys and HMAC-SHA2 keys `oracle:derived-state` (schedule or midstates resident in the process). ChaCha keys `oracle:derived-state` (cached key-stream block of both halves) or `oracle:packet-residue` (a leftover packet). IVs `unverified` |
+| B | The OpenSSH `newkeys` and `sshenc` fields identify a key and its direction. The shared secret K can be absent. | AES keys and HMAC-SHA2 keys `oracle:derived-state` (schedule or midstates resident in the process). ChaCha keys `oracle:derived-state` (cached key-stream block of both halves) or `oracle:packet-residue` (a leftover packet). IVs `unverified` |
 | C | An AES schedule or a ChaCha20 state pair is resident (Dropbear, libssh2) | AES keys `oracle:derived-state`. ChaCha keys `oracle:derived-state` or `oracle:packet-residue`, as for B. A Dropbear server's AES-CTR key in its `key_context` (`ses.keys`) gets its direction and a MAC-key row (proven memory-only, e.g. `oracle:packet-residue`) |
 | C, bound | A process with no `K` of its own (a Paramiko server after NEWKEYS, a Dropbear session) holds a key that another process **of the same run** proves by Tier A. C/D are cipher state (AES schedule, ChaCha20 blocks, or an unbound tier C row). E/F are bytes present, only for a session whose C or D is bound | `peer-bound:<pid>` (the proving process). The row takes that key's letter and direction. It is never a KDF proof in this process |
 
@@ -177,7 +177,7 @@ The `Verification` column of `--details` names the check of each record. It come
 |---|---|---|
 | `KDF match` | Tier A: the key is re-derived from `K`, `H` and `session_id` in the same memory | `oracle:ssh-kdf-consistency` |
 | `Peer KDF (PID n)` | the key equals a key that process `n` of the same run proves by KDF (see Both ends of a connection) | `peer-bound:<pid>` |
-| `Structure` | a Tier B key or MAC key: the OpenSSH structure is valid and both ends agree | a tier B `key` or `mac` row |
+| `Structure` | The fields in the OpenSSH key structure are consistent. A comparison with the peer requires evidence from that peer. | a tier B `key` or `mac` row |
 | `Cipher state` | the key's AES schedule, HMAC midstates or ChaCha20 key-stream block is resident | `oracle:derived-state` |
 | `Packet tag` | a leftover packet's tag verifies under the key | `oracle:packet-residue` |
 | `Unverified` | the material was found, but no check confirmed it, so treat it as a candidate (for example a Tier B IV, which holds the advanced CTR counter) | `unverified` |

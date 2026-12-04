@@ -26,7 +26,7 @@ A `.msl` process slice, or a Linux image plus `--pid` and/or `--comm` and `-s <I
 | `--max-mb N` | read at most N MiB per process |
 | `--max-seconds N` | stop scanning a process after N seconds (default 120, `0` = no limit). An `incomplete` row says how far it got |
 | `--export json` | write the proven keys, with the key in hex, to `--export-file` |
-| `--export-file FILE` | export path (default `keyscan.json`). Never overwritten. An existing file gives a refused row `output_exists` |
+| `--export-file FILE` | Path for `--export json`. A relative path starts in the current working directory. The default is `keyscan.json`. If the file exists, the plugin reports `output_exists`. |
 | `--export-unverified` | also export unverified keys |
 
 ## Examples
@@ -43,6 +43,8 @@ Measured 2026-11-16 in staging runs. Volatility 2.27.0 and 2.28.2 gave identical
 On capture v2b, sshd (pid 10138) gives 7 proven keys (4 ChaCha20 halves from the OpenSSL provider, 3 AES). Dropbear (pid 10052) gives 4 (libtomcrypt) and agetty gives none. The scan costs about 0.4 s per 10 MiB.
 
 ## Output Columns (Table Format)
+
+The default terminal report groups the fields for each recovery record on labeled lines. Use `-r json` before the plugin name to get these columns.
 
 `PID`, `Process`, `VA`, `Algorithm`, `Bits`, `Encoding`, `Fingerprint` (first 4 bytes in hex and the length, no row shows key bytes), `Status` (`proven`, `unverified`, `test-vector`, plus `summary`, `incomplete`, `written` and `refused`), `Proof`, `Copies` (raw copies of the key as stored, anywhere in the memory read), `Scope` (`process:<pid>` or `msl:<pid>`), `Detail`.
 

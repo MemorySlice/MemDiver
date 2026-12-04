@@ -52,7 +52,7 @@ space. You can run a process plugin without a kernel symbol table.
 vol -p "$P" -f capture.msl memdiver.ssh.SSHKeys
 ```
 
-Always pass a fresh `--cache-path` when several Volatility processes run at the same time. The shared cache can race under concurrency. Every plugin accepts its name with or without the class suffix (`linux.dmcrypt` and `linux.dmcrypt.DmCrypt` are the same).
+Always pass a fresh `--cache-path` when several Volatility processes run at the same time. The shared cache can race under concurrency. Volatility accepts a short selector when it identifies one plugin. For example, use `linux.dmcrypt`. Use `memdiver.ssh.SSHKeys` for SSH session keys because `memdiver.ssh` also matches the host key plugin.
 
 ### The proof column
 
@@ -119,7 +119,7 @@ Separate Windows processes keep their heaps at different addresses, so a positio
 
 ### Windows x64 full images
 
-The process plugins `memdiver.ssh`, `memdiver.keyscan`, `memdiver.extract`, `memdiver.discover`, `memdiver.ssh_hostkeys` and `memdiver.wireguard_go` take `--pid` / `--comm` on a Windows x64 image. Processes come from `windows.pslist` (EPROCESS). Sections come from the VAD tree (with image, heap, stack and mapped-file kinds). Thread registers come from the saved user trap frame of each thread. `--comm` matches the image name with or without `.exe`, in any case.
+On a Windows x64 image, use `--pid` with `memdiver.ssh.SSHKeys`, `memdiver.keyscan`, `memdiver.extract`, `memdiver.discover`, `memdiver.ssh_hostkeys`, or `memdiver.wireguard_go`. All except `memdiver.wireguard_go` also accept `--comm`. This option matches the image name with or without `.exe` and ignores letter case. Processes come from `windows.pslist` (EPROCESS). Sections come from the VAD tree (image, heap, stack, and mapped files). Thread registers come from the saved user trap frame of each thread.
 
 ```bash
 vol -p "$P" -f win10_x64.raw windows.pslist                          # stock: find the PIDs

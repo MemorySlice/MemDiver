@@ -53,6 +53,7 @@ from volatility3.framework import exceptions, interfaces, renderers
 from volatility3.framework.configuration import requirements
 from volatility3.framework.renderers import format_hints
 
+from ..memdiver import recovery_report
 from . import dmcrypt
 from .kernel_common import (IsfLayout, SafeReader, arch_of, find_member, isf_offset, isf_size, iter_rb_nodes,
                             kernel_reader, symbol_address)
@@ -690,7 +691,16 @@ class Keyring(interfaces.plugins.PluginInterface):
             self._export_keyctl(records)
         if self.config.get("dump_dir"):
             self._dump(records)
-        return renderers.TreeGrid(self._columns(), self._generator(records))
+        return recovery_report.grid(
+            "linux.keyring", self._columns(), self._generator(records),
+            (("Serial", "Type", "Description"),
+             ("Semantics", "Status"),
+             ("Payload",),
+             ("UID", "GID", "Perm", "State", "Flags", "Datalen"),
+             ("Expiry", "LastUsed", "Offset(V)"),
+             ("Holders",),
+             ("Detail",)),
+            "No kernel keyring records found.")
 
 
 HOLDER_SLOTS = ("cred.thread_keyring", "cred.process_keyring", "cred.session_keyring")

@@ -51,10 +51,11 @@ import os
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
-from volatility3.framework import exceptions, interfaces, renderers
+from volatility3.framework import exceptions, interfaces
 from volatility3.framework.configuration import requirements
 from volatility3.framework.renderers import format_hints
 
+from . import recovery_report
 from . import process_scope
 from ..linux.secrets import aes, ed25519, nist_ec
 from ..linux.secrets import openssh_shield as shield
@@ -310,7 +311,14 @@ class SSHHostKeys(interfaces.plugins.PluginInterface):
         for row in rows:
             if row[5] == "refused":
                 vollog.error("%s refused: %s", PLUGIN, row[8])
-        return renderers.TreeGrid(COLUMNS, ((0, row) for row in rows))
+        return recovery_report.grid(
+            "memdiver.ssh_hostkeys", COLUMNS, ((0, row) for row in rows),
+            (("PID", "Process", "Verdict"),
+             ("KeyType", "Size", "ShieldVA"),
+             ("Fingerprint",),
+             ("Checks",),
+             ("Detail",)),
+            "No SSH private key records found.")
 
 
 def write_private_file(path: str, text: str) -> None:

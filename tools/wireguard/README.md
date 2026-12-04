@@ -29,7 +29,7 @@ The tool prints counts per receiver index, never key bytes.
 ```bash
 # Transport keys of kernel WireGuard (plus the Wireshark key log) from a memory image
 mkdir -p out
-vol -q -p "$(memdiver vol3 plugin-dir)" -s symbols -f memory.lime -o out linux.wireguard.WireGuard --export keylog
+vol -q -p "$(memdiver vol3 plugin-dir)" -s symbols -f memory.lime -o out linux.wireguard --export keylog
 
 # Decrypt the capture with them
 python tools/wireguard/decrypt_pcap.py capture.pcap out/wireguard.wg-transport.json -o out/decrypted.pcap

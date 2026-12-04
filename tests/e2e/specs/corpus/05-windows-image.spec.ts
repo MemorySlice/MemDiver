@@ -133,7 +133,7 @@ test.describe.serial("C-XOS3: Windows full image (entry 5)", () => {
     await page.getByTestId("image-only-run-held-out").click();
     await expect(page.getByTestId("vol3-exec-view-args")).toHaveValue(`--pid ${HELD_OUT_PID}`, { timeout: 120_000 });
     const run = await runPlugin(page, SYNTH_NAME, ["--pid", String(HELD_OUT_PID)], "case");
-    console.log(`[corpus] PASS synthesized plugin on the image --pid ${HELD_OUT_PID}: ${expectHeldOutRows(run.rows, held(), `process:${HELD_OUT_PID}`)}`);
+    console.log(`[corpus] PASS synthesized plugin on the image --pid ${HELD_OUT_PID}: ${expectHeldOutRows(run.rows, held(), `process:${HELD_OUT_PID}`, ["enc_1", "enc_2"])}`);
   });
 
   test("windows.pslist and memdiver.ssh --pid smoke on the image view", async () => {

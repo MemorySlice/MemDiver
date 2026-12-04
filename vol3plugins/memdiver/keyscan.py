@@ -47,10 +47,11 @@ import os
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
-from volatility3.framework import exceptions, interfaces, renderers
+from volatility3.framework import exceptions, interfaces
 from volatility3.framework.configuration import requirements
 from volatility3.framework.renderers import format_hints
 
+from . import recovery_report
 from . import process_scope
 from ..linux.secrets import aes, chacha, chacha_state_proof
 from ..linux.secrets import keyscan as scanner
@@ -343,4 +344,11 @@ class KeyScan(interfaces.plugins.PluginInterface):
         for row in rows:
             if row[7] == "refused":
                 vollog.error("%s refused: %s", PLUGIN, row[11])
-        return renderers.TreeGrid(COLUMNS, ((0, row) for row in rows))
+        return recovery_report.grid(
+            "memdiver.keyscan", COLUMNS, ((0, row) for row in rows),
+            (("Scope", "PID", "Process", "Status"),
+             ("Algorithm", "Bits", "Encoding", "VA"),
+             ("Fingerprint", "Copies"),
+             ("Proof",),
+             ("Detail",)),
+            "No scan records found.")

@@ -94,9 +94,9 @@ test.describe.serial("C-XOS2: Windows minidumps -> .msl -> memdiver.ssh -> synth
 
     const held = dumpOf(HELD_OUT_PID);
     const onMsl = await runVerdictUnderVol(page, msl.get(HELD_OUT_PID)!);
-    console.log(`[corpus] PASS synthesized plugin on held-out .msl: ${expectHeldOutRows(onMsl, held, `msl:${HELD_OUT_PID}`)}`);
+    console.log(`[corpus] PASS synthesized plugin on held-out .msl: ${expectHeldOutRows(onMsl, held, `msl:${HELD_OUT_PID}`, ["enc_c2s", "enc_s2c"])}`);
     const onImage = await runVerdictUnderVol(page, WIN_IMAGE);
-    console.log(`[corpus] PASS synthesized plugin on the image --pid ${HELD_OUT_PID}: ${expectHeldOutRows(onImage, held, `process:${HELD_OUT_PID}`)}`);
+    console.log(`[corpus] PASS synthesized plugin on the image --pid ${HELD_OUT_PID}: ${expectHeldOutRows(onImage, held, `process:${HELD_OUT_PID}`, ["enc_c2s", "enc_s2c"])}`);
     await page.keyboard.press("Escape");
     await expect(page.getByTestId("synth-dialog-overlay")).toHaveCount(0);
   });

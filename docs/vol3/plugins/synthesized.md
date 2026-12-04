@@ -61,11 +61,13 @@ vol -q --offline -s symbols -p "$P;synth" -f "$image" \
     --pid 11827 11869 11917 11967 --view locations
 ```
 
-The checked-in gocryptfs example can be run with its original interface:
+### Bundled gocryptfs plugin
+
+The bundled gocryptfs plugin reports a row for each copy of the master key that authenticates a file block.
 
 ```bash
 vol -p "$P;samples/plugins" -f samples/gocryptfs_aes.msl \
-    memdiver_gocryptfs.MemDiverSynthGocryptfs --oracle-sample samples/gocryptfs_aes.oracle
+    memdiver_gocryptfs --oracle-sample samples/gocryptfs_aes.oracle
 ```
 
 ## Command: memdiver vol3 synthesize

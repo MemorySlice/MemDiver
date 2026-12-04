@@ -1,5 +1,7 @@
 # linux.keyring, linux.fscrypt and linux.ecryptfs
 
+The default terminal report groups the fields for each record on labeled lines. Use `-r json` before the plugin name to get the columns listed below.
+
 ## linux.keyring
 
 ### Description

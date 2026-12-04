@@ -756,6 +756,10 @@ def test_quick_report_and_export_collision(tmp_path):
     detailed = subprocess.run(command + ["--details"], capture_output=True, text=True,
                               check=True).stdout
     assert "Peer pairs:       0" in brief
+    assert "1 process analyzed" in brief or "1 wireguard-go process" in brief
+    assert "1 verified record," in brief
+    assert "Transport keys:\n" not in brief
+    assert "Preshared key:\n" not in brief
     assert _b64(process.static) not in brief
     assert "1/2 packet-verified" in brief
     assert "To export, add" not in brief

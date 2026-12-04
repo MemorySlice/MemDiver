@@ -71,6 +71,7 @@ from volatility3.framework import exceptions, interfaces, renderers
 from volatility3.framework.configuration import requirements
 from volatility3.framework.renderers import format_hints
 
+from ..memdiver import recovery_report
 from . import btf_layouts, keyring
 from .dmcrypt import KernelLayout, collect_schedules, read_tfm
 from .kernel_common import (DEFAULT, ISF, IsfLayout, SafeReader, arch_of, isf_offset, isf_size, iter_list,
@@ -1010,4 +1011,14 @@ class Ecryptfs(interfaces.plugins.PluginInterface):
         proven = sum(1 for r in records if r.verdict.proven.startswith("oracle:"))
         vollog.info("linux.ecryptfs: %d files with a FEK, %d proven (%s)", len(records), proven, self.arch)
         self._export(records)
-        return renderers.TreeGrid(self._columns(), ((0, self._row(r)) for r in records))
+        return recovery_report.grid(
+            "linux.ecryptfs", self._columns(), ((0, self._row(r)) for r in records),
+            (("Path", "Inode", "Proven"),
+             ("Mount", "Source", "Superblock"),
+             ("LowerPath", "LowerInode", "LowerInodeAddr"),
+             ("Cipher", "KeySize", "Size"),
+             ("KeyHex",),
+             ("KeySigs", "MountAuthTok"),
+             ("Detail",),
+             ("Offsets", "CryptStat(V)")),
+            "No eCryptfs file key records found.")

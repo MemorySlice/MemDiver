@@ -35,9 +35,9 @@ To save a Wireshark keylog and transport JSON, add `--export keylog` after the p
 ## Examples
 
 ```bash
-vol -p "$P" -f samples/wireguard_go_initiator.msl memdiver.wireguard_go.WireGuardGo
-vol -p "$P" -f samples/wireguard_go_psk.msl -o out memdiver.wireguard_go.WireGuardGo --export keylog
-vol -p "$P" -f wg.msl memdiver.wireguard_go.WireGuardGo --dump-packets wg_packets --dump-pcap wg.pcapng
+vol -p "$P" -f samples/wireguard_go_initiator.msl memdiver.wireguard_go
+vol -p "$P" -f samples/wireguard_go_psk.msl -o out memdiver.wireguard_go --export keylog
+vol -p "$P" -f wg.msl memdiver.wireguard_go --dump-packets wg_packets --dump-pcap wg.pcapng
 ```
 
 ## Output

@@ -32,10 +32,11 @@ import logging
 import time
 from typing import List
 
-from volatility3.framework import exceptions, interfaces, renderers
+from volatility3.framework import exceptions, interfaces
 from volatility3.framework.configuration import requirements
 from volatility3.framework.renderers import format_hints
 
+from . import recovery_report
 from . import go_itab
 from . import gocryptfs_engine as engine
 from . import process_scope
@@ -181,4 +182,12 @@ class GocryptfsKeys(interfaces.plugins.PluginInterface):
                    ("Interface", str), ("Concrete", str), ("Address", format_hints.Hex),
                    ("KeyAddress", format_hints.Hex), ("Key", str), ("Proven", str),
                    ("Scope", str), ("Detail", str)]
-        return renderers.TreeGrid(columns, self._generator(results))
+        return recovery_report.grid(
+            "memdiver.gocryptfs", columns, self._generator(results),
+            (("Scope", "PID", "Process"),
+             ("Role", "Cipher", "Proven"),
+             ("Key",),
+             ("Interface", "Concrete"),
+             ("Address", "KeyAddress"),
+             ("Detail",)),
+            "No gocryptfs key records found.")

@@ -28,10 +28,10 @@ A Linux image with its ISF, and MemDiver installed (`pip install "memdiver[image
 ## Examples
 
 ```bash
-vol -p "$P" -s symbols --offline -f ubuntu.lime memdiver.sibling_diff.SiblingDiff --comm dropbear
-vol -p "$P" -s symbols --offline -f ubuntu.lime memdiver.sibling_diff.SiblingDiff --comm dropbear sshd
-vol -p "$P" -s symbols --offline -f ubuntu.lime memdiver.sibling_diff.SiblingDiff --pid 11970 12011 12056
-vol -p "$P" -s symbols --offline -f ubuntu.lime memdiver.sibling_diff.SiblingDiff --comm sshd --group 1 \
+vol -p "$P" -s symbols --offline -f ubuntu.lime memdiver.sibling_diff --comm dropbear
+vol -p "$P" -s symbols --offline -f ubuntu.lime memdiver.sibling_diff --comm dropbear sshd
+vol -p "$P" -s symbols --offline -f ubuntu.lime memdiver.sibling_diff --pid 11970 12011 12056
+vol -p "$P" -s symbols --offline -f ubuntu.lime memdiver.sibling_diff --comm sshd --group 1 \
     --export-msl ./members
 ```
 

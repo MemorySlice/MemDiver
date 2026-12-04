@@ -303,8 +303,18 @@ def test_vol_on_the_libssh_sample_proves_five_live_aes_keys(tmp_path):
                            str(PLUGINS_DIR), "-f", str(sample), "memdiver.keyscan"],
                           capture_output=True, text=True, timeout=300, cwd=str(tmp_path))
     assert proc.returncode == 0, proc.stderr[-2000:]
-    lines = [line.split("\t") for line in proc.stdout.splitlines() if "\t" in line]
-    proven = [cells for cells in lines if cells[COL["Status"]] == "proven"]
-    assert len(proven) == 5
-    assert all(cells[COL["Proof"]] == "live key, role unknown" for cells in proven)
-    assert [c[COL["Status"]] for c in lines].count("test-vector") == 1
+    lines = proc.stdout.splitlines()
+    assert lines.count("Scope msl:15   PID 15   Status proven") == 5
+    assert lines.count("Proof live key, role unknown") == 5
+    assert lines.count("Scope msl:15   PID 15   Status test-vector") == 1
+    assert "Scope msl:15   PID 15   Status summary" in lines
+    assert "Bits 0" not in proc.stdout
+    assert "VA 0x0" not in proc.stdout
+
+    proc = subprocess.run([shutil.which("vol"), "-q", "--cache-path", str(cache), "-p",
+                           str(PLUGINS_DIR), "-f", str(sample), "-r", "json", "memdiver.keyscan"],
+                          capture_output=True, text=True, timeout=300, cwd=str(tmp_path))
+    assert proc.returncode == 0, proc.stderr[-2000:]
+    rows = json.loads(proc.stdout)
+    assert sum(row["Status"] == "proven" for row in rows) == 5
+    assert sum(row["Status"] == "test-vector" for row in rows) == 1

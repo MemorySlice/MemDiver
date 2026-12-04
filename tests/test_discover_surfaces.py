@@ -315,3 +315,12 @@ def test_details_match_capture_paths_and_report_failed_proof():
     assert "Plugin written:      plugin" in report
     assert "0\theld-out\tsame.msl\tFAIL" in report
     assert "1\tlearning\tsame.msl\tPASS" in report
+
+
+def test_cli_excludes_expanded_schedules_from_key_counts_and_lengths():
+    from memdiver.cli.vol3_discover_report import format_report
+
+    member = {"proven": [{"length": 32}, {"length": 240, "schedule_of": "enc_1"}]}
+    report = format_report({**PAYLOAD, "members": [member], "synthesis": {"status": "done"}})
+    assert "Proven key records:  1" in report
+    assert "Proven key lengths:  32 bytes" in report

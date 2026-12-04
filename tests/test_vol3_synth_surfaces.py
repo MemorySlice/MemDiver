@@ -187,6 +187,23 @@ def test_cli_synthesize_forwards_every_option(monkeypatch, tmp_path, capsys):
     assert seen["oracle_sample_path"] is None and seen["allow_high_entropy_context"] is True
 
 
+def test_cli_synthesize_names_the_capture_for_prove_path(monkeypatch, tmp_path, capsys):
+    from memdiver.app import tools_pipeline
+
+    monkeypatch.chdir(tmp_path)
+    verdicts = [{"target": target, "status": "proven", "name": name,
+                 "dump_path": str(tmp_path / name)}
+                for target, name in (("msl", "learn.msl"), ("full_image", "memory.raw"),
+                                     ("full_image", "held.msl"))]
+    payload = {"proven": True, "proven_hits": 3, "verdicts": verdicts, "diagnostics": []}
+    monkeypatch.setattr(tools_pipeline, "synthesize_vol3_plugin", lambda **kwargs: payload)
+    rc, out, err = _cli(["synthesize", "learn.msl", "--name", PLUGIN, "--oracle-kind", fx.KIND,
+                         "--key-hex", "11", "--full-image", "memory.raw",
+                         "--prove-path", "held.msl"], capsys)
+    assert rc == 0 and json.loads(out) == payload
+    assert "targets=['msl:proven', 'full_image:proven', 'held.msl:proven']" in err
+
+
 def test_cli_synthesize_key_forms_are_exclusive():
     from memdiver.cli import _build_parser
     with pytest.raises(SystemExit):

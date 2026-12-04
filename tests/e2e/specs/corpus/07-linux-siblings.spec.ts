@@ -17,11 +17,11 @@ import {
  *   7b  The UI-native path: Processes -> Find siblings -> sshd "Find and prove keys" (blind, the
  *       process name is the only input) -> the same 16/16 -> "Export plugin" of ONE derived-state
  *       session-key slot (the one-label path: learned on the 3 learner sessions only, the held-out
- *       member removed from the dialog, then "Register proven plugin" into the case) -> "Export one
+ *       member removed from the dialog, then "Register proven plugin" into the case) -> test that slot on 11948 -> "Export one
  *       plugin with all keys" (the discovery re-run with `synthesize` into the case: ONE plugin with
  *       every proven label, one key per learner per label, as the CLI's `--synthesize` builds it),
  *       proven on the held-out 11948 -> from the Vol3 tab (group "case") the all-keys plugin proves
- *       11948's 4 keys and the one-label plugin proves its own label there -> v2c opened into the
+ *       11948's 4 keys -> v2c opened into the
  *       SAME case: the all-keys plugin proves the 16 keys of its 4 sessions.
  *
  * Ground truth (scoring only): the sidecar's `siblings[]` (group openssh, role session,
@@ -36,6 +36,12 @@ const SESSION_KEYS = ["enc_c2s", "enc_s2c", "mac_c2s", "mac_s2c"] as const;
 const DISCOVER_TIMEOUT_MS = 20 * 60_000;
 /** The all-keys plugin "Export one plugin with all keys" stores in the case. */
 const ALL_KEYS_PLUGIN = "memdiver_disc1_openssh_all";
+
+/** Capture the current workbench only when a documentation run requests figures. */
+async function captureFigure(page: Page, name: string) {
+  const dir = process.env.MEMDIVER_CORPUS_FIGURES;
+  if (dir) await page.screenshot({ path: path.join(dir, name + ".png"), animations: "disabled" });
+}
 
 const keyIdOf = keyIdOfHex;
 
@@ -173,6 +179,7 @@ async function exportAndRegister(page: Page, group: ReturnType<Page["getByTestId
   await expect(dumps).toHaveCount(paths.length - 1);
   await dialog.getByTestId("synth-name").fill(name);
   await expect(dialog.getByTestId("synth-case")).not.toHaveValue("");
+  await captureFigure(page, "ui_sibling_training");
   await dialog.getByTestId("synth-submit").click();
   const result = dialog.getByTestId("synth-result");
   const error = dialog.getByTestId("synth-error");
@@ -182,6 +189,7 @@ async function exportAndRegister(page: Page, group: ReturnType<Page["getByTestId
     `${(await dialog.getByTestId("synth-self-test").allInnerTexts()).join(" ")}`);
   await dialog.getByRole("button", { name: "Register proven plugin" }).click();
   await expect(dialog.getByText(/^Registered version \d+/)).toBeVisible({ timeout: 60_000 });
+  await captureFigure(page, "ui_sibling_registered");
   await dialog.getByTestId("synth-close").click();
   await expect(dialog).toHaveCount(0);
 }
@@ -225,11 +233,11 @@ async function expectPluginsProve(page: Page, plugins: string[], sessions: Sibli
     `0 outside the ground truth (${seconds.toFixed(1)} s vol)`);
 }
 
-/** Run a one-label plugin on *sessions*: at least one session key proven, nothing outside the ground truth. */
-async function expectOneLabelProves(page: Page, plugin: string, sessions: SiblingTruth[], what: string): Promise<void> {
-  const { proven, seconds } = await provenByPlugins(page, [plugin], sessions);
-  const found = expectInsideTruth(proven, sessions, what);
-  expect(found.size, `${what}: keys proven by the one-label plugin`).toBeGreaterThanOrEqual(1);
+/** Check that the selected mac_1 slot recovers the held-out server-to-client MAC key. */
+async function expectOneLabelProves(page: Page, plugin: string, session: SiblingTruth, what: string): Promise<void> {
+  const { proven, seconds } = await provenByPlugins(page, [plugin], [session]);
+  const found = expectInsideTruth(proven, [session], what);
+  expect([...found], `${what}: the server-to-client MAC key`).toEqual([`${session.pid}:${session.keys.mac_s2c}`]);
   console.log(`[corpus] PASS ${what}: ${found.size} key(s) proven by ${plugin}, 0 outside the ground truth (${seconds.toFixed(1)} s vol)`);
 }
 
@@ -260,13 +268,12 @@ async function exportAllKeys(page: Page, group: ReturnType<Page["getByTestId"]>,
 
 test.describe("VALIDATION 7b: siblings UI -> synthesize -> held-out -> second capture", () => {
   test.describe.configure({ mode: "serial" });
-  const skip = corpusSkipReason(V2B) ?? corpusSkipReason(V2C);
+  const skip = corpusSkipReason(V2B);
   test.skip(skip !== null, skip ?? "");
 
   const caseName = `corpus-siblings-${Date.now()}`;
   let page: Page;
   let payload: DiscoverPayload;
-  let oneLabelPlugin = "";
   const v2bSessions = () => opensshSessions(V2B);
 
   test.beforeAll(async ({ browser }) => {
@@ -306,9 +313,14 @@ test.describe("VALIDATION 7b: siblings UI -> synthesize -> held-out -> second ca
     const group = await sshdGroup(page, sessions[0].pid);
     await expect(group.getByTestId("sibling-discover-verdict")).toHaveAttribute("data-verdict", "recovered");
     const started = Date.now();
-    const slot = slots[0];
-    oneLabelPlugin = `memdiver_disc1_openssh_${(slot.label ?? slot.slot).replace(/\W+/g, "_")}`;
+    const slot = slots.find((s) => s.label === "mac_1");
+    if (!slot) throw new Error("the verified mac_1 slot is missing");
+    const oneLabelPlugin = `memdiver_disc1_openssh_${(slot.label ?? slot.slot).replace(/\W+/g, "_")}`;
+    await group.locator(`[data-testid="sibling-export-plugin"][data-slot="${slot.slot}"]`).scrollIntoViewIfNeeded();
+    await captureFigure(page, "ui_sibling_discovery");
     await exportAndRegister(page, group, slot.slot, oneLabelPlugin, heldOutPath);
+    await expectOneLabelProves(page, oneLabelPlugin, sessions[sessions.length - 1], `7b v2b held-out ${heldOut} (one-label plugin)`);
+    await captureFigure(page, "ui_sibling_heldout");
     console.log(`[corpus] 7b registered ${oneLabelPlugin} (${((Date.now() - started) / 1000).toFixed(0)} s)`);
   });
 
@@ -330,15 +342,15 @@ test.describe("VALIDATION 7b: siblings UI -> synthesize -> held-out -> second ca
       `(${((Date.now() - started) / 1000).toFixed(0)} s): ${String(synthesis.text).replace(/\s+/g, " ")}`);
   });
 
-  test("the registered plugins prove the held-out session's keys (Vol3 tab, group case)", async () => {
+  test("the all-keys plugin proves the held-out session's keys (Vol3 tab, group case)", async () => {
     test.setTimeout(30 * 60_000);
-    expect(oneLabelPlugin, "one-label plugin registered by a previous step").not.toBe("");
     const heldOut = v2bSessions().slice(-1);
     await expectPluginsProve(page, [ALL_KEYS_PLUGIN], heldOut, `7b v2b held-out ${heldOut[0].pid} (all-keys plugin)`);
-    await expectOneLabelProves(page, oneLabelPlugin, heldOut, `7b v2b held-out ${heldOut[0].pid} (one-label plugin)`);
   });
 
   test("v2c opened into the same case: the all-keys plugin proves the 16 keys of its 4 sessions", async () => {
+    const missing = corpusSkipReason(V2C);
+    test.skip(missing !== null, missing ?? "");
     test.setTimeout(40 * 60_000);
     await openImageInCase(page, V2C, caseName);
     await expectPluginsProve(page, [ALL_KEYS_PLUGIN], opensshSessions(V2C), "7b v2c (learned on v2b)");

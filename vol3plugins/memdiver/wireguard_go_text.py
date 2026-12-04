@@ -19,6 +19,10 @@ LEGEND = {
 }
 
 
+def counted(number, noun, plural=None):
+    return "%d %s" % (number, noun if number == 1 else plural or noun + "s")
+
+
 def table(headers, rows):
     if not rows:
         return ["  None reported"]
@@ -99,10 +103,10 @@ def report(results, details):
     lines = ["Summary"] if details else []
     indent = "  " if details else ""
     lines.extend(indent + line for line in [
-        "Processes:        %d %s" % (len(results),
-                                    "wireguard-go processes" if all(
-                                        t.name == "wireguard-go" for t, _ in results)
-                                    else "processes analyzed"),
+        "Processes:        %s" % (
+            counted(len(results), "wireguard-go process", "wireguard-go processes")
+            if results and all(t.name == "wireguard-go" for t, _ in results)
+            else counted(len(results), "process", "processes") + " analyzed"),
         "Peer pairs:       %d" % pairs,
         "Key generations:  %s" % (", ".join(slots) or "none"),
     ])
@@ -121,11 +125,10 @@ def report(results, details):
         lines.extend(["", "Peer association:",
                       "  %d reciprocal %s with X25519 DH consistency"
                       % (pairs, "pair" if pairs == 1 else "pairs"),
-                      "", "Transport keys:", counts[2]] + matches +
-                     ["", "Preshared key:"])
+                      "", counts[2].lstrip()] + matches + ["", counts[3].lstrip()])
         if len(bound) > 1 and len({row.key for row in bound}) == 1:
             lines.append("  Same value recovered from the listed peer-bound records")
-        lines.extend(counts[3:])
+        lines.extend(line.strip() for line in counts[4:])
         lines.extend(["", "Material records: %d" % len(material)])
         for label, kinds in [
             ("Static private keys", ("static-private",)),
@@ -150,18 +153,20 @@ def material_counts(material):
     bound = sum(row.proven == engine.BOUND_PSK for row in psks)
     checked = sum(row.proven == engine.PROVEN_CK for row in psks)
     lines = [
-        "  Static private keys:  %d verified against stored public keys (%d records)"
-        % (sum(row.proven == engine.PROVEN_ID for row in static), len(static)),
-        "  Peer public keys:     %d verified by X25519 DH consistency (%d records)"
-        % (sum(row.proven == engine.PROVEN_DH for row in public), len(public)),
-        "  Transport keys:       %d verified records, %d distinct values (%d records)"
-        % (len(verified), len({row.key for row in verified}), len(transport)),
-        "  Preshared keys:       %d peer-bound records, %d distinct values (%d records)"
-        % (bound, len({row.key for row in psks}), len(psks)),
+        "  Static private keys:  %d verified against stored public keys (%s)"
+        % (sum(row.proven == engine.PROVEN_ID for row in static), counted(len(static), "record")),
+        "  Peer public keys:     %d verified by X25519 DH consistency (%s)"
+        % (sum(row.proven == engine.PROVEN_DH for row in public), counted(len(public), "record")),
+        "  Transport keys:       %s, %s (%s)"
+        % (counted(len(verified), "verified record"),
+           counted(len({row.key for row in verified}), "distinct value"), counted(len(transport), "record")),
+        "  Preshared keys:       %s, %s (%s)"
+        % (counted(bound, "peer-bound record"), counted(len({row.key for row in psks}), "distinct value"),
+           counted(len(psks), "record")),
     ]
     if psks:
         lines.append("                        %s" % (
-            "%d PSK records verified by Noise chaining key" % checked if checked
+            counted(checked, "PSK record") + " verified by Noise chaining key" if checked
             else "No independent PSK verification reported"))
     return lines
 

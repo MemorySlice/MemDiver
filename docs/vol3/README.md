@@ -124,7 +124,7 @@ vol -p "$P" -f samples/gocryptfs_aes.msl memdiver_gocryptfs.MemDiverSynthGocrypt
 
 # wireguard-go keys, with a Wireshark keylog
 vol -p "$(memdiver vol3 plugin-dir)" -f samples/wireguard_go_psk.msl \
-    memdiver.wireguard_go.WireGuardGo --export keylog
+    memdiver.wireguard_go --export keylog
 
 # Tamper evidence: one flipped byte
 vol -p "$(memdiver vol3 plugin-dir)" -f samples/gocryptfs_aes_tampered.msl msl.verify

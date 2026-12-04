@@ -1,5 +1,5 @@
 """Text views over kernel WireGuard recovery results."""
-from ..memdiver.wireguard_go_text import address, display_path, table
+from ..memdiver.wireguard_go_text import address, counted, display_path, table
 from . import wireguard as wg
 
 
@@ -48,20 +48,21 @@ def report(plugin, interfaces, details):
     matched = {peer_id for pair in pairs for peer_id in pair}
     namespaces = {iface.netns for iface in interfaces if iface.netns is not None}
     lines = ["Summary",
-             "  Interfaces:       %d in %d network namespaces" % (len(interfaces), len(namespaces)),
+             "  Interfaces:       %d in %s" % (len(interfaces), counted(len(namespaces), "network namespace")),
              "  Peer records:     %d" % len(peers),
              "  Matched pairs:    %d reciprocal %s%s" % (
                  len(pairs), "pair" if len(pairs) == 1 else "pairs",
-                 ", represented by " + "; ".join(" and ".join(pair) for pair in pairs) if pairs else ""),
+                 ", represented by " + ", ".join(" and ".join(pair) for pair in pairs) if pairs else ""),
              *["  Additional peer:  %s%s" % (
                  peer_id, ", with a handshake initiation in progress" if peer.state == 1 else "")
                for peer_id, _, peer, _, _ in peers if peer_id not in matched],
              "",
-             "  Transport keys:   %d keypair records, %d key observations, %d distinct values" %
-             (len(keypairs), len(observations), len({value for _, _, _, value in observations})),
+             "  Transport keys:   %s, %s, %s" %
+             (counted(len(keypairs), "keypair record"), counted(len(observations), "key observation"),
+              counted(len({value for _, _, _, value in observations}), "distinct value")),
              "  Ephemeral keys:   %d verified" % len(ephemerals),
-             "  Preshared keys:   %d peer-bound observations, %d distinct %s" %
-             (len(bound_psks), len(set(bound_psks)), "value" if len(set(bound_psks)) == 1 else "values")]
+             "  Preshared keys:   %s, %s" %
+             (counted(len(bound_psks), "peer-bound observation"), counted(len(set(bound_psks)), "distinct value"))]
 
     def section(title, headers, rows):
         lines.extend(["", title, ""] + table(headers, rows))
@@ -88,7 +89,7 @@ def report(plugin, interfaces, details):
     for peer_id, _, peer, _, _ in peers:
         state = peer.state_name
         if peer.state == 1:
-            state += ", in flight, %d attempts reported" % peer.attempts
+            state += ", in flight, %s reported" % counted(peer.attempts, "attempt")
         elif peer.keypairs:
             state += ", transport keys reported in " + ", ".join(kp.slot for kp in peer.keypairs)
         states.setdefault(state, []).append(peer_id)

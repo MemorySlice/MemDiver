@@ -61,6 +61,7 @@ from volatility3.framework import interfaces, renderers
 from volatility3.framework.configuration import requirements
 from volatility3.framework.renderers import format_hints
 
+from ..memdiver import recovery_report
 from . import dmcrypt, keyring
 from .kernel_common import (IsfLayout, SafeReader, isf_member_template, isf_offset, isf_type,
                             iter_list, kernel_reader, symbol_address)
@@ -693,4 +694,13 @@ class Fscrypt(interfaces.plugins.PluginInterface):
         if self.config.get("export") == "json":
             with self.open("fscrypt.json") as handle:
                 handle.write(json.dumps(self._json_report(records), indent=1).encode("utf-8"))
-        return renderers.TreeGrid(self._columns(), self._generator(records))
+        return recovery_report.grid(
+            "linux.fscrypt", self._columns(), self._generator(records),
+            (("Device", "FsType", "Policy", "Proven"),
+             ("KeyRef", "Modes", "KeySize"),
+             ("KeyHex",),
+             ("Secret",),
+             ("Inodes", "Offsets"),
+             ("Superblock", "Offset(V)"),
+             ("Detail",)),
+            "No fscrypt master key records found.")

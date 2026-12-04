@@ -25,7 +25,7 @@ Every output block below comes from a real run: Volatility 3 2.27.0 with MemDive
 | Tamper demo (one flipped key byte) | `gocryptfs_aes_tampered.msl.gz` | 586 KB, 71.3 MB | `765212cef5df21a4` |
 | Encrypted `.msl` demo | `gocryptfs_aes_encrypted.msl` | 518 KB | `1c5cb1cd851aeefd` |
 | Key of the encrypted demo | `gocryptfs_aes_encrypted.msl.key` | 32 B | `fbce6dc74cef4b1a` |
-| Synthesized gocryptfs plugin | `plugins/memdiver_gocryptfs.py` | 142 KB | `9849dfc7d1df7426` |
+| Synthesized gocryptfs plugin | `plugins/memdiver_gocryptfs.py` | 142 KB | `c0605143a19b781d` |
 | Recipe of that plugin | `plugins/memdiver_gocryptfs.recipe.json` | 2.5 KB | `e1a3e51189875e7a` |
 | libssh 0.10.6 client | `ssh_libssh_client.msl.gz` | 67 KB, 655 KB | `b60c9e92e80445a5` |
 | wolfSSH 1.4.20 client | `ssh_wolfssh_client.msl.gz` | 11 KB, 482 KB | `791b0f34b70cdd5d` |
@@ -417,37 +417,75 @@ wolfSSH stores no negotiated key lengths where the plugin reads them, so the cip
 
 ```bash
 # Extract and prove the keys of the wireguard-go initiator
-vol -p "$P" -f samples/wireguard_go_initiator.msl memdiver.wireguard_go.WireGuardGo
+vol -p "$P" -f samples/wireguard_go_initiator.msl memdiver.wireguard_go
 ```
 
 ```
-Volatility 3 Framework 2.27.0
+Volatility 3 Framework 2.28.2
 
-PID	Process	Kind	Key	Peer	Slot	LocalIndex	RemoteIndex	Address	Copies	Proven	Locator	Scope	Detail
+memdiver.wireguard_go
 
-42	-	static-private	UEDNdSwMoIF0vdLfDoWHy6E72vfac7lbsbmhSFby/W0=	-	-	0x0	0x0	0x400044a090	1	oracle:x25519-pubkey	pubkey_adjacency	msl:42	X25519(private)*G == the public key stored right after it; public 4V2h4Sllf2TWFE2eFfEf09Pu/JLihID+qT/TImjvTRE=; Device.staticIdentity at 0x400044a090
-42	-	peer-public	UJl98VTBSou+J0yZzIuyij9/H2N7LNyXdW5VcAuCME8=	UJl98VTBSou+J0yZzIuyij9/H2N7LNyXdW5VcAuCME8=	-	0x22c38ab7	0x36aa5c6f	0x400017e0e8	1	oracle:x25519-dh-consistency	device_backpointer	msl:42	X25519(static_private, remoteStatic) == precomputedStaticStatic; handshake initiationCreated; trusted structure (Peer.device -> proven identity, O_mac1)
-42	-	ephemeral-private	AIyUEerCmarzIY5JRn3dnVRtAAwPinsa7BCHsX8Vpn4=	UJl98VTBSou+J0yZzIuyij9/H2N7LNyXdW5VcAuCME8=	-	0x22c38ab7	0x36aa5c6f	0x400017e0c0	1	oracle:noise-chaining-key	device_backpointer	msl:42	Noise chaining key recomputed from it (initiationCreated)
-42	-	send	KWgXWXm5UotivJPUoh/8LofTUucUHlEtb97w2o3sFRk=	UJl98VTBSou+J0yZzIuyij9/H2N7LNyXdW5VcAuCME8=	current	0x3d116496	0x36aa5c6f	0x400050c280	1	oracle:packet-residue	device_backpointer	msl:42	O_pkt(recv+send); send: ciphertext counter=104 va=0x40000c6000 copies=5 receiver_index 0x36aa5c6f (receiver-index); Keypair 0x4000182488 slot current, initiator True
-42	-	receive	XUTHYYJtspIy4Yzi7Bmk0qmyZwkwhl4Z8VPtXBi93oY=	UJl98VTBSou+J0yZzIuyij9/H2N7LNyXdW5VcAuCME8=	current	0x3d116496	0x36aa5c6f	0x400050c2a0	1	oracle:packet-residue	device_backpointer	msl:42	O_pkt(recv+send); recv: ciphertext counter=3 va=0x4000438000 copies=2 receiver_index 0x3d116496 (receiver-index); Keypair 0x4000182488 slot current, initiator True
+Processes:        1 process analyzed
+Peer pairs:       0
+Key generations:  current
+
+Peer  Processes  Generation  Transport records  Verification
+1     42         current     2                  Packet oracle
+
+Identities:
+  PID 42: static private key verified against the stored public key
+
+Peer association:
+  0 reciprocal pairs with X25519 DH consistency
+
+Transport keys:       2 verified records, 2 distinct values (2 records)
+
+Preshared keys:       0 peer-bound records, 0 distinct values (0 records)
+
+Material records: 5
+  Static private keys: 1
+  Peer public keys:    1
+  Preshared keys:      0
+  Transport keys:      2
+  Ephemeral private keys: 1
 ```
 
 On the PSK responder the plugin reports four keys. The preshared key is an input of the responder's chaining key: recomputing that chaining key from the ephemeral and the PSK gives the value in memory, so both carry `oracle:noise-chaining-key`. `--export keylog` writes `wireguard_go.keylog` in Wireshark's WireGuard key log format, plus `wireguard_go.wg-transport.json`. `--export showconf` writes a `wg showconf` file instead.
 
 ```bash
 # Extract the PSK responder's keys and write a Wireshark keylog to out/
-vol -p "$P" -o out -f samples/wireguard_go_psk.msl memdiver.wireguard_go.WireGuardGo --export keylog
+vol -p "$P" -o out -f samples/wireguard_go_psk.msl memdiver.wireguard_go --export keylog
 ```
 
 ```
-Volatility 3 Framework 2.27.0
+Volatility 3 Framework 2.28.2
 
-PID	Process	Kind	Key	Peer	Slot	LocalIndex	RemoteIndex	Address	Copies	Proven	Locator	Scope	Detail
+memdiver.wireguard_go
 
-42	-	static-private	iLBmCeE9EhgXWtUQNDfUSY7QG3Nc7VPeMp2fhBPATWE=	-	-	0x0	0x0	0x40003c4090	1	oracle:x25519-pubkey	pubkey_adjacency	msl:42	X25519(private)*G == the public key stored right after it; public Qv374O9JQHKLa93qcd2i08xoCTRrom+RfhJeBYfzX28=; Device.staticIdentity at 0x40003c4090
-42	-	peer-public	u3MnF7OJ97spbuU5Jc1py5l2JlF4/xomSUT/3vnnonc=	u3MnF7OJ97spbuU5Jc1py5l2JlF4/xomSUT/3vnnonc=	-	0x157a4ff5	0x6f805cde	0x40004880e8	1	oracle:x25519-dh-consistency	device_backpointer	msl:42	X25519(static_private, remoteStatic) == precomputedStaticStatic; handshake responseCreated; ...
-42	-	preshared	M35Z5pPvPOWrCc6LTuFJ2dTGGRCLMFWNgL+fPcFRSUY=	u3MnF7OJ97spbuU5Jc1py5l2JlF4/xomSUT/3vnnonc=	-	0x157a4ff5	0x6f805cde	0x40004880a0	1	oracle:noise-chaining-key	device_backpointer	msl:42	an input of the recomputed Noise chaining key (responseCreated)
-42	-	ephemeral-private	GKEXipduxQZPZKMPR2gdq3uIpdxZw8BwXkTgfP1eKVc=	u3MnF7OJ97spbuU5Jc1py5l2JlF4/xomSUT/3vnnonc=	-	0x157a4ff5	0x6f805cde	0x40004880c0	1	oracle:noise-chaining-key	device_backpointer	msl:42	Noise chaining key recomputed from it (responseCreated)
+Processes:        1 process analyzed
+Peer pairs:       0
+Key generations:  none
+
+Peer  Processes  Generation  Transport records  Verification
+1     42         -           0                  X25519 DH
+
+Identities:
+  PID 42: static private key verified against the stored public key
+
+Peer association:
+  0 reciprocal pairs with X25519 DH consistency
+
+Transport keys:       0 verified records, 0 distinct values (0 records)
+
+Preshared keys:       0 peer-bound records, 1 distinct value (1 record)
+1 PSK record verified by Noise chaining key
+
+Material records: 4
+  Static private keys: 1
+  Peer public keys:    1
+  Preshared keys:      1
+  Transport keys:      0
+  Ephemeral private keys: 1
 ```
 
 ```
@@ -608,7 +646,7 @@ Each wireguard-go slice comes with the wire capture of the same run, taken by tc
 ```bash
 # 1. Export the PSK responder's keys as a Wireshark key log to out/psk
 mkdir -p out/psk
-vol -p "$P" -o out/psk -f samples/wireguard_go_psk.msl memdiver.wireguard_go.WireGuardGo --export keylog
+vol -p "$P" -o out/psk -f samples/wireguard_go_psk.msl memdiver.wireguard_go --export keylog
 
 # 2. Open the paired wire capture in Wireshark with that key log
 wireshark -r samples/wg_responder_20261112_124707.pcap -o wg.keylog_file:out/psk/wireguard_go.keylog
@@ -683,7 +721,7 @@ The initiator slice holds the ephemeral key of a rekey initiation and the transp
 ```bash
 # Write the initiator's key log and transport keys to their own directory
 mkdir -p out/initiator
-vol -p "$P" -o out/initiator -f samples/wireguard_go_initiator.msl memdiver.wireguard_go.WireGuardGo --export keylog
+vol -p "$P" -o out/initiator -f samples/wireguard_go_initiator.msl memdiver.wireguard_go --export keylog
 
 # What Wireshark decrypts with the key log, per receiver index
 tshark -r samples/wg_initiator_20260808_125548.pcap -o wg.keylog_file:out/initiator/wireguard_go.keylog \
@@ -741,15 +779,15 @@ The wireguard-go and SSH plugins prove transport keys with data messages that ar
 
 ```bash
 # Prove the wireguard-go keys and write the tag-verified packets as pcapng
-vol -p "$P" -o out -f samples/wireguard_go_initiator.msl memdiver.wireguard_go.WireGuardGo \
+vol -p "$P" -o out -f samples/wireguard_go_initiator.msl memdiver.wireguard_go \
     --export keylog --dump-pcap out/wireguard_go_residue.pcapng
 ```
 
-The five key rows are the same as above, followed by one export row (13.8 s on a cold cache):
+The default report summarizes five material records. To see the packet export row below, add `-r json` before the plugin name. The excerpt shows selected JSON fields as a table.
 
 ```
-...
--1	-	pcap-export	-	-	-	0x0	0x0	0x0	7	written	--dump-pcap	out/wireguard_go_residue.pcapng	--dump-pcap written: 7 tag-verified packet(s) -> out/wireguard_go_residue.pcapng; 14 pcapng block(s) incl. 0 synthetic SSH banner(s), 0 skipped; synthetic framing and timestamps; no pcap is ever read; an export is never a verification input
+Kind         Copies  Proven   Locator      Scope
+pcap-export  7       written  --dump-pcap  out/wireguard_go_residue.pcapng
 ```
 
 Each of the seven packets appears twice: as the decrypted inner IP packet (bytes from memory) and as the WireGuard transport message it came from. The inner packets are ICMP echo requests and replies on the tunnel addresses 10.9.0.1 and 10.9.0.2.
@@ -906,7 +944,7 @@ memdiver: proven=True proven_hits=4 targets=['msl:proven', 'msl:proven']
 memdiver: 1 high-entropy static run(s) in the anchor are identical across 2 captures with different keys, so they are program constants, not session secrets
 ```
 
-The run takes 2.4 s and writes `memdiver_gocryptfs.py`, its recipe and a YARA rule to `out/case/vol3/plugins/`. The new plugin gives the same rows as the committed one:
+The command writes the plugin, its recipe, and a YARA rule to `out/case/vol3/plugins/`. The current plugin groups matching locations by key. The committed sample plugin above uses the earlier row format.
 
 ```bash
 # Run the freshly synthesized plugin on the xchacha session
@@ -914,16 +952,25 @@ vol -p "$(memdiver vol3 plugin-dir);out/case/vol3/plugins" -f samples/gocryptfs_
     memdiver_gocryptfs.MemDiverSynthGocryptfs --oracle-sample samples/gocryptfs_xchacha.oracle
 ```
 
+```text
+Volatility 3 Framework 2.28.2
+
+memdiver_gocryptfs.MemDiverSynthGocryptfs
+
+Summary
+  Processes:           1
+  Distinct key values: 1
+  Memory locations:    2
+  Locator:             anchor
+  Verification:        Gocryptfs gcm
+
+Recovered keys
+
+Scope      Label  Bytes  Key ID            Locations  Locator  Verification
+msl:65361  -      32     6ae1df4aecfe749f  2          anchor   Gocryptfs gcm
 ```
-Volatility 3 Framework 2.27.0
 
-KeyOffset	KeyHex	KeyEntropy	KeyLength	PatternOffset	StaticRatio	Proven	Detail	Scope
-
-0xc00001c2a0	b543ae0f4605f03ad252ec5953e6ad9a434676dec4e16daffa0a29b9785afd62	4.875	32	0xc00001c260	0.8	oracle:gocryptfs-gcm	via anchor; xchacha block 0 authenticated	msl:65361
-0xc00001c520	b543ae0f4605f03ad252ec5953e6ad9a434676dec4e16daffa0a29b9785afd62	4.875	32	0xc00001c4e0	0.8	oracle:gocryptfs-gcm	via anchor; xchacha block 0 authenticated	msl:65361
-```
-
-The whole chain (blind recovery with plugin emission, synthesis, a vol run) takes about 15 s on these samples.
+The plugin verifies the same key at two addresses in the xchacha capture. Add `--details` to see the addresses and authentication result.
 
 ### In the Web UI
 

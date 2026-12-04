@@ -27,6 +27,7 @@ Wireshark keylog and transport JSON, add `--export keylog` after the plugin name
 | `--export {keylog,showconf,json}` | write a Wireshark key log plus transport JSON, `wg showconf` files, or a JSON report |
 | `--export-unverified` | also export material that is not proven (for transport keys: the key bytes of every direction in `wireguard.wg-transport.json`) |
 | `--no-packet-residue` | skip `O_pkt`, the physical scan for WireGuard data messages that prove transport keys (saves about 2 s on a 4 GiB image. Every transport key is then `unverified`) |
+| `--details` | include identity keys, transport state, and verification evidence in the default terminal report |
 | `--verbose` | add a `Detail` column: offset provenance, counters, origin |
 | `--btf-method {auto,symbols,both,off}` | as for `linux.dmcrypt` |
 | `--dump-packets DIR` | write every packet whose tag verified under a proven key: `<n>.bin` (plaintext), `<n>.wire.bin` (wire form) and `packets.json` (see Packet export below). Default off |
