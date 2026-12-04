@@ -70,6 +70,12 @@ The kernel wipes ephemerals at session start, so an ephemeral key exists only wh
 
 Transport keys are proven only when a data message sealed with them is still in memory. Otherwise they stay `unverified`. The Wireshark key log has no transport-key type and is unchanged.
 
+`memdiver wireguard decrypt-pcap` decrypts a wire capture with the transport keys of `wireguard.wg-transport.json`. It writes the inner IP packets to a pcap. See [WireGuard transport decryption](../../quickstart/cli.md#wireguard-transport-decryption).
+
+```bash
+memdiver wireguard decrypt-pcap capture.pcap out/wireguard.wg-transport.json -o out/decrypted.pcap
+```
+
 ## Packet export (`--dump-packets`, `--dump-pcap`)
 
 Exports every WireGuard data message whose Poly1305 tag verified under a transport key the plugin reports as `proven` (`O_pkt`). It exports every verifying copy, not only the lowest one that the `Verified` label names. Each packet carries its physical address (`location.phys`, the O_pkt scan's layer), the direction (`send`/`recv`), a key label (interface, netns, `wg_peer` address, slot) and the key's SHA-256 fingerprint. With both tunnel ends in one image, a message verifies under the sender's send key and the receiver's receive key. It is then one packet with both labels in `keys`.

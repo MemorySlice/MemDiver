@@ -40,6 +40,8 @@ from .isf import _cmd_isf, add_isf_parser
 from .disasm import _cmd_disasm, add_disasm_parser
 from .strings import _cmd_strings, add_strings_parser
 from .oracle import _cmd_oracle, add_oracle_parser
+from .ssh import _cmd_ssh, add_ssh_parser
+from .wireguard import _cmd_wireguard, add_wireguard_parser
 from .vol3 import _cmd_vol3, add_vol3_parser
 from .pipeline_run import _cmd_pipeline, add_pipeline_parser
 from .experiment import _cmd_experiment
@@ -151,6 +153,14 @@ def _build_parser() -> argparse.ArgumentParser:
     # oracle — format oracles as a BYO-oracle source over app.tools_format_oracle
     # (same producers as /api/oracles/formats* and the MCP format_oracle* tools).
     add_oracle_parser(sub)
+    # ssh — decrypt captured SSH sessions with the session keys that the
+    # memdiver.ssh.SSHKeys vol3 plugin exports
+    # (memdiver.core.decryption_helper.ssh_decrypt).
+    add_ssh_parser(sub)
+    # wireguard — decrypt captured WireGuard transport packets with the
+    # transport keys that linux.wireguard / memdiver.wireguard_go export
+    # (memdiver.core.decryption_helper.wireguard).
+    add_wireguard_parser(sub)
     add_inspect_parsers(sub)
     return parser
 
@@ -220,6 +230,8 @@ def main():
         "fixtures": _cmd_fixtures,
         "strings": _cmd_strings,
         "oracle": _cmd_oracle,
+        "ssh": _cmd_ssh,
+        "wireguard": _cmd_wireguard,
     }
     handler = handlers.get(args.command)
     if handler is None:

@@ -352,6 +352,9 @@ the OpenSSH keylog-patch `NEWKEYS` lines (proven keys only unless `--export-unve
 (`<KEXINIT cookie> SHARED_SECRET <K>`) for each proven K whose KEXINIT cookie is located in
 the same process (libssh, Paramiko). OpenSSH and Dropbear sessions get no line, since their
 processes no longer hold K (see the [plugin reference](../vol3/USAGE.md)).
+Their session keys still decrypt them. Export the keys with `--export json --export-unverified`,
+then run `memdiver ssh decrypt-pcap` (see
+[SSH session decryption](../quickstart/cli.md#ssh-session-decryption)).
 The wolfSSH layout is checked on captures of wolfSSH 1.4.20 only.
 `--fast` makes the Tier A proof faster but not exhaustive (it screens each candidate by
 the first hash block of its keys and can miss a key found only as its second half); use it

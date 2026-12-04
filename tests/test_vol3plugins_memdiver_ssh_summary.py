@@ -28,8 +28,8 @@ Processes: 69 read, 32 analysed, 23 with recovered material
 Sessions:  12
 
 ID  Processes                          Cipher             Best check  Unverified  Key log
-1   openssh:10000 <-> dropbear:10059   chacha20-poly1305  Structure   0           Skipped
-2   openssh:10048 <-> openssh:10137    chacha20-poly1305  Structure   0           Skipped
+1   openssh:10000 <-> dropbear:10059   chacha20-poly1305  Structure   0           Keys only
+2   openssh:10048 <-> openssh:10137    chacha20-poly1305  Structure   0           Keys only
 3   python3:11584 <-> libssh:11595     aes256-ctr         KDF         0           Exported
 4   paramiko:11641 <-> dropbear:11648  aes256-ctr         KDF         0           Exported
 5   paramiko:11652 <-> dropbear:11659  aes256-ctr         KDF         0           Exported
@@ -39,7 +39,7 @@ ID  Processes                          Cipher             Best check  Unverified
 9   paramiko:11715 <-> openssh:11861   aes256-ctr         KDF         2           Exported
 10  paramiko:11741 <-> openssh:11958   aes256-ctr         KDF         2           Exported
 11  paramiko:11773 <-> openssh:11963   aes256-ctr         KDF         2           Exported
-12  openssh:12374                      chacha20-poly1305  Structure   0           Skipped
+12  openssh:12374                      chacha20-poly1305  Structure   0           Keys only
 
 Material records: 108
   Cipher keys:     46
@@ -57,7 +57,8 @@ Legend (labels in the Best check column and in --details):
 
 Wireshark:
   Exported:  9 sessions, 10 SHARED_SECRET entries
-  Skipped:   3 sessions; shared secret K not recovered
+  Skipped:   3 sessions; no K in memory, traffic keys recovered
+  Decrypt keys-only sessions with --export json --export-unverified and memdiver ssh decrypt-pcap, or in Wireshark with memdiver ssh keyfile and memdiver ssh lua-path
 
 Files:
   Key log:   out/ssh_keys.wireshark-9.log
@@ -218,7 +219,7 @@ def test_key_log_column_cases():
     no_cookie = {11698}
     data = _input(exported=KDF_PIDS - no_cookie, no_cookie=no_cookie)
     cells = _column(_lines(data), "Key log")
-    assert cells[7] == "Skipped" and cells[2] == "Exported" and cells[0] == "Skipped"
+    assert cells[7] == "Skipped" and cells[2] == "Exported" and cells[0] == "Keys only"
     assert set(_column(_lines(_input(exported=None)), "Key log")) == {"-"}
 
 
@@ -267,8 +268,9 @@ def test_wireshark_skipped_grouped_by_reason():
     data = _input(exported=KDF_PIDS - no_cookie, no_cookie=no_cookie)
     assert _section(_lines(data), "Wireshark:") == [
         "  Exported:  7 sessions, 10 SHARED_SECRET entries",
-        "  Skipped:   3 sessions; shared secret K not recovered",
-        "  Skipped:   2 sessions; KEXINIT cookie not found"]
+        "  Skipped:   3 sessions; no K in memory, traffic keys recovered",
+        "  Skipped:   2 sessions; KEXINIT cookie not found",
+        "  " + S.KEYS_ONLY_HINT]
 
 
 def test_wireshark_skipped_omitted_when_none():
@@ -322,6 +324,50 @@ def test_singular_counts():
     assert lines[:2] == ["Processes: 1 read, 1 analysed, 1 with recovered material",
                          "Sessions:  1"]
     assert _section(lines, "Wireshark:") == [
+        "  Exported:  0 sessions",
+        "  Skipped:   1 session; no K in memory, traffic keys recovered",
+        "  " + S.KEYS_ONLY_HINT]
+
+
+def _no_traffic_key_session(pid):
+    """A K-less session with no checked cipher key: MAC keys and an unverified cipher key."""
+    rows = [_row("dropbear", "C", "c2s", "mac", HMAC, _bytes(600), M.PROVEN_DERIVED),
+            _row("dropbear", "C", "s2c", "key", AES, _bytes(601), E.UNVERIFIED)]
+    return [(pid, "dropbear", row) for row in rows]
+
+
+def test_no_k_without_traffic_keys_keeps_the_not_recovered_reason():
+    data = S.SummaryInput(V.group_sessions(_no_traffic_key_session(600)), 1, 1, set())
+    lines = _lines(data)
+    assert _column(lines, "Key log") == ["Skipped"]
+    assert _section(lines, "Wireshark:") == [
+        "  Exported:  0 sessions", "  Skipped:   1 session; shared secret K not recovered"]
+
+
+def test_keys_only_and_no_k_are_separate_reasons():
+    entries = _tier_c_session(500, 1) + _no_traffic_key_session(600)
+    data = S.SummaryInput(V.group_sessions(entries), 2, 2, set())
+    assert [S.session_export_status(s, data) for s in data.sessions] == [
+        S.EXPORT_KEYS_ONLY, S.EXPORT_NO_K]
+    assert _section(_lines(data), "Wireshark:") == [
+        "  Exported:  0 sessions",
+        "  Skipped:   1 session; no K in memory, traffic keys recovered",
+        "  Skipped:   1 session; shared secret K not recovered",
+        "  " + S.KEYS_ONLY_HINT]
+
+
+def test_has_traffic_keys():
+    keys_only, no_keys = V.group_sessions(_tier_c_session(500, 1) + _no_traffic_key_session(600))
+    assert S.has_traffic_keys(keys_only) and not S.has_traffic_keys(no_keys)
+
+
+def test_rejected_key_is_not_a_traffic_key():
+    rejected = [(500, "dropbear", _row("dropbear", "C", d, "key", AES, _bytes(1 + i), E.REJECTED))
+                for i, d in enumerate(("c2s", "s2c"))]
+    data = S.SummaryInput(V.group_sessions(rejected), 1, 1, set())
+    assert not S.has_traffic_keys(data.sessions[0])
+    assert S.session_export_status(data.sessions[0], data) == S.EXPORT_NO_K
+    assert _section(_lines(data), "Wireshark:") == [
         "  Exported:  0 sessions", "  Skipped:   1 session; shared secret K not recovered"]
 
 

@@ -1,10 +1,11 @@
-"""tools/wireguard/decrypt_pcap.py: WireGuard transport decryption with exported transport keys.
+"""memdiver.core.decryption_helper.wireguard: WireGuard transport decryption with exported keys.
 
 Synthetic captures (packets sealed with known keys) cover every link type, pcap and pcapng input,
 the padding trim, keepalives, unknown receivers, the output format, both key export formats and
-the error paths; one test runs the tool on the committed initiator sample with the ground-truth
-keys of ``samples/samples.json``. The gate helper ``tests/_wg_pcap_decrypt.py`` must return the
-same counts as the tool, since it delegates to it.
+the error paths (through ``memdiver.cli._wireguard_decrypt_pcap``, the command line surface of
+``memdiver wireguard decrypt-pcap`` and ``tools/wireguard/decrypt_pcap.py``); one test runs the
+decrypter on the committed initiator sample with the ground-truth keys of ``samples/samples.json``. The gate helper ``tests/_wg_pcap_decrypt.py`` must return the
+same counts as the decrypter, since it delegates to it.
 """
 from __future__ import annotations
 
@@ -16,9 +17,10 @@ from pathlib import Path
 import pytest
 from cryptography.hazmat.primitives.ciphers.aead import ChaCha20Poly1305
 
+from memdiver.cli import _wireguard_decrypt_pcap as cli_tool
+from memdiver.core.decryption_helper import wireguard as tool
 from tests import _wg_pcap_decrypt
 
-tool = _wg_pcap_decrypt.load_tool()
 SAMPLES = Path(__file__).resolve().parents[1] / "samples"
 
 KEY_A = bytes(range(32))                 # recv key of the local side, opens receiver LOCAL
@@ -202,7 +204,7 @@ def test_gate_helper_returns_the_tools_counts(tmp_path):
 def _run(tmp_path, capsys, capture, export_doc=None, export_text=None):
     export = tmp_path / "export.json"
     export.write_text(export_text if export_text is not None else json.dumps(export_doc))
-    code = tool.main([str(capture), str(export), "-o", str(tmp_path / "out.pcap")])
+    code = cli_tool.main([str(capture), str(export), "-o", str(tmp_path / "out.pcap")])
     streams = capsys.readouterr()
     return code, streams.out, streams.err
 

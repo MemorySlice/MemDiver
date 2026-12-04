@@ -144,6 +144,39 @@ To compare a handshake field across multiple runs, use `locate-field-pairs`. Eac
 
 Use `inspect-pcap-protocols` to inventory the protocols, sessions, and registered adapters for a packet capture. It requires TShark. Use `verify-pcap-candidate` to check a candidate against a capture with the matching adapter. Supply the candidate through a private file or standard input.
 
+## SSH session decryption
+
+`ssh` decrypts captured SSH sessions with the session keys that the `memdiver.ssh.SSHKeys` Volatility 3 plugin writes with `--export json --export-unverified`. OpenSSH and Dropbear wipe the shared secret K after the key exchange. Wireshark needs K, so it cannot decrypt these sessions. The session keys stay in memory and decrypt them.
+
+- `decrypt-pcap` writes a plaintext listing (mode 0600). It checks every Poly1305 tag and HMAC. The console gets a summary per connection.
+- `keyfile` writes the key file for the Wireshark Lua dissector (mode 0600).
+- `lua-path` prints the path of the installed Lua dissector.
+
+The capture must be a classic libpcap file. Convert a pcapng file with `editcap -F pcap`.
+
+```bash
+memdiver ssh decrypt-pcap out/ssh_keys.json ssh_lo.pcap --out out/ssh_listing.txt
+memdiver ssh keyfile out/ssh_keys.json ssh_lo.pcap --out ssh_session_keys.txt
+tshark -X lua_script:"$(memdiver ssh lua-path)" -o sshdec.keyfile:ssh_session_keys.txt -r ssh_lo.pcap -Y sshdec
+```
+
+See [the memdiver.ssh plugin page](../vol3/plugins/memdiver_ssh.md) for the key export.
+
+## WireGuard transport decryption
+
+`wireguard decrypt-pcap` decrypts the WireGuard transport packets of a wire capture with the transport keys that the `linux.wireguard` and `memdiver.wireguard_go` Volatility 3 plugins write with `--export keylog`. A finished handshake zeroes the ephemeral private key that Wireshark needs. The transport keys stay in memory and decrypt the packets.
+
+- The key export is `wireguard.wg-transport.json`, `wireguard_go.wg-transport.json` or `wireguard_go.json` (`memdiver.wireguard_go --export json`).
+- The capture can be pcap or pcapng.
+- `-o` writes the inner IP packets to a pcap (LINKTYPE_RAW) with the wire timestamps. Wireshark opens it directly.
+- The console gets counts per receiver index, never key bytes. Exit status: 0 decrypted, 1 nothing decrypted, 2 bad input.
+
+```bash
+memdiver wireguard decrypt-pcap capture.pcap out/wireguard.wg-transport.json -o out/decrypted.pcap
+```
+
+`tools/wireguard/decrypt_pcap.py` in a checkout takes the same arguments. See `tools/wireguard/README.md`.
+
 ## Detector fixtures
 
 `fixtures` gives a YARA rule or a key finder positive controls and decoys with a

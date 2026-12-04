@@ -11,6 +11,7 @@
   unverified;
 * ``Verification`` -- the meaning of every check that occurs (:data:`ssh_view.CHECK_LEGEND`);
 * ``Wireshark`` -- sessions exported to the key log, and the skipped ones grouped by reason;
+  sessions with traffic keys but no K (:data:`EXPORT_KEYS_ONLY`) add a line on how to use them;
 * ``Files`` -- the caller's export files in its order (omitted when there are none); an export
   that was refused or failed (:func:`refused_file`) shows ``not written (refused: <reason>)``.
 
@@ -49,13 +50,26 @@ EXPORT_NOT_REQUESTED = "not requested"
 EXPORT_INCLUDED = "included"
 EXPORT_NO_COOKIE = "no cookie"
 EXPORT_NO_K = "no K"
+#: No endpoint has K in memory, but the session's traffic (cipher) keys were recovered (OpenSSH
+#: and Dropbear clear K after the key exchange, other servers may hold no encoded K).
+#: Wireshark's key log takes only K.
+EXPORT_KEYS_ONLY = "keys only"
 EXPORT_LEFT_OUT = "left out"
+#: Check names of key rows that do not count as recovered traffic keys.
+NOT_TRAFFIC_KEY_CHECKS = ("Unverified", "Rejected")
 #: ... its ``Key log`` cell ...
-KEY_LOG_CELLS = {EXPORT_NOT_REQUESTED: "-", EXPORT_INCLUDED: "Exported"}
+KEY_LOG_CELLS = {EXPORT_NOT_REQUESTED: "-", EXPORT_INCLUDED: "Exported",
+                 EXPORT_KEYS_ONLY: "Keys only"}
 #: ... and the reason of a skipped session, in display order.
-SKIP_REASONS = ((EXPORT_NO_K, "shared secret K not recovered"),
+SKIP_REASONS = ((EXPORT_KEYS_ONLY, "no K in memory, traffic keys recovered"),
+                (EXPORT_NO_K, "shared secret K not recovered"),
                 (EXPORT_NO_COOKIE, "KEXINIT cookie not found"),
                 (EXPORT_LEFT_OUT, "not exported"))
+#: How to use the traffic keys of :data:`EXPORT_KEYS_ONLY` sessions (shown when there are any).
+#: OpenSSH Tier B keys are Unverified, so the JSON export needs ``--export-unverified``.
+KEYS_ONLY_HINT = ("Decrypt keys-only sessions with --export json --export-unverified and "
+                  "memdiver ssh decrypt-pcap, or in Wireshark with memdiver ssh keyfile and "
+                  "memdiver ssh lua-path")
 
 #: ``ExportFile.path`` of an export that was not written (refused or failed).
 NOT_WRITTEN_PATH = "-"
@@ -129,6 +143,13 @@ def has_recovered_k(endpoint) -> bool:
     return any(row.proven == KDF_VERDICT for row in endpoint.rows)
 
 
+def has_traffic_keys(session: Session) -> bool:
+    """True when the session holds a cipher key that passed a check (neither ``Unverified``
+    nor ``Rejected``)."""
+    return any(row.kind == "key" and check_name(row) not in NOT_TRAFFIC_KEY_CHECKS
+               for row in session.rows)
+
+
 def exported_pids(session: Session, data: SummaryInput) -> List[int]:
     """The session's endpoint pids whose K is in the key log, ascending."""
     exported = data.exported_pids or frozenset()
@@ -144,7 +165,7 @@ def session_export_status(session: Session, data: SummaryInput) -> str:
     if any(endpoint.pid in data.no_cookie_pids for endpoint in session.endpoints):
         return EXPORT_NO_COOKIE
     if not any(has_recovered_k(endpoint) for endpoint in session.endpoints):
-        return EXPORT_NO_K
+        return EXPORT_KEYS_ONLY if has_traffic_keys(session) else EXPORT_NO_K
     return EXPORT_LEFT_OUT
 
 
@@ -268,12 +289,17 @@ def _skipped_lines(statuses: List[str]) -> List[str]:
     return lines
 
 
+def _keys_only_hint(statuses: List[str]) -> List[str]:
+    """:data:`KEYS_ONLY_HINT` when a session has traffic keys but no K, else nothing."""
+    return [ITEM_INDENT + KEYS_ONLY_HINT] if EXPORT_KEYS_ONLY in statuses else []
+
+
 def _wireshark_section(data: SummaryInput) -> List[str]:
     if data.exported_pids is None:
         return ["Wireshark:", ITEM_INDENT + WIRESHARK_NOT_REQUESTED]
     statuses = [session_export_status(session, data) for session in data.sessions]
     exported = _field("Exported", _exported_text(statuses.count(EXPORT_INCLUDED), data))
-    return ["Wireshark:", exported] + _skipped_lines(statuses)
+    return ["Wireshark:", exported] + _skipped_lines(statuses) + _keys_only_hint(statuses)
 
 
 # --------------------------------------------------------------------------- Files

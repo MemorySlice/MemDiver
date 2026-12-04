@@ -1,16 +1,22 @@
-# decrypt_pcap.py: WireGuard Transport Decryption with Keys from Memory
+# memdiver wireguard decrypt-pcap: WireGuard Transport Decryption with Keys from Memory
 
-Decrypts the transport messages of a WireGuard wire capture with the transport keys that MemDiver's Volatility 3 plugins extract from memory, and writes the inner IP packets to a pcap that Wireshark opens directly.
+`memdiver wireguard decrypt-pcap` decrypts the transport messages of a WireGuard wire capture with the transport keys that MemDiver's Volatility 3 plugins extract from memory, and writes the inner IP packets to a pcap that Wireshark opens directly.
 
 ## Purpose
 
-Wireshark decrypts WireGuard transport data only when its key log holds the ephemeral private key of the handshake. A finished handshake zeroes that key, while the send and receive keys of the session stay in memory. `linux.wireguard` and `memdiver.wireguard_go` export those transport keys; this tool applies them to the capture. It is a step outside Wireshark: Wireshark has no setting for WireGuard transport keys.
+Wireshark decrypts WireGuard transport data only when its key log holds the ephemeral private key of the handshake. A finished handshake zeroes that key, while the send and receive keys of the session stay in memory. `linux.wireguard` and `memdiver.wireguard_go` export those transport keys; this command applies them to the capture. It is a step outside Wireshark: Wireshark has no setting for WireGuard transport keys.
 
 ## Requirements
 
 - Python 3.8 or later.
 - The `cryptography` package (ChaCha20-Poly1305). MemDiver depends on it, so `pip install memdiver` provides it; on its own, `pip install cryptography`.
-- A MemDiver checkout: the tool lives in the repository, not in the wheel.
+- MemDiver: `pip install memdiver` installs the command.
+
+## Location
+
+- Code: `memdiver.core.decryption_helper.wireguard` (`core/decryption_helper/wireguard/`): capture input, key exports, decryption, counts.
+- Command line surface: `memdiver.cli._wireguard_decrypt_pcap` (`memdiver wireguard decrypt-pcap`).
+- `tools/wireguard/decrypt_pcap.py`: a thin wrapper for checkouts. It takes the same arguments, prints the same output and returns the same exit status as the command. It runs the MemDiver of the checkout it ships in.
 
 ## Inputs and Output
 
@@ -22,7 +28,7 @@ Wireshark decrypts WireGuard transport data only when its key log holds the ephe
 
 Exit status: 0 when packets were decrypted, 1 when none was (the reason goes to stderr: no transport key in the export, no matching receiver index in the capture, or no valid tag), 2 for an unusable input (for example the Wireshark `.keylog` instead of the `.wg-transport.json`).
 
-The tool prints counts per receiver index, never key bytes.
+The command prints counts per receiver index, never key bytes.
 
 ## Usage
 
@@ -32,7 +38,7 @@ mkdir -p out
 vol -q -p "$(memdiver vol3 plugin-dir)" -s symbols -f memory.lime -o out linux.wireguard --export keylog
 
 # Decrypt the capture with them
-python tools/wireguard/decrypt_pcap.py capture.pcap out/wireguard.wg-transport.json -o out/decrypted.pcap
+memdiver wireguard decrypt-pcap capture.pcap out/wireguard.wg-transport.json -o out/decrypted.pcap
 
 # Open the inner packets
 wireshark -r out/decrypted.pcap
@@ -46,7 +52,7 @@ The wireguard-go initiator sample of this repository (`samples/`), with the keys
 
 ```bash
 # Decrypt the transport messages with the transport keys from memory
-python tools/wireguard/decrypt_pcap.py samples/wg_initiator_20260808_125548.pcap \
+memdiver wireguard decrypt-pcap samples/wg_initiator_20260808_125548.pcap \
     out/initiator/wireguard_go.wg-transport.json -o out/initiator/wg_initiator_decrypted.pcap
 ```
 
@@ -67,4 +73,6 @@ Receiver indices with `0 of N` belong to sessions whose keys were no longer in m
 
 A type-4 message is `type (1) | reserved (3) | receiver index (4, LE) | counter (8, LE) | ciphertext + Poly1305 tag`. The receiver index selects the keys: the receiver's receive key (its local index) and the sender's send key (its remote index) both open it. The nonce is four zero bytes followed by the counter; there is no associated data. Only packets whose tag verifies are written.
 
-Tests: `tests/test_wireguard_decrypt_pcap.py`.
+In a checkout, `python tools/wireguard/decrypt_pcap.py` replaces `memdiver wireguard decrypt-pcap` in these commands.
+
+Tests: `tests/test_wireguard_decrypt_pcap.py` (decrypter) and `tests/test_wireguard_decrypt_pcap_cli.py` (command and wrapper).

@@ -102,11 +102,11 @@ Processes: 69 read, 32 analysed, 23 with recovered material
 Sessions:  12
 
 ID   Processes                          Cipher             Best check  Unverified  Key log
-1    openssh:10000 <-> openssh:10137    chacha20-poly1305  Structure   0           Skipped
-2    openssh:10048 <-> dropbear:10059   chacha20-poly1305  Structure   0           Skipped
+1    openssh:10000 <-> openssh:10137    chacha20-poly1305  Structure   0           Keys only
+2    openssh:10048 <-> dropbear:10059   chacha20-poly1305  Structure   0           Keys only
 3    python3:11584 <-> libssh:11595     aes256-ctr         KDF         0           Exported
 ...
-12   openssh:12374                      chacha20-poly1305  Structure   0           Skipped
+12   openssh:12374                      chacha20-poly1305  Structure   0           Keys only
 
 Material records: 108
   Cipher keys:     46
@@ -121,7 +121,8 @@ Legend (labels in the Best check column and in --details):
 
 Wireshark:
   Exported:  9 sessions, 10 SHARED_SECRET entries
-  Skipped:   3 sessions; shared secret K not recovered
+  Skipped:   3 sessions; no K in memory, traffic keys recovered
+  Decrypt keys-only sessions with --export json --export-unverified and memdiver ssh decrypt-pcap, or in Wireshark with memdiver ssh keyfile and memdiver ssh lua-path
 
 Files:
   Key log:   out/ssh_keys.wireshark-9.log
@@ -129,10 +130,10 @@ Files:
 ```
 
 - `Processes`: the processes read, the processes analysed and the processes with recovered material. An export without `--pid`/`--comm` reads every process, then analyses only those whose memory holds an SSH identification string or KEX name.
-- The session table: one row per session. `Processes` names its processes as `impl:pid`. `Best check` is the strongest verification of its records. `Unverified` counts its unverified records. `Key log` says whether the session is in the Wireshark key log.
+- The session table: one row per session. `Processes` names its processes as `impl:pid`. `Best check` is the strongest verification of its records. `Unverified` counts its unverified records. `Key log` says whether the session is in the Wireshark key log. `Exported` means it is. `Keys only` means the traffic keys were recovered but no `K` was found in memory. OpenSSH and Dropbear clear `K` after the key exchange. Other servers, for example Paramiko, can hold no encoded `K`. Wireshark's key log takes only `K`. These keys still decrypt the session with `memdiver ssh decrypt-pcap`. `Skipped` means the session is not in the key log for another reason.
 - `Material records`: the key records per kind, with the unverified ones in brackets.
 - `Verification`: the meaning of each check that occurs.
-- `Wireshark`: only with `--export wireshark`. The sessions exported and skipped, with the reason.
+- `Wireshark`: only with `--export wireshark`. The sessions exported and skipped, with the reason. `no K in memory, traffic keys recovered` counts the `Keys only` sessions. A last line then says how to decrypt them. `shared secret K not recovered` counts the sessions with no `K` and no checked traffic key.
 - `Files`: one line per file the run wrote, with its path. When a name is taken, Volatility's file handler picks another one (`ssh_keys.wireshark-9.log`), and this line names the file actually written.
 
 When no key is found, the overview says so and suggests `--all-regions` or `--comm`/`--pid`.
@@ -294,7 +295,7 @@ The plugin writes no line in three cases.
 
 The first case is a proven `K` whose cookie is not located (Go `x/crypto/ssh`, wolfSSH and a resident OpenSSH `K` keep no cookie after the key exchange). The second is a `K` longer than Wireshark's 512 bytes. The third is a session whose process holds no `K` at all (OpenSSH and Dropbear free or zero it after the key exchange, and a Paramiko server whose encoded `K` is gone).
 
-Their Tier B/C or `peer-bound` session keys are in the other exports.
+Their Tier B/C or `peer-bound` session keys are in the other exports. In the overview such a session without `K` shows `Keys only` in the `Key log` column. Its traffic keys still decrypt it. Write them with `--export json --export-unverified`, then use `memdiver ssh decrypt-pcap`. OpenSSH Tier B keys are `Unverified`, so `--export json` alone leaves them out. For Wireshark, write the key file with `memdiver ssh keyfile` and load the Lua dissector that `memdiver ssh lua-path` names. See [SSH session decryption](../../quickstart/cli.md#ssh-session-decryption).
 
 The client of such a session usually has the line, because Wireshark decrypts the connection from either end's `K`.
 

@@ -2,36 +2,25 @@
 
 Used by the corpus gate (C-WG5, C-WGGO3): the keys come from ``wireguard.wg-transport.json`` /
 ``wireguard_go.wg-transport.json`` (written by ``--export keylog``), the packets from the capture's
-wire pcap. The decryption itself is the user-facing tool ``tools/wireguard/decrypt_pcap.py``
-(one implementation); this module keeps the gate's interface on top of it and never prints or
-returns key bytes (only ``sha256`` prefixes).
+wire pcap. The decryption itself is the user-facing decrypter
+``memdiver.core.decryption_helper.wireguard`` (one implementation; command line
+``memdiver wireguard decrypt-pcap`` and ``tools/wireguard/decrypt_pcap.py``); this module keeps
+the gate's interface on top of it and never prints or returns key bytes (only ``sha256`` prefixes).
 
 A type-4 message (``type, 3 reserved, receiver index u32 LE, counter u64 LE, ciphertext+tag``)
 carries the RECEIVER's index: the receiver's ``recv_key`` (its ``local_index``) and the sender's
 ``send_key`` (its ``remote_index``) both open it. Nonce = 4 zero bytes || counter (LE).
 """
 import collections
-import importlib.util
-import sys
-from pathlib import Path
 
+from memdiver.core.decryption_helper import wireguard as tool
 from tests._wg_go_corpus import sha256_prefix
-
-TOOL_PATH = Path(__file__).resolve().parents[1] / "tools" / "wireguard" / "decrypt_pcap.py"
-TOOL_MODULE = "memdiver_tools_wireguard_decrypt_pcap"
 
 
 def load_tool():
-    """The ``tools/wireguard/decrypt_pcap.py`` module (``tools/`` is not a package)."""
-    if TOOL_MODULE not in sys.modules:
-        spec = importlib.util.spec_from_file_location(TOOL_MODULE, TOOL_PATH)
-        module = importlib.util.module_from_spec(spec)
-        sys.modules[TOOL_MODULE] = module        # dataclasses resolve annotations via sys.modules
-        spec.loader.exec_module(module)
-    return sys.modules[TOOL_MODULE]
+    """The WireGuard decrypter package (``memdiver.core.decryption_helper.wireguard``)."""
+    return tool
 
-
-tool = load_tool()
 
 # A key's digest: the residency reports' sha256 prefix, so gate rows compare with either source.
 fingerprint = sha256_prefix

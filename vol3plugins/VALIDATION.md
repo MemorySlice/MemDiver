@@ -99,9 +99,9 @@ Traffic decryption requires the tools named in each example. Example 3's mount d
 | What you need to know | Details |
 |---|---|
 | **Question** | Can recovered SSH material enable authenticated decryption of the recorded connections? |
-| **Required files** | v2f image (`ubuntu-24.04-secrets-x86-4level-v2f-traffic_6.8.0-136-generic.lime`), shared Linux ISF, `secrets.json` for comparison, and v2f `traffic.tar`. The ChaCha demonstration additionally uses `ssh_wireshark_demo.tar.gz`. |
+| **Required files** | v2f image (`ubuntu-24.04-secrets-x86-4level-v2f-traffic_6.8.0-136-generic.lime`), shared Linux ISF, `secrets.json` for comparison, and v2f `traffic.tar`. The ChaCha decryption uses the `memdiver ssh` commands. It no longer needs `ssh_wireshark_demo.tar.gz`. |
 | **Reference** | Guest logs supply the key reference for nine AES connections. Authenticated decryption checks the two ChaCha connections. |
-| **Recorded result** | All 63 logged session values are present in the plugin output or key log. Stock Wireshark decrypts the nine AES connections. The two ChaCha connections use the separate demo helper. |
+| **Recorded result** | All 63 logged session values are present in the plugin output or key log. Stock Wireshark decrypts the nine AES connections. `memdiver ssh decrypt-pcap` decrypts the two ChaCha connections. |
 | **Boundary** | Availability of SSH session keys does not guarantee that the shared secret required by the stock Wireshark key-log format is still resident. |
 
 
@@ -153,12 +153,12 @@ When `linux.pslist` lists processes such as `systemd`, Volatility has identified
 
 ```bash
 vol -q --offline -p "$(memdiver vol3 plugin-dir)" \
-    -s symbols -f "$image" -r json -o out memdiver.ssh.SSHKeys --export wireshark > rows.json
+    -s symbols -f "$image" -o out memdiver.ssh.SSHKeys --export wireshark
 ```
 
 `--export wireshark` writes an SSH key log to the directory set by `-o`. Use `--pid` or `--comm` to limit the scan. [SSHKeys options](https://memoryslice.github.io/MemDiver/vol3/plugins/memdiver_ssh.html)
 
-The all-process warning is expected when you omit `--pid` and `--comm`. The plugin checks each process for an SSH identification string or key exchange name before analysing it. This command writes `out/ssh_keys.wireshark.log`, and `-r json` gives the flat rows in `rows.json`. Without `-r json` the plugin prints a short session overview instead. A repeat run with Volatility 3 Framework 2.28.2 exported 10 `SHARED_SECRET` entries. TShark 4.6.7 verified good MACs on 59 frames across nine streams using that log.
+The all-process warning is expected when you omit `--pid` and `--comm`. The plugin checks each process for an SSH identification string or key exchange name before analysing it. This command writes `out/ssh_keys.wireshark.log`. A run with Volatility 3 Framework 2.28.2 exported 10 `SHARED_SECRET` entries. TShark 4.6.7 verified good MACs on 59 frames across nine streams using that log.
 
 To inspect one OpenSSH process in the terminal, select PID 11860 in v2f.
 
@@ -261,14 +261,29 @@ tshark -r ssh_lo.pcap -o ssh.keylog_file:out/ssh_keys.wireshark.log -Y 'ssh.mac.
 
 *Figure 4: Frame 114, Channel Data from the server: `memdiver-gt-server exec: echo memdiver-libssh-session`, MAC Good, sequence number 5.*
 
-The stock SSH dissector needs the shared secret K. The OpenSSH and Dropbear endpoints cleared K after the exchange. Their session keys are still in memory. Use the Lua demo from the Linux dataset to read these two connections. Unpack the whole archive so the converter can import its companion decryption module.
+The stock SSH dissector needs the shared secret K. The OpenSSH and Dropbear endpoints cleared K after the exchange. Their session keys are still in memory. In the SSHKeys overview these sessions show `Keys only` in the `Key log` column. A search of the whole image found no K and no X25519 ephemeral private key for these two sessions. Thus no `SHARED_SECRET` line is possible for them. The `memdiver ssh` commands decrypt them with the session keys. [SSH session decryption](https://memoryslice.github.io/MemDiver/quickstart/cli.html#ssh-session-decryption)
+
+First export the session keys as JSON. OpenSSH Tier B keys are `Unverified`, so add `--export-unverified`. The default process name set does not include every client in v2f. `--comm` replaces that set, so name all SSH processes:
 
 ```bash
-tar -xzf "$corpus/ssh_wireshark_demo.tar.gz"
 vol -q -p "$(memdiver vol3 plugin-dir)" -s symbols --offline -f "$image" \
-    -o out memdiver.ssh.SSHKeys --export json
-python -I ssh_wireshark_demo/ssh_keyfile_from_memdiver.py out/ssh_keys.json ssh_lo.pcap --out ssh_session_keys.txt
-tshark -X lua_script:ssh_wireshark_demo/ssh_session_keys.lua -o sshdec.keyfile:ssh_session_keys.txt -r ssh_lo.pcap \
+    -o out memdiver.ssh.SSHKeys --export json --export-unverified \
+    --comm ssh sshd dropbear python3 libssh_client
+```
+
+`memdiver ssh decrypt-pcap` writes a plaintext listing of every decrypted message (mode 0600). It checks every Poly1305 tag and HMAC. The console gets a summary per connection. The capture must be a classic libpcap file.
+
+```bash
+memdiver ssh decrypt-pcap out/ssh_keys.json ssh_lo.pcap --out out/ssh_listing.txt
+```
+
+On v2f it decrypts all 11 connections, 178 packets in total. Every tag and MAC verifies. This includes the two chacha20-poly1305 connections that the Wireshark key log cannot open.
+
+To see the same packets in Wireshark, write the key file with `memdiver ssh keyfile` and load the Lua dissector that `memdiver ssh lua-path` names:
+
+```bash
+memdiver ssh keyfile out/ssh_keys.json ssh_lo.pcap --out ssh_session_keys.txt
+tshark -X lua_script:"$(memdiver ssh lua-path)" -o sshdec.keyfile:ssh_session_keys.txt -r ssh_lo.pcap \
        -Y sshdec.msg_type -T fields -e frame.number -e tcp.stream -e sshdec.direction \
        -e sshdec.seq -e sshdec.msg_name -e sshdec.summary
 ```
@@ -288,9 +303,9 @@ tshark -X lua_script:ssh_wireshark_demo/ssh_session_keys.lua -o sshdec.keyfile:s
 ...
 ```
 
-The demo decrypts 57 messages on the OpenSSH connection and 55 on the Dropbear connection. Together with the nine AES streams, this covers all eleven connections. Figure 5 shows the OpenSSH public-key authentication.
+The Lua dissector decrypts 57 frames (59 messages) on the OpenSSH connection and 55 on the Dropbear connection. Together with the nine AES streams, this covers all eleven connections. Figure 5 shows the OpenSSH public-key authentication.
 
-![Figure 5: OpenSSH chacha20-poly1305 decrypted by the Lua demo](figures/05_ssh_lua_openssh_chacha.png)
+![Figure 5: OpenSSH chacha20-poly1305 decrypted by the Lua dissector](figures/05_ssh_lua_openssh_chacha.png)
 
 *Figure 5: The OpenSSH connection on port 22 (chacha20-poly1305, sntrup761x25519 KEX) decrypted with the session keys from memory. Frame 26 is the signed USERAUTH_REQUEST.*
 
@@ -380,7 +395,7 @@ REMOTE_STATIC_PUBLIC_KEY = <b64>
 Extract the capture from the v2g traffic archive.
 
 ```bash
-tar -xf ubuntu-24.04-secrets-x86-4level-v2g-wggo-traffic_6.8.0-136-generic.traffic.tar ./wggo_gtgvA.pcap
+tar -xf ubuntu-24.04-secrets-x86-4level-v2g-wggo-traffic_6.8.0-136-generic.traffic.tar.xz ./wggo_gtgvA.pcap
 ```
 
 Open `wggo_gtgvA.pcap` in Wireshark. Before key import, the static key and timestamp are encrypted in each of the seven handshake initiations. All 1661 transport payloads are also encrypted (Figure 6).
@@ -426,15 +441,15 @@ Wireshark decrypts the initiator's static key and timestamp in all seven initiat
 
 #### Decrypted Traffic: a Step outside Wireshark
 
-The static keys expose handshake fields. To read the tunnel traffic, use the transport keys in `out/wireguard_go.wg-transport.json`. The repository includes a Python helper for this step. It checks each message's ChaCha20-Poly1305 tag with the recovered key and packet counter. It writes the authenticated inner IP packets to a new capture with the original timestamps. The helper uses MemDiver's `cryptography` dependency. [Helper source](../tools/wireguard/decrypt_pcap.py) · [Usage](../tools/wireguard/README.md)
+The static keys expose handshake fields. To read the tunnel traffic, use the transport keys in `out/wireguard_go.wg-transport.json`. The repository includes a Python helper for this step. It checks each message's ChaCha20-Poly1305 tag with the recovered key and packet counter. It writes the authenticated inner IP packets to a new capture with the original timestamps. The helper uses MemDiver's `cryptography` dependency. [Helper source](../core/decryption_helper/wireguard/) · [Usage](../tools/wireguard/README.md)
 
 Run the plugin once to create the two exports. [Run wireguard-go](#run-wireguard-go)
 
-Run the following commands in the directory that contains `wggo_gtgvA.pcap` and `out`. The commands use a MemDiver checkout at `MemDiver/`.
+Run the following commands in the directory that contains `wggo_gtgvA.pcap` and `out`. The commands use the installed `memdiver` command.
 
 ```bash
 # Decrypt the transport messages.
-python MemDiver/tools/wireguard/decrypt_pcap.py wggo_gtgvA.pcap out/wireguard_go.wg-transport.json \
+memdiver wireguard decrypt-pcap wggo_gtgvA.pcap out/wireguard_go.wg-transport.json \
     -o out/wggo_gtgvA_decrypted.pcap
 
 # Open the capture of the inner packets.
@@ -765,7 +780,7 @@ Wireshark decrypted the static key and timestamp in 8 of 169 initiations. The st
 
 #### Decrypted Traffic: a Step outside Wireshark
 
-The exported key log contains one ephemeral private key for the handshake to the unreachable peer. The capture has no response or transport data for that handshake. To authenticate the live peer's transport packets, use the keys in `out/wireguard.wg-transport.json` with the helper from [Example 2](#run-wireguard-go). [Decryption helper](../tools/wireguard/decrypt_pcap.py) · [Usage](../tools/wireguard/README.md)
+The exported key log contains one ephemeral private key for the handshake to the unreachable peer. The capture has no response or transport data for that handshake. To authenticate the live peer's transport packets, use the keys in `out/wireguard.wg-transport.json` with the helper from [Example 2](#run-wireguard-go). [Decryption helper](../core/decryption_helper/wireguard/) · [Usage](../tools/wireguard/README.md)
 
 ```bash
 # 1. Every WireGuard interface: Wireshark key log + transport keys
@@ -777,7 +792,7 @@ vol -q -p "$(memdiver vol3 plugin-dir)" -s symbols -f ubuntu-24.04-secrets-x86-4
 tar -xf ubuntu-24.04-secrets-x86-4level-v2f-traffic_6.8.0-136-generic.traffic.tar ./wg_gtvethA.pcap
 
 # 3. Decrypt the transport messages with the memory-proven transport keys
-python MemDiver/tools/wireguard/decrypt_pcap.py wg_gtvethA.pcap out/wireguard.wg-transport.json \
+memdiver wireguard decrypt-pcap wg_gtvethA.pcap out/wireguard.wg-transport.json \
     -o out/wg_gtvethA_decrypted.pcap
 
 # 4. Open the decrypted inner packets
@@ -813,7 +828,7 @@ The helper authenticated 482 of 1661 transport messages. It verified every tag f
 
 ![Figure 13: Kernel WireGuard transport packets decrypted with keys from memory](figures/13_kwg_decrypted_transport.png)
 
-*Figure 13: `out/wg_gtvethA_decrypted.pcap` in Wireshark: the inner packets of the tunnel, ICMP echo requests and replies between 10.200.0.1 and 10.200.0.2, decrypted by `decrypt_pcap.py` with the transport keys extracted by `linux.wireguard`. Frame 1 is expanded.*
+*Figure 13: `out/wg_gtvethA_decrypted.pcap` in Wireshark: the inner packets of the tunnel, ICMP echo requests and replies between 10.200.0.1 and 10.200.0.2, decrypted by `memdiver wireguard decrypt-pcap` with the transport keys extracted by `linux.wireguard`. Frame 1 is expanded.*
 
 ---
 
@@ -1776,7 +1791,7 @@ The Linux captures (v2b, v2c, v2f, v2g) are LiME images of a 4 GiB QEMU guest, a
 | 1, 4 | Ground truth | `ubuntu-24.04-secrets-x86-4level-v2f-traffic_6.8.0-136-generic.secrets.json` | 174 KB | `9c8a1ddd2b64c704` |
 | 1, 4 | Packet captures (tar) | `ubuntu-24.04-secrets-x86-4level-v2f-traffic_6.8.0-136-generic.traffic.tar` | 430 KB | `8caf2e20782c05a9` |
 | 1 | SSH capture (in the tar) | `ssh_lo.pcap` | 74 KB | `6dcdbc703a7f8a1e` |
-| 1 | Lua demo for chacha20-poly1305 SSH | `ssh_wireshark_demo.tar.gz` | 27 KB | `87ecb581306f6364` |
+| 1 | Earlier standalone Lua demo for chacha20-poly1305 SSH (not needed, `memdiver ssh` ships it) | `ssh_wireshark_demo.tar.gz` | 27 KB | `87ecb581306f6364` |
 | 4 | WireGuard capture (in the tar) | `wg_gtvethA.pcap` | 344 KB | `b509fa55c255fa39` |
 | 2 | Memory image | `ubuntu-24.04-secrets-x86-4level-v2g-wggo-traffic_6.8.0-136-generic.lime` | 4.3 GB | `f34b53dbc51a02e20` |
 | 2 | Ground truth | `ubuntu-24.04-secrets-x86-4level-v2g-wggo-traffic_6.8.0-136-generic.secrets.json` | 4.6 KB | `e1b744da248d07f1` |

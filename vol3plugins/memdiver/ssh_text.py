@@ -16,8 +16,9 @@ and holds:
 import re
 from typing import List, Sequence
 
-from .ssh_summary import (EXPORT_INCLUDED, EXPORT_LEFT_OUT, EXPORT_NO_COOKIE,
-                          EXPORT_NOT_REQUESTED, SummaryInput, exported_pids, has_recovered_k, session_export_status,
+from .ssh_summary import (EXPORT_INCLUDED, EXPORT_KEYS_ONLY, EXPORT_LEFT_OUT, EXPORT_NO_COOKIE,
+                          EXPORT_NO_K, EXPORT_NOT_REQUESTED, KEYS_ONLY_HINT, SKIP_REASONS,
+                          SummaryInput, exported_pids, has_recovered_k, session_export_status,
                           table_lines)
 from .ssh_view import (KNOWN_DIRECTIONS, Endpoint, Session, fingerprint, peer_pids,
                        process_name, short_cipher, verification_label)
@@ -42,13 +43,17 @@ PEER_CONTEXT = re.compile(r"^peer ([0-9,]+)\b")
 UNKNOWN_LOCATION = "location not recorded"
 K_RECOVERED = "shared secret K recovered"
 K_NOT_RECOVERED = "shared secret K not recovered"
+#: Why a session is not in the key log: the overview's skip reasons, one source of truth.
+_SKIP_REASON = dict(SKIP_REASONS)
+NOT_IN_KEY_LOG = "Not in the Wireshark key log: "
 EXPORT_TEXTS = {
     EXPORT_NOT_REQUESTED: "Wireshark key log not requested.",
     EXPORT_INCLUDED: "Included in Wireshark key log using the verified K from PID %s.",
-    EXPORT_NO_COOKIE: "Not in the Wireshark key log: K recovered, KEXINIT cookie not found.",
-    EXPORT_LEFT_OUT: "Not in the Wireshark key log: K recovered, not exported.",
+    EXPORT_NO_COOKIE: NOT_IN_KEY_LOG + "K recovered, %s." % _SKIP_REASON[EXPORT_NO_COOKIE],
+    EXPORT_LEFT_OUT: NOT_IN_KEY_LOG + "K recovered, %s." % _SKIP_REASON[EXPORT_LEFT_OUT],
+    EXPORT_KEYS_ONLY: NOT_IN_KEY_LOG + "%s. %s." % (_SKIP_REASON[EXPORT_KEYS_ONLY], KEYS_ONLY_HINT),
 }
-EXPORT_NO_K_TEXT = "Not in the Wireshark key log: shared secret K not recovered."
+EXPORT_NO_K_TEXT = NOT_IN_KEY_LOG + _SKIP_REASON[EXPORT_NO_K] + "."
 
 
 # --------------------------------------------------------------------------- record table

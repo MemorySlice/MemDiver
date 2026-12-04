@@ -40,6 +40,12 @@ vol -p "$P" -f samples/wireguard_go_psk.msl -o out memdiver.wireguard_go --expor
 vol -p "$P" -f wg.msl memdiver.wireguard_go --dump-packets wg_packets --dump-pcap wg.pcapng
 ```
 
+`memdiver wireguard decrypt-pcap` decrypts a wire capture with the exported transport keys. It reads `wireguard_go.wg-transport.json` (`--export keylog`) or `wireguard_go.json` (`--export json`) and writes the inner IP packets to a pcap. See [WireGuard transport decryption](../../quickstart/cli.md#wireguard-transport-decryption).
+
+```bash
+memdiver wireguard decrypt-pcap capture.pcap out/wireguard_go.wg-transport.json -o out/decrypted.pcap
+```
+
 ## Output
 
 The default `quick` renderer summarizes the recovered material and verification. Add

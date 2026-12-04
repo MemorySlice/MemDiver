@@ -6,6 +6,7 @@ from memdiver.vol3plugins.memdiver import ssh_summary as S
 from memdiver.vol3plugins.memdiver import ssh_text as T
 from memdiver.vol3plugins.memdiver import ssh_view as V
 from tests.test_vol3plugins_memdiver_ssh_view import AES, CHACHA, HMAC, _bytes
+from tests.test_vol3plugins_memdiver_ssh_view import _row
 
 PARAMIKO_PID, OPENSSH_PID = 11698, 11860
 H_CONTEXT = "H 0x769e754b8640"
@@ -162,6 +163,13 @@ def test_export_lines():
     assert _block(entries, exported=frozenset(), no_cookie=frozenset({PARAMIKO_PID}))[-1] == \
         "  Not in the Wireshark key log: K recovered, KEXINIT cookie not found."
     assert _block(_chacha_entries(), exported=frozenset())[-1] == \
+        ("  Not in the Wireshark key log: no K in memory, traffic keys recovered. "
+         "Decrypt keys-only sessions with --export json --export-unverified and "
+         "memdiver ssh decrypt-pcap, "
+         "or in Wireshark with memdiver ssh keyfile and memdiver ssh lua-path.")
+    mac_only = [(500, "dropbear", _row("dropbear", "C", "c2s", "mac", HMAC, _bytes(500),
+                                        M.PROVEN_DERIVED))]
+    assert _block(mac_only, exported=frozenset())[-1] == \
         "  Not in the Wireshark key log: shared secret K not recovered."
 
 

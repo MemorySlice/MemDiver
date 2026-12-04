@@ -305,6 +305,14 @@ packages = [
     "memdiver.vol3plugins.msl",
     "memdiver.oracles",
     "memdiver.oracles.formats",
+    # Decryption of captured traffic with keys MemDiver recovered: SSH session
+    # decryption with the session keys memdiver.ssh.SSHKeys exports
+    # (`memdiver ssh ...`), plus its Wireshark Lua dissector (package data below).
+    "memdiver.core.decryption_helper",
+    "memdiver.core.decryption_helper.ssh_decrypt",
+    # WireGuard transport decryption with the transport keys linux.wireguard /
+    # memdiver.wireguard_go export (`memdiver wireguard decrypt-pcap`).
+    "memdiver.core.decryption_helper.wireguard",
 ]
 
 [tool.pytest.ini_options]
@@ -745,6 +753,8 @@ memdiver = [
     "docs/**/*.toml",
     # Volatility 3 recipe-v2 plugin template read by architect/vol3_recipe.py.
     "architect/templates/*.tmpl",
+    # Wireshark Lua dissector printed by `memdiver ssh lua-path`.
+    "core/decryption_helper/ssh_decrypt/*.lua",
     "frontend/dist/*",
     "frontend/dist/**/*",
 ]

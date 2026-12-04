@@ -1,3 +1,4 @@
+# misc stuff during development
 __pycache__/
 *.pyc
 *.pyo
@@ -6,6 +7,7 @@ __pycache__/
 *.egg-info/
 *.msl
 *.txt
+*.tsv
 dist/
 symbols/
 synth/
@@ -15,6 +17,8 @@ build/
 !vol3plugins/figures/*.png
 !samples/figures/*.png
 !docs/_static/**/*.png
+SHA256SUMS
+*.pcap
 
 # npm workspaces: one hoisted install lives at the repo root. frontend/ and
 # tests/e2e/ no longer get their own tree from npm, but vite still writes

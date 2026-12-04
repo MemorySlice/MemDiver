@@ -747,11 +747,11 @@ tshark -r samples/wg_initiator_20260808_125548.pcap -o wg.keylog_file:out/initia
       2 0xc96ab469	WireGuard
 ```
 
-The two `WireGuard` lines of `0xc96ab469` are keepalives (no inner packet). The send and receive keys of the earlier session are in `out/initiator/wireguard_go.wg-transport.json`. [`tools/wireguard/decrypt_pcap.py`](../tools/wireguard/decrypt_pcap.py) ([usage](../tools/wireguard/README.md)) is a decryption step outside Wireshark: it opens each transport message with those keys (ChaCha20-Poly1305, the counter as nonce) and writes the inner IP packets with their original timestamps to a new pcap. It needs only the `cryptography` package, which MemDiver installs, and prints counts, never keys.
+The two `WireGuard` lines of `0xc96ab469` are keepalives (no inner packet). The send and receive keys of the earlier session are in `out/initiator/wireguard_go.wg-transport.json`. `memdiver wireguard decrypt-pcap` ([source](../core/decryption_helper/wireguard/), [usage](../tools/wireguard/README.md)) is a decryption step outside Wireshark: it opens each transport message with those keys (ChaCha20-Poly1305, the counter as nonce) and writes the inner IP packets with their original timestamps to a new pcap. It needs only the `cryptography` package, which MemDiver installs, and prints counts, never keys.
 
 ```bash
 # Decrypt the transport messages with the transport keys from memory
-python tools/wireguard/decrypt_pcap.py samples/wg_initiator_20260808_125548.pcap \
+memdiver wireguard decrypt-pcap samples/wg_initiator_20260808_125548.pcap \
     out/initiator/wireguard_go.wg-transport.json -o out/initiator/wg_initiator_decrypted.pcap
 ```
 
