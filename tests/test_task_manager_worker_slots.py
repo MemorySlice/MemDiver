@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from concurrent.futures import Future
 from concurrent.futures.process import BrokenProcessPool
 
 import pytest
@@ -65,38 +66,78 @@ def _record_stage_starts(mgr):
     return starts
 
 
-def test_a_job_queued_behind_stuck_cancelled_workers_stays_pending(manager, monkeypatch):
+@pytest.fixture
+def occupied_workers(manager, monkeypatch):
     mgr, loop = manager
-    monkeypatch.setattr(tm, "CANCEL_GATE_GRACE_S", 0.3)
-    starts = _record_stage_starts(mgr)
-    stuck = []
-    for _ in range(2):  # fill BOTH pool slots with workers that ignore their cancel
-        task_id = _submit(mgr, "stubborn_runner", {"seconds": 6}, kind="vol3_synth")
+    monkeypatch.setattr(tm, "CANCEL_GATE_GRACE_S", 0.01)
+    submit = mgr._submit_to_pool
+    held = {}
+
+    def submit_with_held_workers(entry, runner, params, queue, cancel_event, task_id):
+        if runner == f"{RUNNERS}.stubborn_runner":
+            future = Future()
+            assert future.set_running_or_notify_cancel()
+            held[task_id] = future
+            return future
+        return submit(entry, runner, params, queue, cancel_event, task_id)
+
+    monkeypatch.setattr(mgr, "_submit_to_pool", submit_with_held_workers)
+    for _ in range(2):
+        task_id = _submit(mgr, "stubborn_runner", {}, kind="vol3_synth")
         _until(mgr, loop, task_id, TaskStatus.RUNNING)
         assert mgr.cancel(task_id)
-        stuck.append(task_id)
+
+    entered = asyncio.Queue()
+    await_free_worker = mgr._await_free_worker
+
+    async def observe_wait(task_id):
+        entered.put_nowait(task_id)
+        await await_free_worker(task_id)
+
+    monkeypatch.setattr(mgr, "_await_free_worker", observe_wait)
+
+    def assert_waiting(task_id):
+        assert loop.run_until_complete(asyncio.wait_for(entered.get(), 40.0)) == task_id
+        assert set(mgr._busy_futures()) == set(held.values())
+        assert mgr.get(task_id).status == TaskStatus.PENDING
+
+    def release():
+        for task_id, future in held.items():
+            if not future.done():
+                mgr._drain_queue.put({tm.DRAIN_FLUSH_KEY: task_id})
+                future.set_result({})
+
+    try:
+        yield assert_waiting, release, tuple(held)
+    finally:
+        release()
+
+
+def test_a_job_queued_behind_stuck_cancelled_workers_stays_pending(manager, occupied_workers):
+    mgr, loop = manager
+    assert_waiting, release, stuck = occupied_workers
+    starts = _record_stage_starts(mgr)
     follow_up = _submit(mgr, "echo_runner", {"x": 1})
-    loop.run_until_complete(asyncio.sleep(2.0))  # gate long free (0.3 s), workers still asleep
-    assert mgr.get(follow_up).status == TaskStatus.PENDING
+    assert_waiting(follow_up)
     assert follow_up not in {tid for tid, _ in starts}
-    # Once a stuck worker returns, the follow-up really runs.
+
+    release()
     _until(mgr, loop, follow_up, TaskStatus.SUCCEEDED)
     assert [tid for tid, _ in starts].count(follow_up) == 1
     assert all(mgr.get(tid).status == TaskStatus.CANCELLED for tid in stuck)
 
 
-def test_a_cancel_while_waiting_for_a_worker_never_runs_the_job(manager, monkeypatch):
+def test_a_cancel_while_waiting_for_a_worker_never_runs_the_job(manager, occupied_workers):
     mgr, loop = manager
-    monkeypatch.setattr(tm, "CANCEL_GATE_GRACE_S", 0.2)
+    assert_waiting, release, _ = occupied_workers
     starts = _record_stage_starts(mgr)
-    for _ in range(2):
-        task_id = _submit(mgr, "stubborn_runner", {"seconds": 4}, kind="vol3_synth")
-        _until(mgr, loop, task_id, TaskStatus.RUNNING)
-        assert mgr.cancel(task_id)
     waiting = _submit(mgr, "echo_runner", {"x": 1})
-    loop.run_until_complete(asyncio.sleep(1.0))
+    assert_waiting(waiting)
     assert mgr.cancel(waiting)
+
     nxt = _submit(mgr, "echo_runner", {"x": 2})
+    assert_waiting(nxt)
+    release()
     _until(mgr, loop, nxt, TaskStatus.SUCCEEDED)
     assert mgr.get(waiting).status == TaskStatus.CANCELLED
     assert waiting not in {tid for tid, _ in starts}
