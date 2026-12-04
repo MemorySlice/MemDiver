@@ -92,6 +92,7 @@ from volatility3.framework.configuration import requirements
 from volatility3.framework.renderers import format_hints
 
 from . import cli_epilogue
+from .cli_epilogue import display_path
 from . import process_scope
 from . import sibling_diff
 from . import ssh_engine
@@ -125,16 +126,6 @@ ROW_COLUMNS = [("PID", int), ("Process", str), ("Implementation", str), ("Tier",
                ("Proven", str), ("Scope", str), ("Detail", str)]
 #: Flat-row column indices the session footer reads.
 _PID, _KIND, _PROVEN, _SCOPE, _DETAIL = 0, 5, 11, 12, 13
-
-
-def display_path(path: str) -> str:
-    """*path* relative to the working directory when it lies below it (``out/x.log`` for
-    ``-o "$PWD/out"``), so terminal notes stay short; otherwise unchanged."""
-    try:
-        relative = os.path.relpath(path)
-    except ValueError:  # another drive on Windows
-        return path
-    return path if relative.startswith(os.pardir) else relative
 
 
 def is_ssh_process(name: str) -> bool:

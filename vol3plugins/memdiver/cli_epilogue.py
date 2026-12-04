@@ -215,3 +215,12 @@ def flat_columns_requested() -> bool:
 def export_hint(mode: str) -> str:
     return ("To export, add --export %s after the plugin name. "
             "Use -o out before the plugin name to choose the output directory." % mode)
+
+
+def display_path(path: str) -> str:
+    """Show paths below the working directory relative to it in terminal reports."""
+    try:
+        relative = os.path.relpath(path)
+    except ValueError:  # another drive on Windows
+        return path
+    return path if relative.startswith(os.pardir) else relative

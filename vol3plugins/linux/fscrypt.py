@@ -64,7 +64,7 @@ from volatility3.framework.renderers import format_hints
 from ..memdiver import recovery_report
 from . import dmcrypt, keyring
 from .kernel_common import (IsfLayout, SafeReader, isf_member_template, isf_offset, isf_type,
-                            iter_list, kernel_reader, symbol_address)
+                            iter_list, kernel_reader, symbol_address, write_text)
 from .secrets import aes
 from .secrets import hkdf_midstate as hk
 
@@ -691,9 +691,9 @@ class Fscrypt(interfaces.plugins.PluginInterface):
         records = self._collect()
         vollog.info("linux.fscrypt: %d master keys, %d proven", len(records),
                     sum(1 for r in records if r.proven))
+        export_path = None
         if self.config.get("export") == "json":
-            with self.open("fscrypt.json") as handle:
-                handle.write(json.dumps(self._json_report(records), indent=1).encode("utf-8"))
+            export_path = write_text(self, "fscrypt.json", json.dumps(self._json_report(records), indent=1))
         return recovery_report.grid(
             "linux.fscrypt", self._columns(), self._generator(records),
             (("Device", "FsType", "Policy", "Proven"),
@@ -703,4 +703,4 @@ class Fscrypt(interfaces.plugins.PluginInterface):
              ("Inodes", "Offsets"),
              ("Superblock", "Offset(V)"),
              ("Detail",)),
-            "No fscrypt master key records found.")
+            "No fscrypt master key records found.", export_path=export_path)

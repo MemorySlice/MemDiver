@@ -917,11 +917,16 @@ def test_fekek_lines_lists_keyring_proven_fekeks_once(no_config):
                                        ("json", "ecryptfs.json")])
 def test_export_modes_write_one_file(monkeypatch, mode, name):
     monkeypatch.setattr(ec.Ecryptfs, "config", property(lambda self: {"export": mode}), raising=False)
+    monkeypatch.setattr(ec.recovery_report.cli_epilogue, "text_output_wanted", lambda: True)
     plugin, _sig, _w, records = _records_for_export()
     out = _Out()
     monkeypatch.setattr(ec.Ecryptfs, "open", property(lambda self: out.open))
     plugin.arch = "x86_64"
-    plugin._export(records)
+    plugin._setup = lambda: None
+    plugin._collect = lambda: records
+    lines = []
+    plugin.run().populate(lambda node, _: lines.append(node.values[0]))
+    assert lines[-1] == f"Exported: {name}"
     assert list(out.files) == [name]
     if mode == "json":
         report = json.loads(out.files[name])
@@ -935,7 +940,7 @@ def test_no_export_writes_nothing(no_config, monkeypatch):
     plugin, _sig, _w, records = _records_for_export()
     out = _Out()
     monkeypatch.setattr(ec.Ecryptfs, "open", property(lambda self: out.open))
-    plugin._export(records)
+    assert plugin._export(records) is None
     assert out.files == {}
 
 

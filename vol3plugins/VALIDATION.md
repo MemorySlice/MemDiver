@@ -58,14 +58,16 @@ An oracle is a candidate-checking routine. Its `proven` label means that its nam
 
 ### Install the source and tools
 
-Use the source revision named in the submission. From that clone, in an activated Python 3.11-or-later virtual environment:
+In an activated Python 3.11-or-later virtual environment install memdiver:
 
 ```bash
+python -m pip install -e "memdiver[image]"
+# or clone it with at least tag:
 python -m pip install -e ".[image]"
 vol -p "$(memdiver vol3 plugin-dir)" -h
 ```
 
-Use MemDiver 1.3.4 to follow these examples. The original walkthroughs used MemDiver 1.3.0, Volatility 3 Framework 2.27.0, and Wireshark/TShark 4.6.10. The terminal reports in Examples 1 to 8 were checked with the submission checkout and Volatility 3 Framework 2.28.2. Example 9 retains its recorded browser run. See [Compatibility](https://memoryslice.github.io/MemDiver/vol3/COMPATIBILITY.html) for version coverage. Timings below are measurements from the recorded environment, not runtime guarantees.
+Use MemDiver 1.3.5 to follow these examples with Volatility 3 Framework 2.28.2 (we tested it also on 2.27.0), and Wireshark/TShark 4.6.10. Example 9 retains its recorded browser run. See [Compatibility](https://memoryslice.github.io/MemDiver/vol3/COMPATIBILITY.html) for version coverage. Timings below are measurements from the recorded environment, not runtime guarantees.
 
 ### Download only the data for your example
 
@@ -627,6 +629,8 @@ vol -q --offline -p "$plugins" -s symbols -f "$stem.lime" -o out \
 vol -q --offline -p "$plugins" -s symbols -f "$stem.lime" -o out \
     linux.ecryptfs --export fek
 ```
+
+The last line of each terminal report gives the path written by that run, such as `Exported: out/fscrypt.json` or `Exported: out/ecryptfs_fek.csv`. If the file already exists, use the numbered filename shown there.
 
 | Target | Recovered material | Recorded check on v2b |
 |---|---|---|

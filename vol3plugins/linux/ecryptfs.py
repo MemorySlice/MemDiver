@@ -989,15 +989,15 @@ class Ecryptfs(interfaces.plugins.PluginInterface):
                     seen.setdefault(tok.sig, tok.fekek.hex())
         return "".join("%s %s\n" % item for item in sorted(seen.items()))
 
-    def _export(self, records: List[FileRecord]) -> None:
+    def _export(self, records: List[FileRecord]) -> Optional[str]:
         mode = self.config.get("export")
         if mode == "json":
-            with self.open("ecryptfs.json") as handle:
-                handle.write(json.dumps(self._json_report(records), indent=1).encode("utf-8"))
-        elif mode == "fek":
-            write_text(self, "ecryptfs_fek.csv", self.fek_csv(records))
-        elif mode == "fekek":
-            write_text(self, "ecryptfs_fekek.txt", self.fekek_lines(records))
+            return write_text(self, "ecryptfs.json", json.dumps(self._json_report(records), indent=1))
+        if mode == "fek":
+            return write_text(self, "ecryptfs_fek.csv", self.fek_csv(records))
+        if mode == "fekek":
+            return write_text(self, "ecryptfs_fekek.txt", self.fekek_lines(records))
+        return None
 
     def _collect(self) -> List[FileRecord]:
         records: List[FileRecord] = []
@@ -1010,7 +1010,7 @@ class Ecryptfs(interfaces.plugins.PluginInterface):
         records = self._collect()
         proven = sum(1 for r in records if r.verdict.proven.startswith("oracle:"))
         vollog.info("linux.ecryptfs: %d files with a FEK, %d proven (%s)", len(records), proven, self.arch)
-        self._export(records)
+        export_path = self._export(records)
         return recovery_report.grid(
             "linux.ecryptfs", self._columns(), ((0, self._row(r)) for r in records),
             (("Path", "Inode", "Proven"),
@@ -1021,4 +1021,4 @@ class Ecryptfs(interfaces.plugins.PluginInterface):
              ("KeySigs", "MountAuthTok"),
              ("Detail",),
              ("Offsets", "CryptStat(V)")),
-            "No eCryptfs file key records found.")
+            "No eCryptfs file key records found.", export_path=export_path)

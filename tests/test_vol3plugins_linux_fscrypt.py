@@ -343,6 +343,29 @@ def test_bucket_mismatch_is_reported():
     assert "hashes to" in record.detail
 
 
+def test_quick_report_names_the_written_export_after_a_collision(tmp_path, monkeypatch):
+    from volatility3.cli import CommandLine
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(fscrypt.recovery_report.cli_epilogue, "text_output_wanted", lambda: True)
+    out = Path("out")
+    out.mkdir()
+    (out / "fscrypt.json").write_text("previous export")
+    cli = CommandLine()
+    cli.output_dir = str(out)
+    plugin = Image().plugin()
+    plugin._setup = lambda: None
+    plugin.config = {"export": "json"}
+    plugin.set_open_method(cli.file_handler_class_factory())
+
+    lines = []
+    plugin.run().populate(lambda node, _: lines.append(node.values[0]))
+    written = out / "fscrypt-1.json"
+    assert lines[-1] == f"Exported: {written}"
+    assert json.loads(written.read_text()) == []
+    assert (out / "fscrypt.json").read_text() == "previous export"
+
+
 def test_row_labels_the_v2_secret_as_wiped():
     image, _mk = v2_image()
     plugin = image.plugin()

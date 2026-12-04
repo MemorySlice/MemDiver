@@ -14,7 +14,7 @@ def _display(value):
     return str(value)
 
 
-def _lines(rows, columns, groups, empty_message):
+def _lines(rows, columns, groups, empty_message, footer):
     seen = False
     for depth, values in rows:
         record = {column: _display(value) for (column, _), value in zip(columns, values)}
@@ -36,9 +36,16 @@ def _lines(rows, columns, groups, empty_message):
                 yield 0, (indent + "   ".join(fields),)
     if not seen:
         yield 0, (empty_message,)
+    if footer:
+        yield 0, ("",)
+        yield 0, (footer,)
 
 
-def grid(title, columns, rows, groups, empty_message):
-    if cli_epilogue.text_output_wanted() and not cli_epilogue.flat_columns_requested():
-        return renderers.TreeGrid([(title, str)], _lines(rows, columns, groups, empty_message))
+def grid(title, columns, rows, groups, empty_message, export_path=None):
+    if cli_epilogue.text_output_wanted():
+        footer = "Exported: " + cli_epilogue.display_path(export_path) if export_path else ""
+        if not cli_epilogue.flat_columns_requested():
+            return renderers.TreeGrid([(title, str)], _lines(rows, columns, groups, empty_message, footer))
+        if footer:
+            cli_epilogue.schedule("\n" + footer, "always")
     return renderers.TreeGrid(columns, rows)
