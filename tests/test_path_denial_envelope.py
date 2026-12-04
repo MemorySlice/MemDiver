@@ -147,11 +147,10 @@ def test_export_keylog_output_path_outside_the_upload_dir_is_coded(client):
 
 def _handler_app(raiser):
     """A bare app with the REST CapabilityError handler and one route raising *raiser*."""
-    from fastapi import FastAPI
-
+    from memdiver.api.fastapi_factory import new_fastapi
     from memdiver.api.main import _capability_error_handler
 
-    mini = FastAPI()
+    mini = new_fastapi()
     mini.add_exception_handler(CapabilityError, _capability_error_handler)
     mini.add_api_route("/raise", raiser)
     return TestClient(mini)

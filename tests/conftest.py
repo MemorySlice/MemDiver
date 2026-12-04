@@ -59,6 +59,7 @@ from tests._paths import _set_cli_override
 _BACKEND_HOST = "127.0.0.1"
 _BACKEND_PORT = 8080
 _BACKEND_BASE_URL = f"http://{_BACKEND_HOST}:{_BACKEND_PORT}"
+_BACKEND_HEALTH_URL = f"{_BACKEND_BASE_URL}/api/notebook/status"
 
 
 def _backend_listening(host: str = _BACKEND_HOST, port: int = _BACKEND_PORT) -> bool:
@@ -70,8 +71,66 @@ def _backend_listening(host: str = _BACKEND_HOST, port: int = _BACKEND_PORT) -> 
         return False
 
 
+def _probe_backend(url: str) -> str | None:
+    """Return None when ``url`` answers successfully, else a short reason.
+
+    ``HTTPError`` subclasses ``URLError``, so it is caught first: a server that
+    is up but answering 500 must report that status and its body, not read
+    as "not started yet".
+    """
+    try:
+        with urllib.request.urlopen(url, timeout=2):
+            return None
+    except urllib.error.HTTPError as exc:
+        body = exc.read(500).decode(errors="replace")
+        return f"HTTP {exc.code}: {body}"
+    except (urllib.error.URLError, OSError) as exc:
+        return str(exc)
+
+
+def _log_tail(path: Path, lines: int = 40) -> str:
+    """Return the last ``lines`` lines of the log at ``path`` ('' if unreadable)."""
+    try:
+        text = path.read_text(errors="replace")
+    except OSError:
+        return ""
+    return "\n".join(text.splitlines()[-lines:])
+
+
+def _wait_for_backend(proc: subprocess.Popen, log_path: Path) -> None:
+    """Poll the health URL for ~15s; raise with the server log tail on failure."""
+    last_probe = "no probe made"
+    for _ in range(30):  # up to ~15s (30 * 0.5s)
+        if proc.poll() is not None:
+            raise RuntimeError(
+                f"uvicorn exited early (code {proc.returncode}):\n"
+                f"{_log_tail(log_path)}"
+            )
+        last_probe = _probe_backend(_BACKEND_HEALTH_URL)
+        if last_probe is None:
+            return
+        time.sleep(0.5)
+    proc.kill()
+    proc.wait(timeout=5)
+    raise RuntimeError(
+        f"MemDiver backend not healthy within 15 seconds at {_BACKEND_BASE_URL}; "
+        f"last probe: {last_probe}\n--- server log tail ---\n{_log_tail(log_path)}"
+    )
+
+
+def _stop_backend(proc: subprocess.Popen) -> None:
+    """Terminate a backend this fixture started, escalating to kill."""
+    if proc.poll() is None:
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait(timeout=3)
+
+
 @pytest.fixture(scope="session")
-def live_backend() -> str:
+def live_backend(tmp_path_factory) -> str:
     """Guarantee a reachable MemDiver backend at 127.0.0.1:8080 for e2e tests.
 
     Behaviour:
@@ -79,7 +138,9 @@ def live_backend() -> str:
       manually), reuse it and leave it running on teardown.
     - Otherwise spawn uvicorn via the FastAPI app factory, poll
       ``/api/notebook/status`` until healthy (~15s), yield, then terminate
-      the process we started.
+      the process we started. Its stdout+stderr go to a session temp log
+      file (a never-drained PIPE can stall a chatty server); a failure to
+      come up reports the last probe result and that log's tail.
 
     Session-scoped and only instantiated when an e2e test requests it, so
     non-e2e runs never bind port 8080.
@@ -89,6 +150,8 @@ def live_backend() -> str:
         yield _BACKEND_BASE_URL
         return
 
+    log_path = tmp_path_factory.mktemp("live_backend") / "uvicorn.log"
+    log_file = log_path.open("wb")
     proc = subprocess.Popen(
         [
             sys.executable, "-m", "uvicorn",
@@ -96,43 +159,18 @@ def live_backend() -> str:
             "--host", _BACKEND_HOST, "--port", str(_BACKEND_PORT),
         ],
         cwd=str(REPO_ROOT),
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        # Unbuffered so a killed server's last lines still reach the log.
+        env={**os.environ, "PYTHONUNBUFFERED": "1"},
+        stdout=log_file,
+        stderr=subprocess.STDOUT,
     )
     try:
-        healthy = False
-        for _ in range(30):  # up to ~15s (30 * 0.5s)
-            if proc.poll() is not None:
-                # Process died before becoming healthy — surface its output.
-                _out, err = proc.communicate()
-                raise RuntimeError(
-                    f"uvicorn exited early (code {proc.returncode}):\n"
-                    f"{err.decode(errors='replace')}"
-                )
-            try:
-                req = urllib.request.Request(f"{_BACKEND_BASE_URL}/api/notebook/status")
-                with urllib.request.urlopen(req, timeout=2):
-                    healthy = True
-                    break
-            except (urllib.error.URLError, ConnectionRefusedError, OSError):
-                time.sleep(0.5)
-        if not healthy:
-            proc.kill()
-            proc.wait(timeout=5)
-            raise RuntimeError(
-                "MemDiver backend failed to start within 15 seconds at "
-                f"{_BACKEND_BASE_URL}"
-            )
+        _wait_for_backend(proc, log_path)
         yield _BACKEND_BASE_URL
     finally:
         # Only tear down a server this fixture itself started.
-        if proc.poll() is None:
-            proc.terminate()
-            try:
-                proc.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                proc.wait(timeout=3)
+        _stop_backend(proc)
+        log_file.close()
 
 
 #: Named so the skip line tells the reader how to turn the proof ON, rather
@@ -284,6 +322,23 @@ def _fresh_method_probe_cache():
 
     clear_probe_cache()
     yield
+
+
+@pytest.fixture(autouse=True)
+def _fresh_settings_cache():
+    """Start and end every test with an empty ``get_settings()`` cache.
+
+    ``api/config.get_settings`` is an ``lru_cache`` singleton. A test that sets
+    ``MEMDIVER_ALLOWED_ROOTS`` and builds the app caches sandbox-ON settings;
+    if it raises before its own ``cache_clear()``, monkeypatch restores the
+    env var but not the cache, so every later test on that worker sees a
+    stale read sandbox (``path.outside_sandbox`` errors far from the cause).
+    """
+    from memdiver.api.config import get_settings
+
+    get_settings.cache_clear()
+    yield
+    get_settings.cache_clear()
 
 
 @pytest.fixture(autouse=True)

@@ -198,6 +198,7 @@ def test_mcp_search_reduce_returns_regions_not_just_a_path(tmp_path):
         min_variance=100.0, entropy_window=16, entropy_threshold=3.5,
         min_region=8, alignment=8, block_size=16, order="rank",
     ))
+    assert "regions" in payload, payload
     assert payload["regions"], "MCP search_reduce returned no inline regions"
     assert [r["rank"] for r in payload["regions"]] == list(
         range(1, len(payload["regions"]) + 1))
@@ -223,6 +224,7 @@ def test_mcp_search_reduce_reports_truncation(tmp_path):
         min_variance=100.0, entropy_window=16, entropy_threshold=3.5,
         min_region=8, alignment=8, block_size=16, max_returned=1,
     ))
+    assert "regions_truncated" in payload, payload
     assert payload["regions_truncated"] is True
     assert payload["regions_returned"] == 1
     assert payload["num_regions"] > 1

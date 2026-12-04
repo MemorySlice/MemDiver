@@ -7,6 +7,26 @@ from pathlib import Path
 from typing import Optional
 
 
+class _CurrentStderrHandler(logging.StreamHandler):
+    """Console handler that writes to whatever ``sys.stderr`` is at emit time.
+
+    Mirrors the stdlib ``logging.lastResort`` handler (``logging._StderrHandler``).
+    A plain ``StreamHandler(sys.stderr)`` pins the stream object current when
+    ``setup_logging()`` first runs; if that stream is later replaced and
+    closed (pytest output capture, a redirecting host), every record fails
+    with ``ValueError: I/O operation on closed file``.
+    """
+
+    def __init__(self) -> None:
+        """Initialise without ``StreamHandler.__init__``, which assigns ``stream``."""
+        logging.Handler.__init__(self)
+
+    @property
+    def stream(self):
+        """Return the current ``sys.stderr``, looked up on every access."""
+        return sys.stderr
+
+
 def setup_logging(
     level: str = "INFO",
     log_file: Optional[str] = None,
@@ -33,7 +53,7 @@ def setup_logging(
             "%(asctime)s %(name)s %(levelname)s %(message)s",
             datefmt="%H:%M:%S",
         )
-        console = logging.StreamHandler(sys.stderr)
+        console = _CurrentStderrHandler()
         console.setFormatter(fmt)
         root_logger.addHandler(console)
 

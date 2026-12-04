@@ -258,10 +258,10 @@ def test_router_returns_503_when_disabled(tmp_path, monkeypatch):
     examples_dir = Path(__file__).parent.parent / "docs" / "oracle" / "examples"
     init_oracle_registry(oracle_dir=None, examples_dir=examples_dir)
     try:
-        from fastapi import FastAPI
+        from memdiver.api.fastapi_factory import new_fastapi
         from memdiver.api.routers.oracles import router
 
-        app = FastAPI()
+        app = new_fastapi()
         app.include_router(router, prefix="/api/oracles")
         client = TestClient(app)
         # examples still work
@@ -279,9 +279,9 @@ def test_router_returns_503_when_disabled(tmp_path, monkeypatch):
 
 def test_router_full_round_trip(tmp_path):
     """Upload → arm → dry-run → delete via the real router."""
-    from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
+    from memdiver.api.fastapi_factory import new_fastapi
     from memdiver.api.routers.oracles import router
     from memdiver.api.services.oracle_registry import init_oracle_registry
 
@@ -291,7 +291,7 @@ def test_router_full_round_trip(tmp_path):
         examples_dir=examples_dir,
     )
     try:
-        app = FastAPI()
+        app = new_fastapi()
         app.include_router(router, prefix="/api/oracles")
         client = TestClient(app)
 
@@ -363,11 +363,11 @@ def oracle_api(tmp_path, monkeypatch):
     ``tmp_path`` is itself inside ``tempfile.gettempdir()``, which validation
     rejects.
     """
-    from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
     from memdiver.api import upload_dir as upload_dir_mod
     from memdiver.api.config import get_settings
+    from memdiver.api.fastapi_factory import new_fastapi
     from memdiver.api.routers.oracles import router
     from memdiver.api.services.oracle_registry import init_oracle_registry
 
@@ -378,7 +378,7 @@ def oracle_api(tmp_path, monkeypatch):
 
     examples = Path(__file__).parent.parent / "docs" / "oracle" / "examples"
     registry = init_oracle_registry(oracle_dir=None, examples_dir=examples)
-    app = FastAPI()
+    app = new_fastapi()
     app.include_router(router, prefix="/api/oracles")
     try:
         yield TestClient(app), registry, tmp_path
@@ -967,16 +967,16 @@ def test_load_example_requires_the_registry_to_be_enabled(disabled_registry):
 def test_router_load_example_arm_and_run(tmp_path):
     """Load the bundled example over HTTP, then arm it with a real config."""
     pytest.importorskip("cryptography")
-    from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
+    from memdiver.api.fastapi_factory import new_fastapi
     from memdiver.api.routers.oracles import router
     from memdiver.api.services.oracle_registry import init_oracle_registry
 
     examples_dir = Path(__file__).parent.parent / "docs" / "oracle" / "examples"
     init_oracle_registry(oracle_dir=tmp_path / "oracles", examples_dir=examples_dir)
     try:
-        app = FastAPI()
+        app = new_fastapi()
         app.include_router(router, prefix="/api/oracles")
         client = TestClient(app)
 
@@ -1065,16 +1065,16 @@ def _oracle_client(tmp_path: Path):
     leaves the next test reading a ``tmp_path`` pytest has already deleted, so
     the teardown is the reason this helper exists at all.
     """
-    from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
+    from memdiver.api.fastapi_factory import new_fastapi
     from memdiver.api.routers.oracles import router
     from memdiver.api.services.oracle_registry import init_oracle_registry
 
     examples_dir = Path(__file__).parent.parent / "docs" / "oracle" / "examples"
     init_oracle_registry(oracle_dir=tmp_path / "oracles", examples_dir=examples_dir)
     try:
-        app = FastAPI()
+        app = new_fastapi()
         app.include_router(router, prefix="/api/oracles")
         yield TestClient(app)
     finally:
@@ -1216,16 +1216,16 @@ def test_router_suggest_config_blocks_a_cipher_the_oracle_cannot_verify(tmp_path
 
 
 def test_router_load_example_rejects_traversal_with_404(tmp_path):
-    from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
+    from memdiver.api.fastapi_factory import new_fastapi
     from memdiver.api.routers.oracles import router
     from memdiver.api.services.oracle_registry import init_oracle_registry
 
     examples_dir = Path(__file__).parent.parent / "docs" / "oracle" / "examples"
     init_oracle_registry(oracle_dir=tmp_path / "oracles", examples_dir=examples_dir)
     try:
-        app = FastAPI()
+        app = new_fastapi()
         app.include_router(router, prefix="/api/oracles")
         client = TestClient(app)
         r = client.post("/api/oracles/examples/..%2F..%2Fpyproject.toml/load")
@@ -1238,16 +1238,16 @@ def test_router_load_example_rejects_traversal_with_404(tmp_path):
 
 
 def test_router_load_example_is_503_when_disabled(tmp_path):
-    from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
+    from memdiver.api.fastapi_factory import new_fastapi
     from memdiver.api.routers.oracles import router
     from memdiver.api.services.oracle_registry import init_oracle_registry
 
     examples_dir = Path(__file__).parent.parent / "docs" / "oracle" / "examples"
     init_oracle_registry(oracle_dir=None, examples_dir=examples_dir)
     try:
-        app = FastAPI()
+        app = new_fastapi()
         app.include_router(router, prefix="/api/oracles")
         client = TestClient(app)
         r = client.post("/api/oracles/examples/gocryptfs.py/load")
@@ -1258,16 +1258,16 @@ def test_router_load_example_is_503_when_disabled(tmp_path):
 
 def test_router_arm_without_a_config_key_still_works(tmp_path):
     """``config`` is optional on /arm — the Shape-1 flow is untouched."""
-    from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
+    from memdiver.api.fastapi_factory import new_fastapi
     from memdiver.api.routers.oracles import router
     from memdiver.api.services.oracle_registry import init_oracle_registry
 
     examples_dir = Path(__file__).parent.parent / "docs" / "oracle" / "examples"
     init_oracle_registry(oracle_dir=tmp_path / "oracles", examples_dir=examples_dir)
     try:
-        app = FastAPI()
+        app = new_fastapi()
         app.include_router(router, prefix="/api/oracles")
         client = TestClient(app)
         up = client.post(
@@ -1288,16 +1288,16 @@ def test_dry_run_on_an_unconfigured_oracle_is_a_readable_4xx_not_a_500(tmp_path)
     so it used to escape as a 500. Now that a Shape-2 oracle with a required
     key can actually be uploaded, this path is reachable from the UI.
     """
-    from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
+    from memdiver.api.fastapi_factory import new_fastapi
     from memdiver.api.routers.oracles import router
     from memdiver.api.services.oracle_registry import init_oracle_registry
 
     examples_dir = Path(__file__).parent.parent / "docs" / "oracle" / "examples"
     init_oracle_registry(oracle_dir=tmp_path / "oracles", examples_dir=examples_dir)
     try:
-        app = FastAPI()
+        app = new_fastapi()
         app.include_router(router, prefix="/api/oracles")
         client = TestClient(app)
         up = client.post(

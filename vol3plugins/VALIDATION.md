@@ -17,7 +17,7 @@ Choose the result you want to reproduce. The small demonstration uses files alre
 | Try recovery and rejection of an altered candidate | [Small demonstration](#small-demonstration) | The intact repository sample contains two copies of one key. The plugin rejects the changed copy in the tampered sample. |
 | Recover SSH keys and decrypt captured traffic | [1. SSH](#example-1) | Use stock Wireshark on the v2f traffic for nine AES connections. Use the helper for two ChaCha connections. |
 | Recover userspace WireGuard material | [2. wireguard-go](#example-2) | Use the Linux v2g image to test handshake decryption and authenticated transport decryption for retained keypairs |
-| Open an encrypted container | [3. VeraCrypt](#example-3) | Use the Linux v2b image and encrypted container to recover the key and match the four planted files against their reference hashes |
+| Recover keys and read encrypted files | [3. VeraCrypt, LUKS, fscrypt and eCryptfs](#example-3) | Use the Linux v2b image to check [LUKS volume keys](#check-the-luks1-and-luks2-volume-keys) and [fscrypt and eCryptfs keys](#run-linuxfscrypt-and-linuxecryptfs-on-the-same-image). The container archive includes four planted files per target. |
 | Recover kernel WireGuard material | [4. Kernel WireGuard](#example-4) | Use the Linux v2f image to check the traffic accessible with retained keys |
 | Discover keys and synthesize from one Windows image | [5. Windows image](#example-5) | Learn locators on three `ssh.exe` processes in the public Windows image. Check the fourth process. |
 | Learn from process dumps and reuse the plugin on an image | [6. Windows minidumps](#example-6) | Use four public minidumps. Test the fourth process both as a slice and within the image |
@@ -491,16 +491,17 @@ The four receiver indices with resident keys account for all 490 messages with v
 ---
 
 <a id="example-3"></a>
+<a id="3-veracrypt-container-linuxdmcrypt"></a>
 
-## 3. VeraCrypt Container (`linux.dmcrypt`)
+## 3. VeraCrypt, LUKS, fscrypt and eCryptfs on v2b
 
 | What you need to know | Details |
 |---|---|
-| **Question** | Can the recovered volume key open the encrypted container and recover the original files? |
-| **Required files** | v2b image (`ubuntu-24.04-secrets-x86-4level-v2b_6.8.0-136-generic.lime`), shared Linux ISF, its `.secrets.json` reference file, and `containers.tar` containing `veracrypt.hc` and `samples.sha256`. |
-| **Reference** | The guest-recorded volume key and the hashes of four planted files. |
-| **Recorded result** | The exported dm-crypt configuration opens the VeraCrypt container read-only. All four file hashes match. |
-| **Boundary** | This example uses the mounted container's dm-crypt state and page-cache evidence. The no-symbols scan does not provide the same VeraCrypt verification. |
+| **Question** | Which keys can the three plugins recover from one capture, and do they decrypt the original files? |
+| **Required files** | For recovery, use the 4-level v2b `.lime` image and matching `.isf.json`. Use the same capture's `.secrets.json` to compare keys and its `.containers.tar` for the file checks. The full mount proof also uses `.ps_at_dump.txt`. |
+| **Reference** | The guest recorded the LUKS volume keys, fscrypt master keys and policy references, and the SHA-256 hashes of the planted files. |
+| **Recorded result** | The file hashes matched for VeraCrypt, LUKS1, LUKS2, fscrypt v1, fscrypt v2 and eCryptfs, four files each. |
+| **Boundary** | The VeraCrypt page-cache check requires kernel symbols and the mounted container's dm-crypt state. The fscrypt v2 check uses the kernel's retained HKDF state. |
 
 
 <a id="ground-truth-2"></a>
@@ -518,13 +519,18 @@ gt_veracrypt: 0 130560 crypt aes-xts-plain64 <d9c158feff10f3b2> 256 7:2 256
 The table maps 130560 sectors on loop device 7:2. The IV offset and the data offset are each 256 sectors. The 128 KiB header and 128 KiB backup header lie outside the mapped data area.
 
 
-### Running the Plugin
+### Run `linux.dmcrypt` on VeraCrypt and LUKS
+
+Start in a clean working directory. Set `corpus` to the absolute path of your unpacked Linux corpus, or run from the corpus directory itself.
 
 ```bash
-# Every dm-crypt device, its key and proof, plus dmsetup lines
-mkdir -p out
-vol -q -p "$(memdiver vol3 plugin-dir)" -s symbols --offline -f ubuntu-24.04-secrets-x86-4level-v2b_6.8.0-136-generic.lime \
-    -o out linux.dmcrypt --export dmsetup --verbose
+stem="${corpus:-$PWD}/ubuntu-24.04-secrets-x86-4level-v2b_6.8.0-136-generic"
+plugins=$(memdiver vol3 plugin-dir)
+mkdir -p symbols/linux out
+ln -s "$stem.isf.json" symbols/linux/v2b.json
+
+vol -q --offline -p "$plugins" -s symbols -f "$stem.lime" -o out \
+    linux.dmcrypt --export dmsetup --verbose
 ```
 
 `--export dmsetup` writes one table line per device with a proven key. `--verbose` adds verification details. [dm-crypt options](https://memoryslice.github.io/MemDiver/vol3/plugins/linux_dmcrypt.html)
@@ -587,20 +593,63 @@ For VeraCrypt, the plugin first checks the kernel's cipher state (O1). It then d
 | Backing device | 7:2 (`/dev/loop2`) | 7:2 (loop2) | Yes |
 | Whole `dmsetup` line | `dm_table_showkeys` | `gt_veracrypt:` line of `dmcrypt_dmsetup.txt` | Exact match |
 
-The exported lines for both LUKS devices also match the guest records exactly.
+### Check the LUKS1 and LUKS2 volume keys
 
-### Opening the Container with the Recovered Key
+Both LUKS keys passed their header digest checks. With the LUKS1 key, the plugin also decrypted an XFS structure. With the LUKS2 key, it reproduced a plaintext page in memory.
 
-Use the directory that contains the v2b archive and the plugin's `out/dmcrypt_dmsetup.txt`. Set `repo` to the absolute path of your MemDiver checkout. Extract the two inputs. Build the Linux test image with the supplied [Dockerfile](../tools/vol3_capture/mount_proof/Dockerfile).
+Both exported device tables matched the guest records exactly. The LUKS2 table names its key by a kernel keyring reference. Use the binary `masterkey` export to compare both keys directly with the guest's `dmcrypt[]` records.
+
+```bash
+vol -q --offline -p "$plugins" -s symbols -f "$stem.lime" -o out \
+    linux.dmcrypt --export masterkey
+
+python - "$stem.secrets.json" <<'PY'
+import json
+import sys
+from pathlib import Path
+
+records = {r["name"]: r for r in json.loads(Path(sys.argv[1]).read_text())["dmcrypt"]}
+for name in ("gt_luks1", "gt_luks2"):
+    recovered = Path(f"out/dmcrypt.{name}.masterkey").read_bytes()
+    if recovered != bytes.fromhex(records[name]["volume_key_hex"]):
+        raise SystemExit(f"{name}: key mismatch")
+    print(f"{name}: {len(recovered)} bytes match the guest record")
+PY
+```
+
+The comparison reports 32 matching bytes for `gt_luks1` and 64 for `gt_luks2`.
+
+### Run `linux.fscrypt` and `linux.ecryptfs` on the same image
+
+```bash
+vol -q --offline -p "$plugins" -s symbols -f "$stem.lime" -o out \
+    linux.fscrypt --verbose --export json
+vol -q --offline -p "$plugins" -s symbols -f "$stem.lime" -o out \
+    linux.ecryptfs --export fek
+```
+
+| Target | Recovered material | Recorded check on v2b |
+|---|---|---|
+| fscrypt v1 | Raw master key in `out/fscrypt.json` | Matched `fscrypt[].master_key_hex` for policy v1. The derived descriptor matched the guest record, and the per-file key schedules matched for 5/5 inodes. |
+| fscrypt v2 | HKDF state in `out/fscrypt.json`. The kernel wipes the raw v2 master key. | The recovered state reproduced the guest's v2 identifier (`key_ref_hex`), and the per-file key schedules matched for 5/5 inodes. |
+| eCryptfs | Four per-file encryption keys in `out/ecryptfs_fek.csv` | Each of the three text files and the binary file under `/mnt/gt_ecryptfs` passed both the root-IV and cipher key-schedule checks (`oracle:ecryptfs-root-iv+tfm-schedule`). |
+
+The fscrypt inode counts describe checks in memory. The file check below counts the four planted files in each policy directory. [Kernel keyring, fscrypt and eCryptfs validation](../docs/vol3/VALIDATION.md#kernel-keyring-fscrypt-and-ecryptfs)
+
+<a id="opening-the-container-with-the-recovered-key"></a>
+
+### Open the VeraCrypt container with the recovered key
+
+Continue in the working directory containing `out/dmcrypt_dmsetup.txt`. Set `repo` to the absolute path of your MemDiver checkout. Extract the VeraCrypt container and reference hashes, then build the Linux test image with the supplied [Dockerfile](../tools/vol3_capture/mount_proof/Dockerfile).
 
 ```bash
 repo=/path/to/MemDiver
 mkdir -p containers
-# Extract the container directly from the xz-compressed archive:
-tar -xJf ubuntu-24.04-secrets-x86-4level-v2b_6.8.0-136-generic.containers.tar.xz -C containers veracrypt.hc samples.sha256
-
-# Alternatively, if you already decompressed the .xz file into a .tar file:
-# tar -xf ubuntu-24.04-secrets-x86-4level-v2b_6.8.0-136-generic.containers.tar -C containers veracrypt.hc samples.sha256
+if [ -f "$stem.containers.tar" ]; then
+    tar -xf "$stem.containers.tar" -C containers veracrypt.hc samples.sha256
+else
+    tar -xJf "$stem.containers.tar.xz" -C containers veracrypt.hc samples.sha256
+fi
 
 docker build -t memdiver-mount-proof:1 "$repo/tools/vol3_capture/mount_proof"
 ```
@@ -648,7 +697,23 @@ veracrypt dmsetup 4/4 MATCH
 
 All four SHA-256 hashes match the guest's `samples.sha256`. The helper appends that result to `out/results.jsonl`. A separate userspace check decrypted the FAT16 volume with the exported key and matched the same four hashes.
 
-[check: containers and files (C-MOUNT1)](../tests/test_vol3plugins_corpus_gate.py#L2466 "test_C_MOUNT1_recovered_keys_open_the_real_containers") · [Mount verification script](../tools/vol3_capture/mount_proof.sh)
+### Verify the files for all targets
+
+The v2b `.containers.tar` also contains `luks1.img`, `luks2.img`, `fscrypt.img` and the encrypted files in `ecryptfs_lower/`. From the MemDiver checkout, run the full mount proof with the absolute `stem` set above and the decompressed `.tar` alongside the image. It uses privileged Docker for the kernel mounts and writes the hash comparisons to `$proof/results.jsonl`. The script also checks gocryptfs and uses the guest process list to locate its daemon.
+
+```bash
+proof=$(mktemp -d)
+tools/vol3_capture/mount_proof.sh --stem "$stem" --work "$proof"
+```
+
+| Target | How the recovered key was used | Files matching `samples.sha256` |
+|---|---|---|
+| LUKS1 and LUKS2 | Opened the encrypted images with the recovered volume keys and read the XFS and ext4 filesystems, respectively. | 4/4 per volume |
+| fscrypt v1 | Added the recovered master key to the mounted filesystem's keyring and read the v1 directory. | 4/4 |
+| fscrypt v2 | Derived per-file keys from the exported HKDF state and decrypted the contents in userspace. | 4/4 |
+| eCryptfs | Decrypted each lower file with its exported per-file key. | 4/4 |
+
+[Full mount proof results](../docs/vol3/VALIDATION.md#mount-proof) · [check: containers and files (C-MOUNT1)](../tests/test_vol3plugins_corpus_gate.py#L2466 "test_C_MOUNT1_recovered_keys_open_the_real_containers") · [Mount verification script](../tools/vol3_capture/mount_proof.sh)
 
 ---
 
@@ -1805,9 +1870,10 @@ The Linux captures (v2b, v2c, v2f, v2g) are LiME images of a 4 GiB QEMU guest, a
 | 2 | Packet capture (tar) | `ubuntu-24.04-secrets-x86-4level-v2g-wggo-traffic_6.8.0-136-generic.traffic.tar` | 317 KB | `0ab6eb0ef432ef94` |
 | 2 | wireguard-go capture (in the tar) | `wggo_gtgvA.pcap` | 311 KB | `e54dbe2715af07d3` |
 | 3, 7, 10 | Memory image | `ubuntu-24.04-secrets-x86-4level-v2b_6.8.0-136-generic.lime` | 4.3 GB | `9282731c2666ed62` |
-| 10 | Matching symbol file | `ubuntu-24.04-secrets-x86-4level-v2b_6.8.0-136-generic.isf.json` | 64.5 MB | `acbbb018a9339772` |
+| 3, 10 | Matching symbol file | `ubuntu-24.04-secrets-x86-4level-v2b_6.8.0-136-generic.isf.json` | 64.5 MB | `acbbb018a9339772` |
 | 3, 7, 10 | Ground truth | `ubuntu-24.04-secrets-x86-4level-v2b_6.8.0-136-generic.secrets.json` | 173 KB | `fbf68aafd4c6e48b` |
 | 3 | Encrypted containers (tar) | `ubuntu-24.04-secrets-x86-4level-v2b_6.8.0-136-generic.containers.tar` | 178 MB | `22dac289a9b80b1e` |
+| 3 | Guest process list (full mount proof) | `ubuntu-24.04-secrets-x86-4level-v2b_6.8.0-136-generic.ps_at_dump.txt` | 16.4 KB | `9ed7615186fed5ef` |
 | 3 | VeraCrypt container (in the tar) | `veracrypt.hc` | 67 MB | `5ba314f738577c99` |
 | 3 | Reference file hashes (in the tar) | `samples.sha256` | 2.8 KB | `5aabf0003834cb09` |
 | 7 | Memory image | `ubuntu-24.04-secrets-x86-la57-v2c_6.8.0-136-generic.lime` | 4.3 GB | `60479e1c28d740f9` |

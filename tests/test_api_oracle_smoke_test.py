@@ -80,15 +80,15 @@ def client(tmp_path: Path, examples_dir: Path):
     leaves the next test reading a ``tmp_path`` pytest has already deleted, so
     the teardown is the reason this is a fixture and not three lines inline.
     """
-    from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
+    from memdiver.api.fastapi_factory import new_fastapi
     from memdiver.api.routers.oracles import router
 
     init_oracle_registry(
         oracle_dir=tmp_path / "oracles", examples_dir=examples_dir
     )
-    app = FastAPI()
+    app = new_fastapi()
     app.include_router(router, prefix="/api/oracles")
     try:
         yield TestClient(app)
@@ -486,14 +486,14 @@ def test_disabled_registry_cannot_smoke_test_anything(
     explicit about: ``smoke_test`` resolves the id first, and a disabled
     registry simply holds no entries.
     """
-    from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
+    from memdiver.api.fastapi_factory import new_fastapi
     from memdiver.api.routers.oracles import router
 
     monkeypatch.delenv("MEMDIVER_ORACLE_DIR", raising=False)
     registry = init_oracle_registry(oracle_dir=None, examples_dir=examples_dir)
-    app = FastAPI()
+    app = new_fastapi()
     app.include_router(router, prefix="/api/oracles")
     try:
         assert registry.enabled is False
@@ -518,16 +518,16 @@ def test_unconfigured_shape2_oracle_is_400_not_500(
     oracle's own ``KeyError`` arrives bare; it must be funnelled into a 400
     that names the missing configuration.
     """
-    from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
+    from memdiver.api.fastapi_factory import new_fastapi
     from memdiver.api.routers.oracles import router
 
     init_oracle_registry(
         oracle_dir=tmp_path / "oracles", examples_dir=examples_dir
     )
     try:
-        app = FastAPI()
+        app = new_fastapi()
         app.include_router(router, prefix="/api/oracles")
         client = TestClient(app)
         dump = _make_run(tmp_path)

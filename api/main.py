@@ -21,6 +21,7 @@ from memdiver.core.install_hints import missing_package_message
 from memdiver.core.path_sandbox import OUTSIDE_SANDBOX
 from memdiver.core.service_errors import CapabilityError, ErrorCategory
 from memdiver.api.dependencies import get_tool_session
+from memdiver.api.fastapi_factory import new_fastapi
 from memdiver.api.memory_budget_errors import (
     MEMORY_BUDGET_HTTP_STATUS,
     is_memory_budget_error,
@@ -176,7 +177,7 @@ def create_app() -> FastAPI:
     setup_logging()
     settings = get_settings()
 
-    app = FastAPI(
+    app = new_fastapi(
         title="MemDiver",
         description="Memory dump forensic analysis API",
         version=_MEMDIVER_VERSION,

@@ -410,13 +410,13 @@ def test_suggest_from_modules_on_the_libssh_sample(tmp_path):
 
 @pytest.fixture
 def client(tmp_path: Path):
-    from fastapi import FastAPI
     from fastapi.testclient import TestClient
 
+    from memdiver.api.fastapi_factory import new_fastapi
     from memdiver.api.routers.oracles import router
 
     init_oracle_registry(oracle_dir=None, examples_dir=REPO / "docs" / "oracle" / "examples")
-    app = FastAPI()
+    app = new_fastapi()
     app.include_router(router, prefix="/api/oracles")
     try:
         yield TestClient(app)
