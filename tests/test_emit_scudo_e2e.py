@@ -154,6 +154,16 @@ def emitted(runs, oracle, tmp_path):
     return result, out
 
 
+def test_a_plugin_name_that_is_no_identifier_is_made_one(runs, oracle, tmp_path):
+    """``chatgpt_Load-Cpu`` used to fail the emit stage after the whole memory proof."""
+    from memdiver.app.tools_pipeline_run import pipeline_run
+
+    result = pipeline_run(dump_paths=runs, output_dir=str(tmp_path / "out"), oracle_path=oracle,
+                          method="scudo", emit=True, plugin_name="scudo-e2e")
+    plugin = Path(result["emit"]["plugin_path"])
+    assert plugin.name == "scudo_e2e.py" and plugin.is_file()
+
+
 def test_the_run_learns_one_site_with_the_aes_proof(emitted):
     result, _out = emitted
     emit = result["emit"]

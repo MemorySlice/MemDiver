@@ -65,9 +65,18 @@ def test_recipe_from_pattern_refuses_a_pattern_without_anchor_tokens():
 
 @pytest.mark.parametrize("text, expected", [
     ("aes256_key", "aes256_key"), ("probe-pattern", "probe_pattern"),
-    ("9lives", "p_9lives"), (None, "memdiver_pattern"), ("", "memdiver_pattern")])
+    ("9lives", "p_9lives"), (None, "memdiver_pattern"), ("", "memdiver_pattern"),
+    ("chatgpt_Load-Cpu", "chatgpt_Load_Cpu"), ("Größe", "Gr__e")])
 def test_recipe_name_for_returns_an_identifier(text, expected):
     assert vr.recipe_name_for(text) == expected
+    assert vr.is_recipe_name(expected)
+
+
+@pytest.mark.parametrize("text, ok", [
+    ("memdiver_plugin", True), ("_x9", True), ("chatgpt_Load-Cpu", False),
+    ("9lives", False), ("Größe", False), ("a b", False), ("name\n", False), ("", False)])
+def test_is_recipe_name_accepts_only_an_ascii_identifier(text, ok):
+    assert vr.is_recipe_name(text) is ok
 
 
 # -- callers ------------------------------------------------------------------------

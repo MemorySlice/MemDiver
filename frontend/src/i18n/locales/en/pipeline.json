@@ -257,6 +257,7 @@
       "nsweepGridHint": "Stride and first-hit size the sweep's OWN candidate grid. The sweep does not inherit them from the brute-force settings above, so the two can disagree: the published gocryptfs run swept at stride 8 and stopped at the first verified key. Key size is fixed at 32 bytes on both paths and has no control.",
       "noOracleError": "No oracle selected. Go back to the Oracle step.",
       "noDumpsError": "No dump paths provided. Go back to the Dumps step.",
+      "pluginNameError": "The plugin name \"{{name}}\" is not a Python identifier: use only A–Z, a–z, digits and _, and do not start with a digit (it becomes <name>.py and the plugin's class). Try \"{{fix}}\".",
       "back": "← Back",
       "run": "Run pipeline",
       "submitting": "Submitting…",

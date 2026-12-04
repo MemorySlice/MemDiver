@@ -500,9 +500,14 @@ def emit_scudo_from_run(*, source_paths: Sequence[str], hits_path: str,
 
     Writes into ``<artifact_dir>/emit_plugin``. A run without a verified hit gets
     a ``skipped`` record with the refusal ``scudo.plugin.no_hits`` and no file.
-    *emit_params* carries ``name``, ``description`` and ``test_pcaps``.
+    *emit_params* carries ``name``, ``description`` and ``test_pcaps``. The name is
+    made a Python identifier first (``chatgpt_Load-Cpu`` -> ``chatgpt_Load_Cpu``), as
+    the positional emit does: the recipe refuses anything else, and only after the
+    whole memory proof.
     """
-    name = str(emit_params.get("name") or "memdiver_plugin")
+    from memdiver.architect.vol3_recipe import recipe_name_for
+
+    name = recipe_name_for(str(emit_params.get("name") or "").strip() or "memdiver_plugin")
     if not verified_hits(hits_path):
         message = "no verified hit to learn a Scudo plugin from"
         _emit(on_progress, "stage_end", stage=_STAGE, pct=1.0, msg=message,

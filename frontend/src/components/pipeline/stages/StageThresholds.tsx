@@ -214,6 +214,17 @@ const DEFAULT_EMIT: EmitParams = {
   template: "auto",
 };
 
+/**
+ * A plugin name the backend takes as it stands (``EmitParams`` refuses anything
+ * else with a 422): the plugin's module and class, so an ASCII Python identifier.
+ */
+const PLUGIN_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+/** The fix offered for a bad name, as ``architect.vol3_recipe.recipe_name_for`` makes it. */
+const pluginNameFix = (name: string): string => {
+  const fixed = name.replace(/[^A-Za-z0-9_]/gu, "_");
+  return /^[0-9]/.test(fixed) ? `p_${fixed}` : fixed;
+};
+
 /** The selector's order: the backend default first. */
 const EMIT_TEMPLATES: readonly EmitTemplate[] = ["auto", "anchor", "proven"];
 /** The i18n suffix of each template's option label and hint. */
@@ -344,6 +355,14 @@ export function StageThresholds({ onAdvance, runBlocked = false }: Props) {
     }
     if (heapMethod && form.sourcePaths.length < 2) {
       setSubmitError(t(`stages.thresholds.${heapMethod}NeedsTwoDumps`));
+      return;
+    }
+    // Blank is the backend default; anything else must already be an identifier.
+    const pluginName = form.emit?.name?.trim() ?? "";
+    if (form.emit && pluginName && !PLUGIN_NAME.test(pluginName)) {
+      setSubmitError(t("stages.thresholds.pluginNameError", {
+        name: pluginName, fix: pluginNameFix(pluginName),
+      }));
       return;
     }
     setSubmitError(null);

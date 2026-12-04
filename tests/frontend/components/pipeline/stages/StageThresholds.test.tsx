@@ -247,6 +247,29 @@ describe("StageThresholds request body", () => {
     expect(usePipelineStore.getState().form.emit?.name).toBe("gocryptfs_keys");
   });
 
+  it("refuses a plugin name that is no Python identifier before posting the run", async () => {
+    await renderStage();
+    fireEvent.click(screen.getByTestId("emit-enable"));
+    fireEvent.change(screen.getByTestId("emit-name"), {
+      target: { value: "chatgpt_Load-Cpu" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Run pipeline" }));
+
+    expect(await screen.findByText(/is not a Python identifier/)).toHaveTextContent(
+      /"chatgpt_Load-Cpu".*Try "chatgpt_Load_Cpu"/,
+    );
+    expect(runPipelineMock).not.toHaveBeenCalled();
+  });
+
+  it("leaves a blank plugin name to the backend default", async () => {
+    await renderStage();
+    fireEvent.click(screen.getByTestId("emit-enable"));
+    fireEvent.change(screen.getByTestId("emit-name"), { target: { value: "  " } });
+    const body = await submit();
+
+    expect(body.emit?.name).toBe("  ");
+  });
+
   it("round-trips the min static ratio into emit.min_static_ratio", async () => {
     await renderStage();
     fireEvent.click(screen.getByTestId("emit-enable"));

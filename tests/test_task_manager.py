@@ -118,6 +118,26 @@ def test_failing_runner_marks_failed(task_manager):
     assert "boom" in final.error or "RuntimeError" in final.error
 
 
+def test_failure_inside_a_stage_marks_that_stage_failed(task_manager):
+    """The stage that raised ends ``failed``, not ``running`` on a failed task."""
+    mgr, loop = task_manager
+    record = mgr.submit(
+        kind="pipeline",
+        params={},
+        runner_dotted="tests._task_runners.failing_mid_stage_runner",
+        stage_names=["first", "second", "third"],
+    )
+    final = _wait_for_terminal(mgr, record.task_id, loop)
+    assert final.status == TaskStatus.FAILED
+    stages = {s.name: s for s in final.stages}
+    assert stages["first"].status == TaskStatus.SUCCEEDED
+    assert stages["second"].status == TaskStatus.FAILED
+    assert stages["second"].ended_at == final.ended_at
+    assert stages["third"].status == TaskStatus.PENDING  # never started
+    persisted = json.loads((mgr._task_root / record.task_id / "record.json").read_text())
+    assert [s["status"] for s in persisted["stages"]] == ["succeeded", "failed", "pending"]
+
+
 def test_cancel_stops_spin_runner(task_manager):
     mgr, loop = task_manager
     record = mgr.submit(
@@ -164,6 +184,43 @@ def test_load_from_disk_marks_orphan_running_failed(tmp_path):
     assert record.error == "backend restarted"
     persisted = json.loads((task_dir / "record.json").read_text())
     assert persisted["status"] == "failed"
+
+
+def _stage(name: str, status: str) -> dict:
+    return {"name": name, "status": status, "pct": 0.0, "msg": "",
+            "started_at": 1.0 if status != "pending" else None,
+            "ended_at": 2.0 if status in ("succeeded", "failed") else None}
+
+
+@pytest.mark.parametrize("task_status, ended_at, stage_after", [
+    ("running", None, "failed"),       # backend restarted mid-stage
+    ("failed", 50.0, "failed"),        # written before failures closed their stage
+    ("cancelled", 50.0, "cancelled"),
+    ("succeeded", 50.0, "running"),    # a succeeded task is left as it is
+])
+def test_load_from_disk_closes_the_running_stage_of_a_terminal_task(
+        tmp_path, task_status, ended_at, stage_after):
+    tasks_root = tmp_path / "tasks"
+    mgr = TaskManager(task_root=tasks_root, artifact_store=ArtifactStore(tmp_path / "a"),
+                      progress_bus=ProgressBus())
+    task_dir = tasks_root / "t1"
+    task_dir.mkdir(parents=True)
+    (task_dir / "record.json").write_text(json.dumps({
+        "schema_version": 1, "task_id": "t1", "kind": "pipeline", "status": task_status,
+        "params": {}, "artifacts": [], "created_at": 1.0, "started_at": 1.0,
+        "ended_at": ended_at, "error": None,
+        "stages": [_stage("brute_force", "succeeded"), _stage("emit_plugin", "running"),
+                   _stage("later", "pending")],
+    }))
+    mgr.load_from_disk()
+    record = mgr.get("t1")
+    assert [s.status.value for s in record.stages] == ["succeeded", stage_after, "pending"]
+    persisted = json.loads((task_dir / "record.json").read_text())
+    assert persisted["stages"][1]["status"] == stage_after
+    if stage_after != "running":
+        assert persisted["stages"][1]["ended_at"] == record.ended_at
+    if ended_at is not None:
+        assert record.ended_at == ended_at  # the task's own end, not the load time
 
 
 def test_atomic_tmp_cleanup_on_load(tmp_path):
@@ -284,6 +341,16 @@ def test_update_stage_sub_stage_events_never_transition_parent(tmp_path: Path):
     assert changed is False
     assert sr.status == TaskStatus.RUNNING
     assert sr.ended_at is None
+
+
+def test_update_stage_ignores_late_events_of_a_cancelled_task(tmp_path: Path):
+    """A cancelled task's worker may still report; its stages stay closed."""
+    mgr = _mgr_for_unit_tests(tmp_path)
+    record = _fresh_record()
+    record.status = TaskStatus.CANCELLED
+    for event in ("stage_start", "progress", "stage_end"):
+        assert mgr._update_stage(record, "brute_force", 0.5, "late", event) is False
+    assert all(s.status == TaskStatus.PENDING and s.msg == "" for s in record.stages)
 
 
 def test_update_stage_undeclared_stage_is_ignored(tmp_path: Path):

@@ -89,7 +89,9 @@ def emit_plugin_scudo(
     if test_pcaps is not None and len(test_pcaps) != len(paths):
         raise _invalid(f"test_pcaps needs one entry per dump ({len(paths)}), "
                        f"got {len(test_pcaps)}")
-    if not name or not name.replace("_", "").isalnum():
+    from memdiver.architect.vol3_recipe import is_recipe_name
+
+    if not is_recipe_name(name or ""):
         raise _invalid(f"name must be a Python identifier, got {name!r}")
     config = oracle_config
     if oracle_config_path is not None:

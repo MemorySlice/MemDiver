@@ -211,6 +211,38 @@ def test_emit_params_template_default_and_choices():
         EmitParams(template="other")
 
 
+@pytest.mark.parametrize("name", ["chatgpt_Load-Cpu", "9lives", "Größe", "a b"])
+def test_emit_params_refuses_a_plugin_name_that_is_no_identifier(name):
+    """A 422 at submit, not a run that fails in emit_plugin after the memory proof."""
+    from pydantic import ValidationError
+
+    from memdiver.api.routers.pipeline import EmitParams, PipelineRunRequest
+    with pytest.raises(ValidationError, match="Python identifier"):
+        EmitParams(name=name)
+    with pytest.raises(ValidationError) as caught:
+        PipelineRunRequest(source_paths=["a", "b"], emit={"name": name})
+    assert ("emit", "EmitParams", "name") in [e["loc"] for e in caught.value.errors()]
+
+
+def test_emit_params_trims_the_plugin_name_and_reads_blank_as_the_default():
+    from memdiver.api.routers.pipeline import EmitParams
+    assert EmitParams(name=" chatgpt_Load_Cpu ").name == "chatgpt_Load_Cpu"
+    assert EmitParams(name="  ").name == EmitParams().name == "memdiver_plugin"
+
+
+def test_a_bad_plugin_name_is_a_422_that_does_not_echo_it():
+    from fastapi.testclient import TestClient
+
+    from memdiver.api.main import create_app
+    with TestClient(create_app()) as client:
+        r = client.post("/api/pipeline/run", json={
+            "source_paths": ["a.msl", "b.msl"], "emit": {"name": "probe-name-7f3a"}})
+    assert r.status_code == 422, r.text
+    assert any(e["loc"][-1] == "name" and "Python identifier" in e["msg"]
+               for e in r.json()["detail"])
+    assert "probe-name-7f3a" not in r.text
+
+
 # ----------------------------------------------------------------------------- producer
 
 @pytest.fixture

@@ -18,6 +18,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, field_validator
 
 from memdiver.api.routers._common import submit_job
+from memdiver.architect import vol3_recipe
 from memdiver.api.dependencies import (
     oracle_registry_or_503 as _oracle_registry_or_503,
     task_manager_or_503 as _task_manager_or_503,
@@ -155,6 +156,9 @@ class MethodSuggestionRequest(BaseModel):
 
 
 class EmitParams(BaseModel):
+    #: The plugin's module (``<name>.py``) and class: a Python identifier, checked
+    #: here so a bad name is a 422 at submit, not a failed run after the memory
+    #: proof. Blank means the default.
     name: str = "memdiver_plugin"
     description: Optional[str] = None
     hit_index: int = 0
@@ -172,6 +176,17 @@ class EmitParams(BaseModel):
     #: per source dump. Unset: each dump's capture with the same stem, the run's own
     #: capture for the reference. Ignored by the positional templates.
     test_pcaps: Optional[List[Optional[str]]] = None
+
+    @field_validator("name")
+    @classmethod
+    def _plugin_name_is_identifier(cls, value: str) -> str:
+        name = value.strip() or "memdiver_plugin"
+        if not vol3_recipe.is_recipe_name(name):
+            # No echo of the value: the 422 handler never quotes request input.
+            raise ValueError("the plugin name must be a Python identifier (ASCII letters, "
+                             "digits and '_', not starting with a digit), e.g. my_plugin "
+                             "rather than my-plugin: it names the plugin's module and class")
+        return name
 
 
 class RefineRequest(BaseModel):

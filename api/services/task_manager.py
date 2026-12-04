@@ -265,6 +265,29 @@ def _optional_dict(value: Any) -> Optional[Dict[str, Any]]:
     return value if isinstance(value, dict) else None
 
 
+#: Task outcomes that end the stage still running with the same status. A
+#: succeeded task keeps its stages as their own events left them.
+_STAGE_CLOSING_STATUSES = (TaskStatus.FAILED, TaskStatus.CANCELLED)
+
+
+def _close_running_stages(record: TaskRecord, ended_at: float) -> bool:
+    """Give every RUNNING stage of a failed or cancelled task the task's status.
+
+    The stage that raised never sends ``stage_end``, so it would stay
+    ``running`` on a terminal task. A stage that never started stays
+    ``pending``. Return true when a stage changed.
+    """
+    if record.status not in _STAGE_CLOSING_STATUSES:
+        return False
+    changed = False
+    for stage in record.stages:
+        if stage.status == TaskStatus.RUNNING:
+            stage.status = record.status
+            stage.ended_at = ended_at
+            changed = True
+    return changed
+
+
 def _task_failure(exc: BaseException) -> tuple[str, Optional[Dict[str, Any]]]:
     """Return a task error message and optional structured details.
 
@@ -797,6 +820,7 @@ class TaskManager:
                 return None
             record.status = status
             record.ended_at = time.time()
+            _close_running_stages(record, record.ended_at)
             if mutate is not None:
                 mutate(record)
         self._persist(record)
@@ -954,6 +978,9 @@ class TaskManager:
                 record.error = "backend restarted"
                 record.ended_at = time.time()
                 rewrite = True
+            # Also repairs a record written before failures closed their stage.
+            if _close_running_stages(record, record.ended_at or time.time()):
+                rewrite = True
             if rewrite:
                 try:
                     self._persist(record)
@@ -1060,6 +1087,9 @@ class TaskManager:
         A substage updates its parent's progress. Return true only when
         the status of the named stage changes.
         """
+        if record.status == TaskStatus.CANCELLED:
+            # The abandoned worker may still report; its stages stay closed.
+            return False
         parent_stage = stage.split(":", 1)[0]
         existing = next(
             (s for s in record.stages if s.name == parent_stage), None

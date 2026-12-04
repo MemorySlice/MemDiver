@@ -21,6 +21,14 @@ def failing_runner(params: Dict[str, Any], ctx) -> Dict[str, Any]:
     raise RuntimeError("boom: " + str(params.get("why", "")))
 
 
+def failing_mid_stage_runner(params: Dict[str, Any], ctx) -> Dict[str, Any]:
+    """Finish ``first``, start ``second`` and raise inside it (no ``stage_end``)."""
+    ctx.emit("stage_start", stage="first", pct=0.0, msg="started")
+    ctx.emit("stage_end", stage="first", pct=1.0, msg="done")
+    ctx.emit("stage_start", stage="second", pct=0.0, msg="started")
+    raise RuntimeError("boom in second")
+
+
 def cancellable_runner(params: Dict[str, Any], ctx) -> Dict[str, Any]:
     """Spin until cancelled, emitting a heartbeat."""
     iterations = int(params.get("iterations", 200))

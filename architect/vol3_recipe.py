@@ -1303,8 +1303,18 @@ def _class_name_for(name: str) -> str:
 
 def recipe_name_for(text: Optional[str]) -> str:
     """A recipe ``name`` (a Python identifier) from a free-form pattern/rule name."""
-    name = re.sub(r"\W", "_", str(text or "").strip()) or "memdiver_pattern"
+    # ASCII: a unicode ``\W`` keeps letters like ``ö`` that ``_IDENT`` refuses.
+    name = re.sub(r"\W", "_", str(text or "").strip(), flags=re.ASCII) or "memdiver_pattern"
     return name if _IDENT.match(name) else "p_" + name
+
+
+def is_recipe_name(text: str) -> bool:
+    """Whether *text* is a recipe ``name`` as it stands: a Python identifier in ASCII.
+
+    The name becomes the plugin's module (``<name>.py``) and, via
+    ``_class_name_for``, its class, so :class:`PluginRecipe` refuses anything else.
+    """
+    return _IDENT.fullmatch(text) is not None
 
 
 def recipe_from_pattern(pattern: Mapping[str, Any], *, name: str,
