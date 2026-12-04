@@ -10,6 +10,7 @@ import bisect
 import heapq
 import logging
 from array import array
+from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import (TYPE_CHECKING, Any, Dict, Iterator, List, NamedTuple, Optional,
@@ -368,11 +369,18 @@ def _alignment_warnings(method: str, coverage: AlignmentCoverage) -> Tuple[str, 
     return ()
 
 
-def _build_report(method: str, coverage: AlignmentCoverage) -> AlignmentReport:
+alignment_warning_sink: ContextVar = ContextVar("alignment_warning_sink", default=None)
+
+
+def _build_report(method: str, coverage: AlignmentCoverage, *, stage: str = "Alignment") -> AlignmentReport:
     """Assemble (and log) the report for one alignment outcome."""
     warnings = _alignment_warnings(method, coverage)
+    sink = alignment_warning_sink.get()
     for message in warnings:
-        logger.warning("%s", message)
+        if sink is None:
+            logger.warning("%s: %s", stage, message)
+        else:
+            sink(stage, message)
     return AlignmentReport(
         method=method,
         bytes_compared=coverage.bytes_compared,
@@ -645,7 +653,7 @@ class ConsensusVector:
             va_result = build_va_consensus(
                 sources, force=force, budget=budget, keying=method,
                 heap_keys=heap_keys)
-            self._adopt_aligned(va_result, method)
+            self._adopt_aligned(va_result, method, stage="Initial alignment" if propagate else "Alignment")
             if propagate:
                 self._propagate(full_sources, propagation_depth,
                                 method == ALIGNMENT_MODULE_RELATIVE
@@ -691,12 +699,12 @@ class ConsensusVector:
             positional.sources, force=positional.force, budget=positional.budget,
             keying=positional.method, heap_keys=positional.heap_keys,
             exclude_va=exclude_va)
-        self._adopt_aligned(result, positional.method)
+        self._adopt_aligned(result, positional.method, stage="Alignment after propagation")
         self._va_index_cache = {}
         self._va_starts_cache = {}
         self._slab_starts_cache = None
 
-    def _adopt_aligned(self, result, method: str) -> None:
+    def _adopt_aligned(self, result, method: str, *, stage: str = "Alignment") -> None:
         """Take an aligned build's slab, layout and coverage.
 
         The MSL and VA results share a shape on purpose, so both aligned paths
@@ -706,7 +714,7 @@ class ConsensusVector:
         self.size = result.total_bytes
         self.reference_bytes = result.reference_bytes
         self.msl_layout = result.layout
-        self.alignment_report = _build_report(method, result.coverage)
+        self.alignment_report = _build_report(method, result.coverage, stage=stage)
 
     def _build_raw(self, sources: List, *, force: bool = False,
                    budget: MemoryBudgetLike = None) -> None:

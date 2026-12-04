@@ -124,26 +124,26 @@ def _run_cli(monkeypatch, synthesis):
     monkeypatch.setattr(td, "discover_keys_result", lambda **kw: ServiceResult.ok(payload))
     monkeypatch.setattr(cli, "discover_kwargs", lambda args: {})
     monkeypatch.setattr(cli, "emit", lambda args, data: None)
-    return cli.cmd_vol3_discover(Namespace(json=False))
+    return cli.cmd_vol3_discover(Namespace(json=False, output=None, details=False, quiet=False))
 
 
 def test_cli_prints_the_full_temp_plugin_path_and_the_move_hint(monkeypatch, capsys):
     synthesis = {"status": "done", "plugin_path": "/tmp/memdiver_vol3_synth_x/p.py",
                  "result": {"stored": None}}
     assert _run_cli(monkeypatch, synthesis) == 0
-    err = capsys.readouterr().err
-    assert "plugin written to /tmp/memdiver_vol3_synth_x/p.py" in err
-    assert "temp dir" in err
+    out = capsys.readouterr().out
+    assert "Plugin: /tmp/memdiver_vol3_synth_x/p.py" in out
+    assert "Temporary exports" in out
 
 
 def test_cli_prints_a_stored_path_without_the_move_hint(monkeypatch, capsys):
     synthesis = {"status": "done", "plugin_path": "/case/p.py",
                  "result": {"stored": {"path": "/case/p.py"}}}
     _run_cli(monkeypatch, synthesis)
-    err = capsys.readouterr().err
-    assert "plugin written to /case/p.py" in err and "temp dir" not in err
+    out = capsys.readouterr().out
+    assert "Plugin: /case/p.py" in out and "Temporary exports" not in out
 
 
 def test_cli_prints_no_path_for_a_refusal(monkeypatch, capsys):
     _run_cli(monkeypatch, {"status": "refused", "code": "discover.too_few_learners"})
-    assert "plugin written" not in capsys.readouterr().err
+    assert "Plugin written" not in capsys.readouterr().out

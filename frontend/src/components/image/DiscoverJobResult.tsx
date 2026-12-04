@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 
 import type { DiscoverResult } from "@/api/vol3-discover";
@@ -34,6 +35,16 @@ export function DiscoverJobResult({ state, result, onCancel, testIdPrefix, summa
   summary?: boolean;
 }) {
   const { t } = useTranslation("image");
+  const [elapsed, setElapsed] = useState(0);
+  useEffect(() => {
+    if (state.status !== "running") return;
+    const start = Date.now();
+    const timer = window.setInterval(() => setElapsed(Math.floor((Date.now() - start) / 1000)), 1000);
+    return () => {
+      window.clearInterval(timer);
+      setElapsed(0);
+    };
+  }, [state.status]);
   const keys = result?.members.reduce((n, m) => n + m.keys, 0) ?? 0;
   const provenBy = result?.proven_by ?? [];
   const warnings = result?.warnings ?? [];
@@ -41,6 +52,10 @@ export function DiscoverJobResult({ state, result, onCancel, testIdPrefix, summa
     <>
       <JobStatus state={state} label={t("siblings.discover.running")} testId={`${testIdPrefix}-progress`}
         onCancel={onCancel} />
+      {state.status === "running" && elapsed > 0 &&
+        <p className="text-xs md-text-secondary">
+          {t("siblings.discover.elapsed", { seconds: elapsed, defaultValue: "{{seconds}}s elapsed" })}
+        </p>}
       {state.status === "cancelled" &&
         <p className="md-text-muted" data-testid={`${testIdPrefix}-cancelled`}>{t("siblings.discover.cancelled")}</p>}
       {result && (

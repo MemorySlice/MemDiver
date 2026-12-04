@@ -60,7 +60,7 @@ def test_cli_image_form_maps_to_producer_kwargs(producer, capsys):
                     "--budget", "9", "--include-keys", "--synthesize", "plug",
                     "--hold-out", "12", "-s", "/sym", "--json"], capsys)
     (kw,) = producer
-    assert rc == 0 and json.loads(out.out)["verdict"] == "recovered" and out.err == ""
+    assert rc == 0 and json.loads(out.out)["verdict"] == "recovered" and "half way" in out.err
     assert (kw["image_path"], kw["comm"], kw["pids"], kw["group"], kw["dump_paths"]) == (
         "img.lime", "dropbear", [11, 12], 1, None)
     assert (kw["include_parent"], kw["top"], kw["propagate"]) == (True, 5, False)
@@ -75,7 +75,7 @@ def test_cli_image_form_maps_to_producer_kwargs(producer, capsys):
 def test_cli_dumps_form_defaults_and_exit_code(producer, capsys, monkeypatch):
     rc, out = _cli(["a.msl", "b.msl"], capsys)
     (kw,) = producer
-    assert rc == 0 and "verdict=recovered" in out.err
+    assert rc == 0 and "Result: RECOVERED" in out.out
     assert kw["dump_paths"] == ["a.msl", "b.msl"] and kw["image_path"] is None
     assert kw["synthesize"] is False and "sources" not in kw and kw["synth_options"] is None
     monkeypatch.setitem(PAYLOAD, "verdict", "none_proven")
@@ -263,3 +263,55 @@ def test_mcp_tool_refuses_code_exec_synth_options(producer):
     _, tool = _tool()
     out = tool.fn(image_path="/i", synth_options={"vol_bin": "/x"})
     assert "discover.synth_option_refused" in out and not producer
+
+
+@pytest.mark.parametrize(("flags", "stdout_text", "stderr_text"), [
+    ([], True, False),
+    (["-o"], True, False),
+    (["--json"], False, False),
+    (["--json", "-o"], False, True),
+    (["--json", "--quiet", "-o"], False, False),
+])
+def test_cli_report_streams(flags, stdout_text, stderr_text, tmp_path, producer, capsys):
+    report = tmp_path / "report.json"
+    argv = ["a.msl", "b.msl", *flags]
+    if "-o" in flags:
+        argv.append(str(report))
+    rc, captured = _cli(argv, capsys)
+    assert rc == 0
+    assert ("Result: RECOVERED" in captured.out) == stdout_text
+    assert ("Result: RECOVERED" in captured.err) == stderr_text
+    assert ("half way" in captured.err) == ("--quiet" not in flags)
+    if "-o" in flags:
+        assert json.loads(report.read_text()) == PAYLOAD
+        if "--json" in flags:
+            assert captured.out == ""
+    elif "--json" in flags:
+        assert json.loads(captured.out) == PAYLOAD
+
+
+def test_cli_does_not_report_unwritten_json(tmp_path, producer, capsys):
+    with pytest.raises(SystemExit) as exc:
+        _cli(["a.msl", "b.msl", "--json", "-o", str(tmp_path)], capsys)
+    assert exc.value.code == 1
+    assert "cannot write output" in capsys.readouterr().err
+
+
+def test_details_match_capture_paths_and_report_failed_proof():
+    from memdiver.cli.vol3_discover_report import format_report
+
+    paths = ["/one/same.msl", "/two/same.msl"]
+    payload = {**PAYLOAD, "members": [{"pid": i, "path": path} for i, path in enumerate(paths)],
+               "synthesis": {"status": "done", "plugin_path": "/tmp/plugin.py",
+                             "labels": [{"label": "key_1"}], "result": {"proven": False,
+                             "verdicts": [
+                                 {"dump_path": paths[1], "held_out": False, "proven": True,
+                                  "labels": {"key_1": {"proven": True}}},
+                                 {"dump_path": paths[0], "held_out": True, "proven": False,
+                                  "labels": {"key_1": {"proven": False}}},
+                             ]}}}
+    report = format_report(payload, details=True)
+    assert "Result: RECOVERED" in report
+    assert "Plugin written:      plugin" in report
+    assert "0\theld-out\tsame.msl\tFAIL" in report
+    assert "1\tlearning\tsame.msl\tPASS" in report

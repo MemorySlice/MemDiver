@@ -591,7 +591,7 @@ def _synth_verify_msl(source_text: str, *, paths: Sequence[Path], keys: Sequence
         override = _synth_paths(sample)[0] if index and sample else None
         extra = ["--oracle-sample", override] if override else []
         dump_steps = steps.within(index / len(paths), (index + 1) / len(paths))
-        label = f"verifying on dump {index + 1}/{len(paths)}: {_synth_dump_label(path)}"
+        label = f"Verifying on dump {index + 1}/{len(paths)}: {_synth_dump_label(path)}"
         dump_steps.step(0.0, label)
         routed = route(index, path, dump_steps) if route is not None else None
         if routed is not None:
@@ -1478,8 +1478,10 @@ def _synth_prove_held_out(prover: _SynthProver, *, image: Path, image_sha: str,
     """
     verdicts = []
     for number, pid in enumerate(pids):
+        target_steps = steps.within(number / len(pids), (number + 1) / len(pids))
+        target_steps.step(0.0, f"Verifying on held-out process {pid}")
         verdict = prover.prove(image, pid, symbol_dirs,
-                               steps.within(number / len(pids), (number + 1) / len(pids)),
+                               target_steps,
                                image_sample=image_sample, image_key=image_key)
         verdict["pid"] = pid
         verdict.update(_synth_held_out_fields(image_sha, pid, prover.learned, image))
@@ -1499,8 +1501,10 @@ def _synth_prove_held_out_dumps(prover: _SynthProver, dumps: Sequence[Path],
 
     verdicts = []
     for number, dump in enumerate(dumps):
+        target_steps = steps.within(number / len(dumps), (number + 1) / len(dumps))
+        target_steps.step(0.0, f"Verifying on held-out dump: {dump.name}")
         verdict = prover.prove(dump, None, prover.symbol_dirs(None),
-                               steps.within(number / len(dumps), (number + 1) / len(dumps)),
+                               target_steps,
                                attempts=[(None, None, [])])
         verdict["held_out"] = is_held_out(capture_identity(str(dump)), prover.learned)
         verdicts.append(verdict)
@@ -1746,6 +1750,7 @@ def synthesize_vol3_plugin(
     steps.step(_SYNTH_EMIT_AT, "emitting and self-testing the plugin")
     emitted, stored, plugin_dir, export_files = _synth_emit_and_store(
         recipe, extras, case_dir, steps)
+    steps.step(_SYNTH_EMIT_AT, "Plugin written; preparing verification")
     target = f"{recipe.name}.{recipe.class_name}"
     pkg_dir = vol3_plugin_dir()["path"]
     _synth_refuse_semicolon([pkg_dir, plugin_dir], "vol3plugins / plugin directory")
@@ -1767,6 +1772,7 @@ def synthesize_vol3_plugin(
                           command, image_symbol_dirs, case_dir, _synth_learned_identities(paths))
     try:
         if SYNTH_TARGET_MSL in verify_on:
+            legacy_steps.step(msl_span[0], "Verifying on learning captures")
             verdicts += _synth_verify_msl(
                 emitted.source, paths=paths, keys=keys, samples=samples, kind=judge,
                 formats=formats, key_file=key_file, kem_key_file=kem_key_file, command=command,

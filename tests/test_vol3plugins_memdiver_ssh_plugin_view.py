@@ -160,8 +160,9 @@ def test_details_adds_the_session_blocks(ssh_plugin, tmp_path, text_mode):
     assert "Session 1" in lines
     data = plugin._summary_input(_results(found))
     details = ssh_plugin.ssh_text.detail_lines(data.sessions, data)
-    assert lines[-len(details):] == details
-    assert lines[:-len(details)] == ssh_plugin.ssh_summary.overview_lines(data)
+    assert lines == ssh_plugin.ssh_summary.overview_lines(data) + details + [
+        "", ssh_plugin.cli_epilogue.export_hint("wireshark"),
+    ]
 
 
 @pytest.mark.parametrize("full_keys", [False, True])
@@ -244,7 +245,7 @@ def test_summary_files_in_write_order_report_last(ssh_plugin, tmp_path, text_mod
 def test_refused_pcap_reason_in_overview_with_no_report(ssh_plugin, tmp_path, text_mode):
     """--no-report: the refusal reason is still shown, in the Files section."""
     found, _cookies = _targets()
-    plugin = _plugin(ssh_plugin, {"no_report": True}, tmp_path)
+    plugin = _plugin(ssh_plugin, {"no_report": True, "dump_pcap": True}, tmp_path)
     plugin._analyse = lambda: _results(found)
     summaries = [{"kind": "pcap-export", "option": "--dump-pcap", "status": "refused",
                   "packets": 0, "path": "/x.pcapng", "reason": "output exists: /x.pcapng"}]

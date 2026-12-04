@@ -185,7 +185,9 @@ def test_emit_requirement_map_is_pinned(tmp_path):
         "pid": optional_list, "comm": optional_list,
         "oracle_sample": optional_string, "oracle_param": optional_list,
         "oracle_budget": optional_string,
-        "exhaustive": off, "show_unverified": off, "export": off,
+        "exhaustive": off, "show_unverified": off,
+        "view": {"kind": "Choice", "optional": True, "has_default": False, "default": None},
+        "details": off, "export": off,
         "export_path": optional_string,
     }
 

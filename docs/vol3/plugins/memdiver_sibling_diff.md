@@ -56,6 +56,12 @@ Use `memdiver vol3 discover` to compare a group of process captures and
 verify candidates with a memory-only oracle. The command does not need a
 ground-truth key.
 
+The default report is readable text on stdout. Add `-o FILE` to also save the
+full JSON. Use `--json` for JSON on stdout, or combine it with `-o FILE` to
+send the readable completion report to stderr and JSON to the file.
+`--details` expands the readable report. `--quiet` suppresses progress and
+the stderr completion report. Warnings and requested output are still emitted.
+
 - Supply positional `.msl` or `.mdview` captures. For one memory image, use
   `--image IMAGE` and select a group with `--comm`, `--pids`, or `--group`.
   The image options also include `--isf`, `--include-parent`, `--align-by`,
@@ -83,12 +89,14 @@ ground-truth key.
   the suggested verifier. The image-sample and residue flags control which
   evidence sources discovery can use.
 - Use `--synthesize NAME` to build a plugin from the verified findings.
-  Select the verification member with `--hold-out`. On an image, this is a
-  PID. For positional captures, use the zero-based index. A captured PID
+  Select the verification member with `--hold-out`. The held-out member
+  participates in discovery and is excluded from locator learning. The
+  plugin then runs on that member. The default is the last member.
+  For an image, use the PID. For positional captures, use the zero-based
+  input index, so `--hold-out 3` selects the fourth input. A captured PID
   also works when it identifies one member and does not match an index.
 - By default the rows contain `key_id` and `fingerprint`. Use
-  `--include-keys` to include key bytes. Use `--json` to suppress the
-  summary on stderr.
+  `--include-keys` to include key bytes in the JSON report.
 - A member has one proof row per (address, key): a key proven at two
   addresses is two rows. `regions` lists every ranked region that proved the
   row, and `sources` the candidate sources. A low-entropy key (such as an
@@ -120,11 +128,27 @@ memdiver vol3 discover --image win10_x64.raw --isf ntkrnlmp.json.xz --comm ssh \
     -s symbols -o discovered.json
 ```
 
-Take the two gocryptfs sample slices. With defaults, `memdiver vol3 discover samples/gocryptfs_aes.msl samples/gocryptfs_xchacha.msl` skips propagation (warning above). It uses its full 120 s budget per member (245 s in all). It reports `verdict=recovered proven_rows=13 slots=9`, `proven_by` `ds:aes` and `ds:hkdf-sha256`. The gocryptfs master key is proven by `hkdf-sha256` at both of its addresses in each session.
+Take the two gocryptfs sample slices. With defaults, `memdiver vol3 discover samples/gocryptfs_aes.msl samples/gocryptfs_xchacha.msl` skips propagation (warning above). It uses its full 120 s budget per member (245 s in all). It reports recovery with 13 proven records. The JSON reports nine slots and the proving chains `ds:aes` and `ds:hkdf-sha256`. The gocryptfs master key is proven by `hkdf-sha256` at both of its addresses in each session.
 
 The exit code is 0 when the group `verdict` is `recovered`. It is 3 for `none_proven` / `inconclusive`. The same call is `analysis.discover` in the library (`memdiver.services.discover_keys_result`), `POST /api/vol3/discover` and the MCP tool `vol3_discover`.
 
 `POST /api/vol3/discover` is always a job (`vol3_discover` kind, `vol3_discover_result` artifact). It has no `include_keys`. Its `synth_options` are limited to `case_dir`, `symbol_dirs`, `verify_on` and `context`. The MCP tool has the same `synth_options` limit.
+
+### Choosing an oracle
+
+If you omit `--oracle-kind`, discovery uses the first capture to suggest
+a verifier. To override it, choose based on the evidence available for
+checking the key.
+
+- Use `packet-residue` when the capture retains authenticated packets.
+  Set `--oracle-param protocol=wireguard` for WireGuard transport packets.
+- Use `derived-state` when memory retains derived cryptographic state,
+  such as an AES key schedule.
+- Use a format-specific oracle when you have its required sample. For
+  example, use `gocryptfs-gcm` with a gocryptfs sample via `--oracle-sample`.
+
+See the [oracle reference](../SYNTHESIS.md#the-nine-format-kinds) for the
+evidence each kind needs.
 
 ## memdiver pipeline run
 

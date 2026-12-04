@@ -17,6 +17,7 @@ import re
 import sys
 import types
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
@@ -195,6 +196,7 @@ def framework_version() -> Tuple[int, int, int]:
     )
 
 
+@lru_cache(maxsize=32)
 def anchor_stats(source: str) -> Tuple[int, int]:
     """``(anchor_bytes, anchor_distinct_bytes)`` for an emitted plugin's pattern.
 
@@ -207,6 +209,8 @@ def anchor_stats(source: str) -> Tuple[int, int]:
     """
     match = _YARA_HEX_BODY.search(source)
     if match is None:
+        if re.search(r"^YARA_RULE = r'''\s*'''", source, re.M):
+            return (0, 0)
         logger.warning("no YARA hex body found in plugin source; anchor stats unavailable")
         return (0, 0)
     values: List[int] = []

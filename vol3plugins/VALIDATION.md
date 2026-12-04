@@ -155,6 +155,8 @@ vol -q --offline -p "$(memdiver vol3 plugin-dir)" \
     -s symbols -f "$image" -r json -o out memdiver.ssh.SSHKeys --export wireshark > rows.json
 ```
 
+`--export wireshark` writes an SSH key log to the directory set by `-o`. Use `--pid` or `--comm` to limit the scan. [SSHKeys options](../docs/vol3/plugins/memdiver_ssh.md)
+
 The all-process warning is expected when you omit `--pid` and `--comm`. The plugin checks each process for an SSH identification string or key exchange name before analysing it. This command writes `out/ssh_keys.wireshark.log`, and `-r json` gives the flat rows in `rows.json`. Without `-r json` the plugin prints a short session overview instead. A repeat run with Volatility 3 Framework 2.28.2 exported 10 `SHARED_SECRET` entries. TShark 4.6.7 verified good MACs on 59 frames across nine streams using that log.
 
 The run took 190 s and reported 117 rows over 23 processes. The excerpt shows `rows.json` as a table: the OpenSSH and Dropbear chacha20-poly1305 sessions, the libssh client and its Paramiko peer, and one session each of the Dropbear and OpenSSH groups (columns `Address`, `Copies`, `Scope` and `Detail` omitted):
@@ -327,6 +329,8 @@ vol -q -p "$(memdiver vol3 plugin-dir)" -s symbols -f ubuntu-24.04-secrets-x86-4
     -o out memdiver.wireguard_go --export keylog
 ```
 
+`--export keylog` writes the WireGuard key log and transport JSON to `out`. [wireguard-go options](../docs/vol3/plugins/memdiver_wireguard_go.md)
+
 The default summary reports two processes, one reciprocal peer pair, and 14 material
 records. The current and previous generations each have four packet-verified transport
 records. The footer lists the WireGuard keylog and transport JSON paths. Append
@@ -491,6 +495,8 @@ vol -q -p "$(memdiver vol3 plugin-dir)" -s symbols --offline -f ubuntu-24.04-sec
     -o out linux.dmcrypt --export dmsetup --verbose
 ```
 
+`--export dmsetup` writes one table line per device with a proven key. `--verbose` adds verification details. [dm-crypt options](../docs/vol3/plugins/linux_dmcrypt.md)
+
 The run took 91 s. The excerpt omits `UUID`, `Offset(V)`, `Driver` and `Detail`.
 
 ```
@@ -590,6 +596,8 @@ Capture v2f also runs kernel WireGuard: interface `wg0` in two network namespace
 vol -q -p "$(memdiver vol3 plugin-dir)" -s symbols -f ubuntu-24.04-secrets-x86-4level-v2f-traffic_6.8.0-136-generic.lime \
     -o out linux.wireguard.WireGuard --export keylog
 ```
+
+`--export keylog` writes the key log and transport JSON to `out`. [Kernel WireGuard options](../docs/vol3/plugins/linux_wireguard.md)
 
 The default report shows two interfaces, one reciprocal peer pair, and an additional
 peer with an initiation in flight. Its four transport keypair records contain eight key
@@ -764,7 +772,9 @@ memdiver vol3 discover --image win10_x64.raw -s symbols \
     --comm ssh.exe --case case --synthesize win10_img --hold-out 5996 --json -o discover_image.json
 ```
 
-The run took 129 s. The command prints progress to standard error and writes the result as JSON.
+`--comm ssh.exe` selects the SSH processes. `--isf` supplies the matching Windows symbols, and `--case` sets the case directory for process views. `--hold-out 5996` selects PID 5996 for verification and excludes it from locator learning. Discovery suggests a verifier from the first capture. `--json -o` writes the JSON and prints a completion report to stderr. [Discovery options and oracle selection](../docs/vol3/plugins/memdiver_sibling_diff.md#memdiver-vol3-discover)
+
+The recorded run took 129 s.
 
 ```
 22:52:11 memdiver.engine.consensus WARNING virtual_address alignment compared 22716416 bytes per dump; 17522688 bytes (16.2% of the input) were present in some dumps but not all and were not compared.
@@ -858,6 +868,8 @@ memdiver: label enc_c2s has no common module-rooted pointer path; the plugin fin
 memdiver: label enc_s2c has no common module-rooted pointer path; the plugin finds it by its value path
 ```
 
+`--keys-file` supplies the labeled learner keys. `--keys-kind ssh` selects the SSH oracle preset. `--prove-path` tests the plugin on the fourth slice, which is outside the learner list. [Synthesis and verification guide](../docs/vol3/SYNTHESIS.md#self-test-verify-on-msl-verify-on-a-full-image)
+
 The run took 38 s. The last target is the held-out `.msl`. Blind discovery without given keys also works on the four slices (`memdiver vol3 discover <4 .msl> --residue`) and recovers all eight keys.
 
 ### Validation of Extracted Keys
@@ -924,6 +936,8 @@ vol -q -r json --offline -s symbols -p "$(memdiver vol3 plugin-dir)" \
     -f ubuntu-24.04-secrets-x86-4level-v2b_6.8.0-136-generic.lime -o out \
     memdiver.discover.Discover --comm sshd --synthesize-dir synth --synth-name memdiver_disc1_openssh
 ```
+
+`--comm sshd` selects the sibling group. `--synthesize-dir` sets the plugin output directory, and `--synth-name` names the plugin. `-r json` selects Volatility’s JSON renderer. [Volatility discovery plugin options](../docs/vol3/plugins/memdiver_discover.md)
 
 The run took 415 s on Volatility 2.27.0 and returned 28 key rows, a verdict row and a plugin row (JSON rendered as a table, columns trimmed, `key_id` is the fingerprint):
 
@@ -1031,6 +1045,13 @@ memdiver vol3 discover ./initiator_run_*.msl --oracle-kind packet-residue \
     --synthesize memdiver_wggo_initiator --hold-out 3 --json -o wg_initiator.json
 ```
 
+- `--oracle-kind packet-residue` checks whether a candidate key authenticates a packet retained in the capture. `--oracle-param protocol=wireguard` selects WireGuard packets. [How to choose an oracle](../docs/vol3/plugins/memdiver_sibling_diff.md#choosing-an-oracle)
+- `--length 32` tests 32-byte candidates. `--top 100000` keeps up to 100,000 ranked regions for the differential search.
+- `--synthesize memdiver_wggo_initiator` names the generated plugin. `--hold-out 3` reserves the fourth input, `initiator_run_20260821_141224_copyfate2.msl`, for plugin verification. Discovery still examines all five inputs. The fourth capture is excluded from locator learning.
+- `--json -o wg_initiator.json` saves the full JSON and prints a completion report on stderr. Omit both options for readable output on stdout. Add `--details` for per-capture verification.
+
+See the [`memdiver vol3 discover` command guide](../docs/vol3/plugins/memdiver_sibling_diff.md#memdiver-vol3-discover) for all options.
+
 The run took 296 s (the responder run 297 s). Summary of `wg_initiator.json`:
 
 ```
@@ -1102,6 +1123,8 @@ memdiver vol3 discover S_libssh_r1_client_pid15.small.msl S_libssh_r2_client_pid
     S_libssh_r3_client_pid15.small.msl S_libssh_r4_client_pid15.small.msl S_libssh_r5_client_pid15.small.msl \
     --residue --synthesize memdiver_libssh_synth --hold-out 4 --json -o discover.json
 ```
+
+`--residue` enables packet-residue verification alongside the suggested verifier. `--hold-out 4` selects the fifth input, the r5 slice. Discovery examines it, and synthesis excludes it from locator learning before testing the plugin on it. `--synthesize` names the plugin. `--json -o` saves the JSON and prints a completion report to stderr. [Discovery options and oracle selection](../docs/vol3/plugins/memdiver_sibling_diff.md#memdiver-vol3-discover)
 
 The run took 61 s:
 
@@ -1192,6 +1215,8 @@ The recorded run used copies of the four files in `/tmp/memdiver-walkthrough/sam
 12. Go to the panel **Plugin proven by this run** at the top of the Plugin phase (Figure 19).
 13. Set **Dump** to `gocryptfs_xchacha.msl (2 proven hit(s))`. Select **Run under vol** (Figure 20).
 14. Set **Dump** to `gocryptfs_aes.msl (2 proven hit(s))`. Select **Run under vol** again.
+
+`gocryptfs-gcm` checks a candidate key against the encrypted sample for each capture. **Arm oracle** enables that check for the run. [Oracle reference](../docs/vol3/SYNTHESIS.md#the-nine-format-kinds)
 
 The **Enable oracle uploads** panel stays off in step 6. A built-in format oracle runs no uploaded code, so it needs no upload consent. The **Emit a Volatility 3 plugin from the best hit** box is not ticked by default. Without it, the run produces no plugin.
 

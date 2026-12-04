@@ -958,7 +958,7 @@ def _execute(run: _Run, on_progress: Progress,
     for index, member in enumerate(run.diff.members):
         raise_if_cancelled(is_cancelled)
         _report(on_progress, 0.1 + 0.8 * index / max(total, 1),
-                f"member {index + 1}/{total} (pid {member.pid})")
+                f"Verifying discovery candidates in capture {index + 1}/{total}: {Path(member.path).name}")
         members.append(_sweep_one(member, run))
     return members
 
@@ -1018,6 +1018,7 @@ def discover_keys_result(
     synth_name: str = "memdiver_discovered",
     hold_out: Optional[int] = None,
     synth_options: Optional[Mapping[str, Any]] = None,
+    report_synthesis_failure: bool = False,
     on_progress: Progress = None,
     is_cancelled: Optional[Callable[[], bool]] = None,
 ) -> ServiceResult:
@@ -1037,7 +1038,8 @@ def discover_keys_result(
     Set ``synthesize`` to build a Volatility plugin from the shared
     verified slots. ``hold_out`` selects a member by identifier or by
     a unique process PID. It defaults to the last member. Pass
-    additional synthesis settings in ``synth_options``.
+    additional synthesis settings in ``synth_options``. Set
+    ``report_synthesis_failure`` to retain discovery on a coded synthesis refusal.
 
     Return per-member proofs, agreement, shared slots, and a group
     verdict. If requested, include the synthesis result or the
@@ -1045,7 +1047,7 @@ def discover_keys_result(
     """
     chosen = _checked_sources(sources)
     started = time.perf_counter()
-    _report(on_progress, 0.0, "differential")
+    _report(on_progress, 0.0, "Aligning captures and ranking differences")
     diff = _discover_differential(
         image_path, dump_paths,
         {"isf": isf, "comm": comm, "pids": pids, "group": group,
@@ -1065,15 +1067,29 @@ def discover_keys_result(
     slots = key_slots(members)
     _wire_labels_and_oracles(members, slots, run.choice)
     verdict, why = group_verdict(members)
+    _report(on_progress, 0.9, f"Discovery result: {verdict.replace('_', ' ')}")
     synthesis = None
     if synthesize:
         raise_if_cancelled(is_cancelled)
-        _report(on_progress, 0.9, "synthesis")
-        synthesis = _synthesize(members, slots, run.choice, synth_name, hold_out,
-                                dict(_image_synth_options(diff, synth_options),
-                                     is_cancelled=is_cancelled))
+        _report(on_progress, 0.9, "Learning plugin locators")
+        options = _image_synth_options(diff, synth_options)
+        options["is_cancelled"] = is_cancelled
+        if on_progress is not None:
+            options["on_progress"] = lambda fraction, message: _report(
+                on_progress, 0.9 + 0.099 * fraction, message)
+        try:
+            synthesis = _synthesize(members, slots, run.choice, synth_name, hold_out, options)
+        except CapabilityError as exc:
+            if not report_synthesis_failure or not (exc.code or "").startswith("synth.vol3_plugin."):
+                raise
+            synthesis = _refusal(exc.code, str(exc))
     _redact(members, include_keys)
-    _report(on_progress, 1.0, "done")
+    proof = (synthesis or {}).get("result") or {}
+    if proof.get("proven") is True:
+        _report(on_progress, 0.999, "Plugin verification passed")
+    elif proof.get("proven") is False:
+        _report(on_progress, 0.999, "Plugin verification did not pass")
+    _report(on_progress, 1.0, "Discovery complete")
     return ServiceResult.ok({
         "differential": diff.info, "warnings": list(diff.warnings),
         "sources": list(chosen), "oracle": run.choice.info,

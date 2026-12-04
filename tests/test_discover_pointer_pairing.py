@@ -553,5 +553,5 @@ def test_the_vol_plugin_row_and_the_cli_summary_name_the_pairing(tmp_path, monke
                         lambda **kw: ServiceResult.ok(payload))
     monkeypatch.setattr(cli, "discover_kwargs", lambda args: {})
     monkeypatch.setattr(cli, "emit", lambda args, data: None)
-    assert cli.cmd_vol3_discover(Namespace(json=False)) == 0
-    assert "memdiver: synthesis=done pairing=pointer_path labels=1" in capsys.readouterr().err
+    assert cli.cmd_vol3_discover(Namespace(json=False, output=None, details=False, quiet=False)) == 0
+    assert "Pairing:             pointer paths" in capsys.readouterr().out

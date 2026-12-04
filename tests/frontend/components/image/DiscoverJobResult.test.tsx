@@ -1,10 +1,11 @@
 import { describe, expect, it, vi } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import "@/i18n";
 
 import type { DiscoverResult } from "@/api/vol3-discover";
 import { DiscoverJobResult } from "@/components/image/DiscoverJobResult";
+import { DiscoverSynthesisSummary } from "@/components/image/DiscoverSynthesisSummary";
 import type { ImageJobState } from "@/components/image/useImageJob";
 import { DISCOVERY } from "./discover-fixtures";
 
@@ -53,4 +54,29 @@ describe("DiscoverJobResult", () => {
     expect(screen.getByTestId("d-propagation")).toHaveTextContent("Pointer propagation: on.");
     expect(screen.getByTestId("d-warnings")).toHaveTextContent("a newer server's warning");
   });
+});
+
+it("shows the running phase and elapsed time, then clears the timer on completion", () => {
+  vi.useFakeTimers();
+  try {
+    const running = { ...DONE, status: "running" as const, pct: 0.94, msg: "Verifying held-out capture" };
+    const props = { onCancel: vi.fn(), testIdPrefix: "d", result: null };
+    const view = render(<DiscoverJobResult {...props} state={running} />);
+    act(() => vi.advanceTimersByTime(2000));
+    expect(screen.getByTestId("d-progress-text")).toHaveTextContent("Verifying held-out capture");
+    expect(screen.getByText("2s elapsed")).toBeVisible();
+    view.rerender(<DiscoverJobResult {...props} state={DONE} />);
+    expect(screen.queryByText("2s elapsed")).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("shows a successful export alongside failed verification", () => {
+  render(<DiscoverSynthesisSummary testIdPrefix="d" synthesis={{
+    status: "done", held_out: 3, plugin_path: "/tmp/plugin.py",
+    result: { proven: false, held_out_proven: false },
+  }} />);
+  expect(screen.getByTestId("d-synthesis-path")).toHaveTextContent("Plugin written /tmp/plugin.py");
+  expect(screen.getByText("Plugin verification failed")).toBeVisible();
 });

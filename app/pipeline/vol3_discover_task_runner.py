@@ -20,7 +20,7 @@ def run_discover_job(params: Dict[str, Any], ctx) -> Dict[str, Any]:
     ctx.emit("stage_start", stage=STAGE, pct=0.0, msg="discover keys")
     try:
         payload = dict(discover_keys_result(
-            is_cancelled=ctx.is_cancelled,
+            is_cancelled=ctx.is_cancelled, report_synthesis_failure=True,
             on_progress=progress_emitter(ctx, STAGE, "discover"), **kwargs).payload)
     except Cancelled:
         ctx.emit("error", error="cancelled")

@@ -2,13 +2,16 @@
 
 Thin adapter: a sibling group of one image (``--image`` + ``--comm`` / ``--pids`` /
 ``--group``) or N positional dumps -> differential -> memory-only oracle -> proven keys
--> (``--synthesize NAME``) a plugin. Runs inline. Output is the producer payload as JSON
-(stdout, or ``-o FILE``); key bytes only with ``--include-keys``. Exit 0 when the group
+-> (``--synthesize NAME``) a plugin. Runs inline. Output defaults to a readable report.
+Key bytes require ``--include-keys``. Exit 0 when the group
 verdict is ``recovered``, 3 otherwise (``none_proven`` / ``inconclusive``).
 """
 
 import argparse
+import re
 import sys
+import threading
+import time
 from typing import Any, Dict
 
 from ._shared import emit, output_parent_parser
@@ -27,9 +30,9 @@ def add_discover_parser(actions, key_value, pid_list) -> None:
         description="Differential over a sibling group of IMAGE (--image + --comm/--pids/"
                     "--group) or over N positional dumps (.msl/.mdview), candidates checked "
                     "by a memory-only oracle against the memory of the member each came "
-                    "from. Prints the proven keys (key_id/fingerprint, VA, chain), the "
-                    "key slots shared by members and a verdict; --synthesize NAME also "
-                    "emits a plugin from the proven keys (held-out member proves it). "
+                    "from. Reports the discovery verdict and proof counts. Use --details "
+                    "for per-capture evidence or --json for the complete structured result. "
+                    "--synthesize NAME emits a plugin and reports held-out verification. "
                     "Exit 0 when recovered, 3 otherwise.")
     d.add_argument("dumps", nargs="*", help="N dumps (.msl/.mdview) instead of --image")
     d.add_argument("--image", dest="image_path", help="Memory image holding the sibling group")
@@ -84,7 +87,9 @@ def add_discover_parser(actions, key_value, pid_list) -> None:
     d.add_argument("--vol-bin", dest="vol_bin", help="vol launcher for the plugin's proof")
     d.add_argument("--vol-python", dest="vol_python", help="Interpreter of that launcher")
     d.add_argument("--json", action="store_true",
-                   help="Print only the JSON payload (no summary on stderr)")
+                   help="Write JSON to stdout or, with -o, to the file and summarize on stderr")
+    d.add_argument("--details", action="store_true", help="Expand the readable report")
+    d.add_argument("--quiet", action="store_true", help="Suppress progress and stderr summary")
 
 
 def _synth_options(args: argparse.Namespace) -> Dict[str, Any]:
@@ -122,33 +127,82 @@ def discover_kwargs(args: argparse.Namespace) -> Dict[str, Any]:
     return kwargs
 
 
-def _print_plugin_path(synthesis: Dict[str, Any]) -> None:
-    """The emitted plugin's full path on stderr, and a move hint when it is in a temp dir."""
-    path = synthesis.get("plugin_path")
-    if not path:
-        return
-    print(f"memdiver: plugin written to {path}", file=sys.stderr)
-    if not (synthesis.get("result") or {}).get("stored"):
-        print("memdiver: that is a temp dir; move the plugin out of it (or pass --synth-case) "
-              "when it was derived from private data", file=sys.stderr)
-
-
 def cmd_vol3_discover(args: argparse.Namespace) -> int:
-    """Run the discovery command and return the status of the group verdict."""
+    """Run discovery and route the requested report."""
     from memdiver.app.tools_discover import discover_keys_result
-    payload = dict(discover_keys_result(**discover_kwargs(args)).payload)
-    if not args.json:
-        for warning in payload.get("warnings") or ():
-            print(f"memdiver: warning {warning['code']}: {warning['message']}", file=sys.stderr)
-        keys = sum(len(m["proven"]) for m in payload["members"])
-        print(f"memdiver: verdict={payload['verdict']} proven_rows={keys} "
-              f"slots={len(payload['key_slots'])} ({payload['verdict_reason']})",
-              file=sys.stderr)
-        synthesis = payload.get("synthesis") or {}
-        if synthesis:
-            print(f"memdiver: synthesis={synthesis.get('status')} "
-                  f"{synthesis.get('code') or 'pairing=%s' % synthesis.get('pairing')} "
-                  f"labels={len(synthesis.get('labels') or [])}", file=sys.stderr)
-            _print_plugin_path(synthesis)
-    emit(args, payload)
+    from memdiver.core.service_errors import invalid_input
+    from memdiver.engine.consensus import alignment_warning_sink
+    from .vol3_discover_report import format_report
+
+    if args.details and args.json and not args.output:
+        raise invalid_input("--details requires a readable report; add -o or omit --json",
+                            "discover.details_requires_text")
+    stop = threading.Event()
+    started = time.monotonic()
+    current = ("Starting discovery", started)
+
+    def progress(_fraction, message):
+        nonlocal current
+        message = re.sub(r" \(\d+%\)$", "", message)
+        now = time.monotonic()
+        if message != current[0]:
+            print(f"memdiver: {message}", file=sys.stderr, flush=True)
+            current = (message, now)
+
+    def heartbeat():
+        while not stop.wait(15):
+            phase, last = current
+            now = time.monotonic()
+            if now - last >= 15:
+                print(f"memdiver: {phase} ({int(now - started)}s elapsed)",
+                      file=sys.stderr, flush=True)
+
+    worker = None
+    if not args.quiet:
+        worker = threading.Thread(target=heartbeat, daemon=True)
+        worker.start()
+    alignment_messages = []
+
+    def alignment_warning(stage, message):
+        alignment_messages.append((stage, message))
+        if stage == "Initial alignment" and not args.quiet:
+            print(f"memdiver: {stage}: {message}", file=sys.stderr, flush=True)
+
+    token = alignment_warning_sink.set(alignment_warning)
+    try:
+        payload = dict(discover_keys_result(
+            **discover_kwargs(args), report_synthesis_failure=True,
+            on_progress=None if args.quiet else progress).payload)
+    except BaseException:
+        for stage, message in dict.fromkeys(alignment_messages):
+            if stage != "Initial alignment" or args.quiet:
+                print(f"memdiver: {stage}: {message}", file=sys.stderr)
+        raise
+    finally:
+        alignment_warning_sink.reset(token)
+        stop.set()
+        if worker:
+            worker.join()
+    seen = set()
+    for warning in payload.get("warnings") or ():
+        message = warning["message"]
+        if message not in seen:
+            print(f"memdiver: warning {warning['code']}: {message}", file=sys.stderr)
+            seen.add(message)
+    readable = not args.json or (args.output and not args.quiet)
+    if not readable:
+        alignment = (payload.get("differential") or {}).get("alignment") or {}
+        for message in dict.fromkeys(alignment.get("warnings") or ()):
+            if message not in seen:
+                print(f"memdiver: Final alignment: {message}", file=sys.stderr)
+    if args.json or args.output:
+        try:
+            emit(args, payload)
+        except SystemExit:
+            if readable:
+                print(format_report(payload, details=args.details), file=sys.stderr)
+            raise
+    if readable:
+        print(format_report(payload, output=args.output, details=args.details),
+              file=sys.stderr if args.json else sys.stdout)
     return 0 if payload["verdict"] == "recovered" else EXIT_NOT_RECOVERED
