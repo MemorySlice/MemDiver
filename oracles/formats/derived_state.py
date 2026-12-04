@@ -43,6 +43,21 @@ Chains (``params["chain"]``):
     ``key<i>-word-swapped``). Info strings: the one after ``:``, else ``params["infos"]``,
     else the gocryptfs pair ("AES-GCM file content encryption", "EME filename encryption").
     ``params["length"]`` is the expanded key length (default 32).
+``tls13-sha256`` / ``tls13-sha384``
+    A TLS 1.3 traffic secret (RFC 8446 7.1/7.3) of the suite's hash length (32 / 48 bytes).
+    The needles are what a TLS stack derives from it and keeps in its record layer:
+    ``HKDF-Expand-Label(secret, "key", "", L)`` raw for L = 16 and 32 (``key<L>-raw``), its
+    AES schedule (``key<L>-natural`` / ``key<L>-word-swapped``) and the 12-byte
+    ``HKDF-Expand-Label(secret, "iv", "", 12)`` (``iv-raw``).
+``ovpn-epoch``
+    An OpenVPN 2.7 epoch secret (32 bytes, ``crypto_epoch.c``): OVPN-Expand-Label is
+    HKDF-Expand-SHA256 with the label prefix ``"ovpn "`` and an empty context. Needles: the
+    ``data_key`` (16 and 32 bytes, raw and its AES schedule), the 12-byte ``data_iv`` and the
+    next epoch secret ``datakey upd`` (``next-raw``).
+
+    Every expand-label chain takes only candidates of its secret length, and refuses a
+    candidate that ends in 16 zero bytes as undecided: a zero-padded copy of a shorter
+    secret is the same HMAC key, so it would derive the same needles.
 ``chacha20-keystream``
     A 32-byte ChaCha20 key or a 64-byte SSH chacha20-poly1305 key (halves K2, K1): the
     cached key-stream block in the ChaCha context around each half (``ctx["read"]`` or
@@ -87,7 +102,16 @@ SAMPLE_KIND = "none"
 REQUIRES_PRIMITIVES = ("aes", "hkdf_midstate", "state_proof", "chacha", "chacha_state_proof")
 SAMPLE_MAGIC = b"MDDERIVED1"
 SAMPLE_MAX_BYTES = 8192
-CHAINS = ("aes", "hmac-sha256", "hmac-sha512", "hkdf-sha256", "chacha20-keystream")
+#: HKDF-Expand-Label chains: ``chain -> (hash, label prefix, secret length)``.
+EXPAND_LABEL_CHAINS = {"tls13-sha256": ("sha256", b"tls13 ", 32),
+                       "tls13-sha384": ("sha384", b"tls13 ", 48),
+                       "ovpn-epoch": ("sha256", b"ovpn ", 32)}
+#: The AEAD key lengths an expand-label chain derives (AES-128 / AES-256 or ChaCha20).
+EXPAND_LABEL_KEY_LENGTHS = (16, 32)
+#: The trailing zero run that marks a zero-padded copy of a shorter secret.
+ZERO_PAD_TWIN = 16
+CHAINS = ("aes", "hmac-sha256", "hmac-sha512", "hkdf-sha256", "chacha20-keystream",
+          "tls13-sha256", "tls13-sha384", "ovpn-epoch")
 CHACHA_CHAIN = "chacha20-keystream"
 #: The chacha20-keystream chain's candidate lengths (one ChaCha20 key, an SSH key pair).
 CHACHA_KEY_LENGTHS = (32, 64)
@@ -223,6 +247,40 @@ def hkdf_needles(master, infos, length):
     return _core().hkdf_needles(_aes(), _hkdf(), master, infos, length)
 
 
+def expand_label(secret, prefix, label, length, hash_name):
+    """HKDF-Expand-Label with an empty context (RFC 8446 7.1, OpenVPN's ``"ovpn "`` twin)."""
+    full = bytes(prefix) + bytes(label)
+    info = (int(length).to_bytes(2, "big") + bytes((len(full),)) + full + b"\x00")
+    return _hkdf().hkdf_expand(secret, info, length, hash_name)
+
+
+def expand_label_needles(chain, secret):
+    """``[(encoding, needle)]`` a stack derives from *secret* under an expand-label *chain*.
+
+    Raises ValueError for a candidate of the wrong length or a zero-padded twin."""
+    hash_name, prefix, secret_length = EXPAND_LABEL_CHAINS[chain]
+    secret = bytes(secret)
+    if len(secret) != secret_length:
+        raise ValueError("chain %s takes %d-byte secrets, got %d"
+                         % (chain, secret_length, len(secret)))
+    if not any(secret[-ZERO_PAD_TWIN:]):
+        raise ValueError("the candidate ends in %d zero bytes (a zero-padded twin)"
+                         % ZERO_PAD_TWIN)
+    if chain == "ovpn-epoch":
+        key_label, iv_label = b"data_key", b"data_iv"
+    else:
+        key_label, iv_label = b"key", b"iv"
+    needles = []
+    for length in EXPAND_LABEL_KEY_LENGTHS:
+        key = expand_label(secret, prefix, key_label, length, hash_name)
+        needles.append(("key%d-raw" % length, key))
+        needles.extend(schedule_needles(key, "key%d-" % length))
+    needles.append(("iv-raw", expand_label(secret, prefix, iv_label, 12, hash_name)))
+    if chain == "ovpn-epoch":
+        needles.append(("next-raw", expand_label(secret, prefix, b"datakey upd", 32, hash_name)))
+    return needles
+
+
 def schedule_is_consistent(blob):
     """The encoding (``natural``/``word-swapped``) under which *blob* is an AES schedule."""
     return _core().schedule_is_consistent(_aes(), blob)
@@ -262,6 +320,8 @@ class DerivedStateOracle:
             return HMAC_SHA512_LENGTHS
         if self.chain == CHACHA_CHAIN:
             return CHACHA_KEY_LENGTHS
+        if self.chain in EXPAND_LABEL_CHAINS:
+            return (EXPAND_LABEL_CHAINS[self.chain][2],)
         return HMAC_SHA256_LENGTHS
 
     def verify(self, candidate, ctx=None):
@@ -283,6 +343,11 @@ class DerivedStateOracle:
         key = bytes(candidate)
         if self.chain == "aes" and len(key) in _shared("AES_SCHEDULE_LENGTHS"):
             return self._recurrence(key)
+        if self.chain in EXPAND_LABEL_CHAINS:
+            try:
+                expand_label_needles(self.chain, key)
+            except ValueError as exc:
+                return self._absent(str(exc))
         find = ctx.get("find")
         if not callable(find):
             return self._verdict("error", "ctx['find'] is missing: no memory to search")
@@ -292,6 +357,8 @@ class DerivedStateOracle:
         return self._judge(search(find, needles, ctx.get("offset"), len(key)))
 
     def _needles(self, key):
+        if self.chain in EXPAND_LABEL_CHAINS:
+            return expand_label_needles(self.chain, key)
         return _core().chain_needles(_aes(), _hkdf(), self.chain, key, self.infos, self.length)
 
     def _cached_needles(self, key):

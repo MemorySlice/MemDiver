@@ -589,6 +589,96 @@ def _check_pointer_path_locator(locator: Locator, decoder: Decoder) -> None:
     _check_pointer_paths(locator)
 
 
+#: ``scudo_block`` ``fallback`` values: where to scan when no mapping carries a Scudo name.
+SCUDO_BLOCK_FALLBACKS = ("anonymous", "none")
+#: Default ``max_blocks``: header matches kept per site and scan target before the
+#: locator stops and reports ``truncated`` (never a silent cut).
+SCUDO_BLOCK_MAX_BLOCKS = 1_000_000
+
+
+def _scudo_sites(locator: Locator) -> List[Mapping[str, Any]]:
+    sites = locator.params.get("sites")
+    if not isinstance(sites, list) or not sites:
+        raise RecipeError("scudo_block needs a non-empty list of sites")
+    return sites
+
+
+def _check_scudo_site(index: int, site: Any) -> None:
+    from memdiver.heap.allocators.scudo_header import scudo_parse_signature
+
+    where = f"scudo_block site {index}"
+    if not isinstance(site, Mapping):
+        raise RecipeError(f"{where} must be an object")
+    try:
+        parsed = scudo_parse_signature(site.get("signature", ""))
+    except ValueError as exc:
+        raise RecipeError(f"{where}: {exc}") from exc
+    fields = (site.get("class_id"), site.get("origin"), site.get("size"))
+    if not all(_is_int(v) for v in fields) or tuple(int(v) for v in fields) != parsed:
+        raise RecipeError(f"{where}: class_id/origin/size {fields} do not match "
+                          f"signature {site.get('signature')!r}")
+    if not 1 <= parsed[0] <= 0xFF or not 0 <= parsed[1] <= 3 or not 0 < parsed[2] <= 0xFFFFF:
+        raise RecipeError(f"{where}: class, origin or size out of the header's range")
+    if site.get("state", 1) not in (0, 1, 2):
+        raise RecipeError(f"{where}: state must be 0, 1 or 2")
+    size = parsed[2]
+    keys = site.get("keys")
+    if not isinstance(keys, list) or not keys:
+        raise RecipeError(f"{where} needs a non-empty list of keys")
+    for key in keys:
+        offset, length = key.get("offset"), key.get("length")
+        if not (_is_int(offset) and _is_int(length) and offset >= 0 and length > 0):
+            raise RecipeError(f"{where}: key offset/length must be integers >= 0 / > 0")
+        if offset + length > size:
+            raise RecipeError(f"{where}: key [{offset}, +{length}) lies outside the "
+                              f"{size}-byte block")
+        check_label(key.get("label"))
+    mask = site.get("mask")
+    if mask is not None:
+        tokens = str(mask).split()
+        bad = [t for t in tokens if not _TOKEN.match(t)]
+        if bad or len(tokens) != size:
+            raise RecipeError(f"{where}: mask must be {size} tokens 'aa' or '??' "
+                              f"(got {len(tokens)}, invalid {bad[:5]})")
+    proof = site.get("proof_mappings", [])
+    if not isinstance(proof, list) or not all(isinstance(n, str) for n in proof):
+        raise RecipeError(f"{where}: proof_mappings must be a list of mapping names")
+
+
+def _check_scudo_block(locator: Locator, decoder: Decoder) -> None:
+    """Sites with a consistent signature, keys inside the block and a well-formed mask."""
+    for index, site in enumerate(_scudo_sites(locator)):
+        _check_scudo_site(index, site)
+    names = locator.params.get("mapping_names", [])
+    if not isinstance(names, list) or not all(isinstance(n, str) and n for n in names):
+        raise RecipeError("scudo_block mapping_names must be a list of mapping names")
+    if locator.params.get("fallback", "anonymous") not in SCUDO_BLOCK_FALLBACKS:
+        raise RecipeError(f"scudo_block fallback must be one of {SCUDO_BLOCK_FALLBACKS}")
+    cap = locator.params.get("max_blocks", SCUDO_BLOCK_MAX_BLOCKS)
+    if not (_is_int(cap) and cap > 0):
+        raise RecipeError("scudo_block max_blocks must be a positive integer")
+
+
+def _scudo_key_lengths(locator: Locator, default: int) -> Tuple[int, ...]:
+    return tuple(sorted({int(key["length"]) for site in locator.params.get("sites") or ()
+                         for key in site.get("keys") or ()}))
+
+
+def has_scudo_blocks(recipe: PluginRecipe) -> bool:
+    """Check whether *recipe* has a ``scudo_block`` locator."""
+    return any(locator.kind == "scudo_block" for locator in recipe.locators)
+
+
+def scudo_runtime_source(recipe: PluginRecipe) -> str:
+    """The Scudo header codec a plugin inlines, ``""`` without a ``scudo_block`` locator."""
+    if not has_scudo_blocks(recipe):
+        return ""
+    from memdiver.heap.allocators.scudo_header import runtime_source
+
+    return (f"# --- inlined from memdiver.heap.allocators.scudo_header (the learner's codec) "
+            f"---\n{runtime_source().rstrip()}\n\n\n")
+
+
 @dataclass(frozen=True)
 class LocatorSpec:
     """One locator kind of the recipe vocabulary.
@@ -621,6 +711,9 @@ LOCATOR_SPECS: Dict[str, LocatorSpec] = {
     "pointer_path": LocatorSpec(
         params=("paths",), check=_check_pointer_path_locator,
         key_lengths=_pointer_path_key_lengths),
+    "scudo_block": LocatorSpec(
+        params=("sites", "mapping_names", "fallback", "max_blocks"),
+        check=_check_scudo_block, key_lengths=_scudo_key_lengths),
     "yara": _RESERVED,
     "artifact_window": _RESERVED,
     "aes_schedule": _RESERVED,
@@ -735,6 +828,7 @@ def render(recipe: PluginRecipe, *, bundle: Optional[str] = None) -> str:
         "BUNDLE": oracle_bundle(recipe) if bundle is None else bundle,
         "THREAD_RUNTIME": thread_runtime_source(recipe),
         "THREAD_DISPATCH": _THREAD_DISPATCH if has_thread_paths(recipe) else "",
+        "SCUDO_RUNTIME": scudo_runtime_source(recipe),
     }
     values.update(windows_scope_values(recipe))
     template = TEMPLATE_PATH.read_text(encoding="utf-8")

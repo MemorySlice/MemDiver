@@ -1364,6 +1364,12 @@ def _stage_emit_plugin(state: "PipelineState") -> None:
     if state.oracle_gate is not None:
         _refuse_emit_for_oracle(state)
         return
+    from memdiver.app.heap_methods import find_heap_method
+
+    spec = find_heap_method(state.heap_method) if state.heap_method else None
+    if spec is not None and spec.emits_plugin:
+        _stage_emit_heap_plugin(state, spec)
+        return
     plugin_path = _run_emit_plugin(
         state.hits_path,
         Path(state.consensus["reference_path"]),
@@ -1378,6 +1384,41 @@ def _stage_emit_plugin(state: "PipelineState") -> None:
         ),
     )
     state.summary["plugin_path"] = str(plugin_path) if plugin_path else None
+
+
+_HEAP_EMIT_MEDIA = {"vol3_plugin": "text/x-python", "vol3_plugin_recipe": "application/json",
+                    "vol3_plugin_test": "application/json"}
+
+
+def _stage_emit_heap_plugin(state: "PipelineState", spec: Any) -> None:
+    """A heap method's own plugin (Scudo: ``scudo_block``), learned and tested on the run.
+
+    The emitter writes under ``emit_plugin/``; its files are registered as artifacts
+    and ``summary["emit"]`` gets the template, the sites, the test totals and the
+    diagnostics as ``warnings`` (no key bytes: ``run_summary`` keeps counts only).
+    """
+    record = _run_producer(
+        spec.emitter(),
+        source_paths=list(state.source_paths),
+        hits_path=str(state.hits_path), candidates_path=str(state.candidates_path),
+        emit_params=dict(state.emit_params or {}), artifact_dir=state.artifact_dir,
+        oracle_path=str(state.oracle_path) if state.oracle_path else None,
+        oracle_config=state.oracle_config, pcap_path=state.pcap_path,
+        pcap_max_records=state.pcap_max_records,
+        pcap_max_challenges=state.pcap_max_challenges,
+        key_inputs=state.key_inputs or None,
+        on_progress=_producer_sink(state.ctx), is_cancelled=state.ctx.is_cancelled)
+    for kind, path in record.get("files", []):
+        register_artifact(state.artifacts, state.artifact_dir, name=kind,
+                          relpath=Path(path).relative_to(state.artifact_dir).as_posix(),
+                          media_type=_HEAP_EMIT_MEDIA.get(kind, "application/octet-stream"))
+    emit = {k: record[k] for k in ("template", "plugin_path", "sites", "test", "test_dumps",
+                                   "refusal", "skipped", "vol_command")
+            if record.get(k) is not None}
+    emit["warnings"] = [{"code": d["code"], "severity": d.get("severity", "warning"),
+                         "message": d["message"]} for d in record.get("diagnostics", [])]
+    state.summary["emit"] = emit
+    state.summary["plugin_path"] = record.get("plugin_path")
 
 
 def _refuse_emit_for_oracle(state: "PipelineState") -> None:

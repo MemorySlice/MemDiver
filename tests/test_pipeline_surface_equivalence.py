@@ -519,8 +519,17 @@ def _winheap_refusal_library(inputs, out_dir: Path, request: str,
 
     with pytest.raises(CapabilityError) as exc_info:
         pipeline_run(dump_paths=inputs["dumps"], output_dir=str(out_dir),
-                     oracle_path=inputs["oracle"], method=method, **{request: True})
+                     oracle_path=inputs["oracle"], method=method, **_KW_REQUEST[request])
     return _refusal(exc_info.value)
+
+
+#: The library / MCP spelling of an explicit request; ``anchor`` is a plugin request
+#: with a template a heap method's own emitter (Scudo) does not honour.
+_KW_REQUEST = {"escalate": {"escalate": True}, "emit": {"emit": True},
+               "anchor": {"emit": True, "emit_template": "anchor"}}
+#: The CLI spelling of the same requests.
+_CLI_REQUEST = {"escalate": ["--escalate"], "emit": ["--emit"],
+                "anchor": ["--emit", "--template", "anchor"]}
 
 
 def _winheap_refusal_cli(inputs, out_dir: Path, request: str,
@@ -530,7 +539,7 @@ def _winheap_refusal_cli(inputs, out_dir: Path, request: str,
     from memdiver.core.service_errors import CapabilityError
 
     argv = ["pipeline", "run", *inputs["dumps"], "--output-dir", str(out_dir),
-            "--oracle", inputs["oracle"], "--method", method, f"--{request}"]
+            "--oracle", inputs["oracle"], "--method", method, *_CLI_REQUEST[request]]
     with pytest.raises(CapabilityError) as exc_info:
         _cmd_pipeline(_build_parser().parse_args(argv))
     # What ``memdiver`` prints for it (the CLI backstop in ``cli.main``).
@@ -549,7 +558,7 @@ def _winheap_refusal_mcp(inputs, out_dir: Path, request: str,
     tool = {t.name: t for t in create_server()._tool_manager.list_tools()}["pipeline_run"]
     body = json.loads(tool.fn(dump_paths=inputs["dumps"], output_dir=str(out_dir),
                               oracle_path=inputs["oracle"], method=method,
-                              **{request: True}))
+                              **_KW_REQUEST[request]))
     return {"code": body["code"], "message": body["error"], "category": body["category"]}
 
 
@@ -573,7 +582,8 @@ def _rest_refusal(inputs, extra: Dict[str, Any]) -> Dict[str, Any]:
 
 
 #: The REST spelling of an explicit request (the web UI's emit block is an object).
-_REST_REQUEST = {"escalate": {"escalate": True}, "emit": {"emit": {}}}
+_REST_REQUEST = {"escalate": {"escalate": True}, "emit": {"emit": {}},
+                 "anchor": {"emit": {"template": "anchor"}}}
 
 
 def _winheap_refusal_rest(inputs, _out_dir: Path, request: str,
@@ -608,18 +618,22 @@ def test_windows_heap_refuses_an_explicit_escalate_or_emit_identically(
                              "message": tpw.PLUGIN_UNSUPPORTED_MESSAGE}
 
 
-@pytest.mark.parametrize("request_name", ["escalate", "emit"])
-def test_scudo_refuses_an_explicit_escalate_or_emit_identically(
+@pytest.mark.parametrize("request_name", ["escalate", "anchor"])
+def test_scudo_refuses_an_explicit_escalate_or_anchor_plugin_identically(
     tmp_env, tmp_path, request_name,  # noqa: F811
 ):
-    """Scudo is a pipeline method on every surface: its refusal is the shared one."""
+    """Scudo is a pipeline method on every surface: its refusal is the shared one.
+
+    Scudo has its own plugin (``scudo_block``, template ``auto``): a plain plugin
+    request runs it, the variance-anchor template is refused alike everywhere."""
     from memdiver.app import tools_pipeline_android as tpa
     from memdiver.app.heap_block_options import refuse_heap_block_options
     from memdiver.core.service_errors import CapabilityError
 
     with pytest.raises(CapabilityError) as exc_info:
-        refuse_heap_block_options("scudo", plugin=request_name == "emit",
-                                  options=[request_name] if request_name == "escalate" else [])
+        refuse_heap_block_options("scudo", plugin=request_name == "anchor",
+                                  options=[request_name] if request_name == "escalate" else [],
+                                  template="anchor" if request_name == "anchor" else None)
     shared = _refusal(exc_info.value)
     inputs = _scudo_inputs(tmp_path)
     refused = {surface: WINHEAP_REFUSAL_RUNNERS[surface](

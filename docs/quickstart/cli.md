@@ -230,6 +230,22 @@ plugin against declarative row predicates (`min_rows`, `max_rows`, `row_where`,
 
 Use `emit-plugin` to generate a Volatility 3 plugin from a brute-force hit and its reference dump. Use `verify-plugin` to run a generated plugin against test dumps and distinguish observed hits, measured absence, and inconclusive runs.
 
+Use `emit-plugin-scudo` for a finished Scudo run.
+The plugin finds the key by its Scudo block header and its offset in the block.
+It proves the key from memory alone. It needs no capture at run time.
+The command tests the plugin on each dump with the oracle of that dump.
+
+```bash
+# The reference dump (the dump of hits.json) comes first.
+memdiver emit-plugin-scudo dumps/run-*.msl --hits out/hits.json \
+  --candidates out/candidates.json --oracle my_oracle.py -o plugins/
+# A pcap run: each dump uses the capture with the same stem (run-3.msl -> run-3.pcap).
+memdiver emit-plugin-scudo dumps/run-*.msl --hits out/hits.json \
+  --candidates out/candidates.json --pcap dumps/run-1.pcap -o plugins/
+```
+
+Read [the Scudo plugin](../heap/scudo_allocator.md#volatility-3-plugin) for the test report.
+
 ## Heap analysis
 
 `memdiver heap` finds the allocator of a dump and reports its blocks.

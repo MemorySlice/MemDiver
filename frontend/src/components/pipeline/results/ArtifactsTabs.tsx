@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import { artifactDownloadUrl } from "@/api/pipeline";
 import type { ArtifactSpec } from "@/api/pipeline";
 import { ARTIFACT_NAMES, PRIMARY_ARTIFACT_NAMES } from "@/components/pipeline/constants";
+import { HEAP_METHOD_WIRE, HEAP_METHODS } from "@/api/heap-methods";
 import { selectRunHeapMethod, usePipelineStore } from "@/stores/pipeline-store";
 
 import { PluginPreview } from "./PluginPreview";
@@ -143,7 +144,9 @@ export function ArtifactsTabs() {
               className="md-panel p-4 text-xs md-text-muted"
               data-testid="pipeline-no-plugin"
             >
-              {heapMethod ? t(`${heapMethod}.pluginUnsupported`) : t("results.artifacts.noPlugin")}
+              {heapMethod && !HEAP_METHODS[HEAP_METHOD_WIRE[heapMethod]].emitsPlugin
+                ? t(`${heapMethod}.pluginUnsupported`)
+                : t("results.artifacts.noPlugin")}
             </div>
           ))}
         {tab === "report" &&

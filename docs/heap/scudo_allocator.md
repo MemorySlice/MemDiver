@@ -370,9 +370,10 @@ memdiver pipeline run rnd-1.msl rnd-2.msl rnd-3.msl --method scudo \
 ```
 
 The first dump is the reference. The run has no N-sweep, region filter,
-reduce flags, escalation or plugin. It always refines the kept blocks with its
+reduce flags or escalation. It always refines the kept blocks with its
 `--key-sizes`. With `--method auto` (the default), the
 run selects `scudo` for a Scudo cohort.
+Add `--emit` to write the [Volatility 3 plugin](#volatility-3-plugin) of the run.
 
 ### CLI: collect session
 
@@ -419,8 +420,9 @@ See the [API reference](../architecture/api.md).
 
 - The first entry of `source_paths` is the reference.
 - The run has only the `search_reduce` and `brute_force` stages.
-- Escalation and plugin generation are off.
-- An explicit plugin request (`emit` that is not `false`) is refused with `scudo.plugin_unsupported`.
+- Escalation is off. Plugin generation is off unless the request has `emit`.
+- An `emit` object adds the `emit_plugin` stage with the [Volatility 3 plugin](#volatility-3-plugin). `emit.test_pcaps` gives one capture or `null` for each dump.
+- Plugin generation is supported on template `auto` only. An `emit.template` of `anchor` or `proven` is refused with `scudo.plugin_unsupported`.
 - `nsweep`, `escalate: true`, a region filter or a `reduce` field is refused with `scudo.unsupported_option`.
 - A `method` that names a different method than the parameter object is refused with `pipeline.method_conflict`.
 
@@ -479,6 +481,106 @@ through anonymous mappings. If the reference is not Scudo, `search-reduce`
 refuses with `consensus.no_heap_method`. For all other reason codes, the
 session refuses with `consensus.no_heap_method` immediately.
 
+## Volatility 3 plugin
+
+The Scudo method writes its own Volatility 3 plugin. The plugin uses the
+`scudo_block` locator. It needs no capture at run time.
+
+### What the plugin does
+
+The plugin works in three layers. Only the last layer decides.
+
+| Layer | At run time | Learned from |
+|---|---|---|
+| Allocator | Scan `[anon:scudo:primary]` in 16-byte steps for the 6 header bytes of a learned signature: class, state "allocated", origin, size, offset 0. | The signature of the reference hit |
+| Structure | Read the key at the learned offset in each block that matches. | The offset of the reference hit |
+| Proof | Look for the derived state of the candidate in the same dump. A hit gives `oracle:derived-state`. No hit gives `unverified`. | The chain that proves the reference key |
+
+- The scan needs no size-class table and no region grid. A block that the grid scan misses is still found.
+- A byte mask ranks the blocks in the `StaticRatio` column. The mask never removes a block.
+- The plugin never rejects a candidate. A candidate without a proof is `unverified`.
+- The plugin reads no key from the recipe. The recipe holds signatures, offsets and chains, and `key_id_sha256` only.
+
+The proof chains of the plugin read memory only:
+
+| Chain | Candidate | Derived state that proves it |
+|---|---|---|
+| `aes` | AES-128/256 key | The AES key schedule |
+| `tls13-sha256` | 32-byte TLS 1.3 traffic secret | The record key (16 or 32 bytes, raw or as a schedule) or the IV |
+| `tls13-sha384` | 48-byte TLS 1.3 traffic secret | The record key or the IV |
+| `ovpn-epoch` | 32-byte OpenVPN epoch secret | The data key, the data IV or the secret of the next epoch |
+
+A 48-byte candidate that ends in 16 zero bytes is not a SHA-384 secret.
+The `tls13-sha384` chain refuses it.
+
+### Training and test
+
+1. **Training.** The plugin is learned from the `hits.json` and `candidates.json` of the run. The run already verified these hits with its oracle. The learner reads the header of each hit block in the reference dump again.
+2. **Test.** The plugin runs on each dump of the run. Each candidate is checked with the oracle of that dump. The other dumps are held-out data, because signature, offset and chain come from the reference only.
+3. **Mask.** Blocks with an oracle-proven key give the byte mask. Keys, pointers and key-derived bytes are wildcards. The mask needs blocks from two dumps or more.
+4. **Final test.** The plugin is written again with the mask. The test runs again.
+
+The oracle of each dump:
+
+- A BYO oracle is used for each dump.
+- A pcap run uses `test_pcaps`, one capture or `null` for each dump.
+- Without `test_pcaps`, a dump uses the capture with the same stem: `run-3.msl` uses `run-3.pcap`.
+- A dump without a capture is `untested`.
+
+### The test report
+
+The emit stage writes `<name>.py`, `<name>.recipe.json` and `<name>_test.json`.
+The test report has one row for each dump:
+
+| Field | Meaning |
+|---|---|
+| `both` | Keys that the plugin proved from memory and that the oracle proved |
+| `pcap_only` | Keys that the oracle proved and the plugin did not prove: a false negative of the proof |
+| `memory_only` | Keys that the plugin proved and the oracle cannot check, for example a later OpenVPN epoch |
+| `unverified` | Candidates that neither proved |
+| `mask_ranks` | For each label, the worst rank of an oracle-proven key |
+
+`summary["emit"]["test"]` holds the totals. `held_out_recall` counts the held-out dumps only.
+
+### Measured on OpenVPN
+
+Two cohorts of 10 OpenVPN runs: Galaxy S20+ (Scudo, arm64) and an x86_64 AVD.
+
+- The learner found two sites: `scudo:c16:o0:s960` (key at offset 0x2c0, chain `aes`) and `scudo:c26:o0:s12736` (key at offset 0xf50, chain `ovpn-epoch`).
+- 30 of 30 oracle-proven keys were also proven from memory. `pcap_only` was 0 on each dump.
+- 60 keys were `memory_only`: later epoch keys of the data channel.
+- On the AVD cohort, the server log gives the ground truth. 0 keys were missed.
+- The 20 proven keys that the server log does not name come from TLS 1.3 SHA-384 secrets in the same dump. These are the keys of the OpenVPN control channel.
+- Stock `vol` gave the same rows as the in-process test.
+
+### Run it
+
+```bash
+# In the pipeline:
+memdiver pipeline run run-*.msl --method scudo --oracle my_oracle.py --emit \
+  --name my_app_scudo --output-dir out
+# From a finished run:
+memdiver emit-plugin-scudo run-*.msl --hits out/brute_force/hits.json \
+  --candidates out/search_reduce/candidates.json --oracle my_oracle.py -o plugins/
+# Under stock Volatility 3 (MemDiver's plugin directory adds the .msl layer):
+vol -p "$(memdiver vol3 plugin-dir);plugins" -f run-11.msl my_app_scudo.MemDiverSynthMyAppScudo
+```
+
+- Volatility separates the `-p` entries with `;`.
+- Without the MemDiver plugin directory, Volatility reads the `.msl` as a flat file. The plugin then warns "scanning layer memory".
+- `--show-unverified` also prints the candidates without a proof.
+- The plugin warns when the dump has another architecture or another executable than the reference. It does not refuse.
+
+The MCP tool is `emit_plugin_scudo`. The library producer is
+`memdiver.services.emit_plugin_scudo`.
+
+### Plugin limits
+
+- **One build and one ABI.** A new app version can move the key in its block.
+- **Allocated blocks only.** Freed and quarantined blocks are not scanned.
+- **A key without derived state stays `unverified`.** The learner warns with `scudo.plugin.no_memory_proof`.
+- **`--pid` on a kernel image.** The plugin then scans all anonymous memory of the process, because Volatility does not give the name of an anonymous mapping.
+
 ## Limits
 
 - **Few real-data results.** Tests on synthetic fixtures and a browser test
@@ -500,8 +602,9 @@ session refuses with `consensus.no_heap_method` immediately.
   `dynamic_candidate`. This makes the kept set larger.
 - **Missing signatures.** One run without the target allocation removes that
   signature from the candidates of every reference.
-- **No plugin, N-sweep, escalation or Refine.** These need per-byte variance
-  along the address space of the reference. This method does not make it.
+- **No variance plugin, N-sweep, escalation or Refine.** These need per-byte
+  variance along the address space of the reference. This method does not make
+  it. The method has its own [Volatility 3 plugin](#volatility-3-plugin).
 - **Heap-mode parser status is partial.** See the list of limits above in
   [Two parsers](#two-parsers).
 

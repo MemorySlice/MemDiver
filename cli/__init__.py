@@ -90,6 +90,7 @@ from .semantic import (
     _cmd_model_validate,
     _cmd_propose_layout,
 )
+from .emit_scudo import _cmd_emit_plugin_scudo
 from .main import _build_parser, build_parser, main
 from .pipeline import (
     _cmd_analyze_candidates,
@@ -154,6 +155,7 @@ __all__ = [
     "_cmd_n_sweep",
     "_cmd_auto_floor",
     "_cmd_emit_plugin",
+    "_cmd_emit_plugin_scudo",
     "_cmd_export",
     "_cmd_export_keylog",
     "_cmd_locate_key",

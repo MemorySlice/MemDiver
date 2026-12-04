@@ -27,8 +27,11 @@
     "chooseCaptures": "Choose captures to see their hunt history.",
     "empty": "No previous hunts for these captures.",
     "status": {
-      "pending": "Queued", "running": "Running", "succeeded": "Completed",
-      "failed": "Failed", "cancelled": "Cancelled"
+      "pending": "Queued",
+      "running": "Running",
+      "succeeded": "Completed",
+      "failed": "Failed",
+      "cancelled": "Cancelled"
     }
   },
   "signature": {
@@ -64,8 +67,13 @@
       "degenerate_anchor": "The anchor has too little variation to identify the structure."
     }
   },
-  "phases": { "label": "Key hunt phases", "localize": "Localize", "signature": "Signature", "plugin": "Plugin",
-    "volatilityPlugin": "Volatility 3 plugin" },
+  "phases": {
+    "label": "Key hunt phases",
+    "localize": "Localize",
+    "signature": "Signature",
+    "plugin": "Plugin",
+    "volatilityPlugin": "Volatility 3 plugin"
+  },
   "emittedPlugin": {
     "title": "Plugin proven by this run",
     "folder": "Plugin folder",
@@ -350,7 +358,9 @@
         "nsweepStride": "sweep stride",
         "nsweepStrideHelp": "Candidate iteration step for the sweep only, independent of the brute-force stride above. 1 walks every offset for full coverage; raising it is faster but only tests offsets that are multiples of the stride, so an unaligned secret can never be found. The published gocryptfs run used 8.",
         "emitTemplate": "Plugin template",
-        "emitTemplateHelp": "Automatic (the default) writes the proven plugin when the run's oracle and keys allow it, else the anchor plugin with the reason. Anchor always writes the variance-anchor plugin. Proven writes a plugin that carries the run's format oracle and proves the key on every dump, or nothing."
+        "emitTemplateHelp": "Automatic (the default) writes the proven plugin when the run's oracle and keys allow it, else the anchor plugin with the reason. Anchor always writes the variance-anchor plugin. Proven writes a plugin that carries the run's format oracle and proves the key on every dump, or nothing.",
+        "testPcaps": "Capture of each dump (optional)",
+        "testPcapsHelp": "For a pcap run: one capture path per line, in dump order. '-' leaves a dump untested. Empty: each dump uses the capture with the same name (run-3.msl uses run-3.pcap)."
       },
       "chainSweep": " → sweep",
       "chainEmit": " → emit",
@@ -765,7 +775,8 @@
       "templates": {
         "auto": "automatic",
         "anchor": "anchor",
-        "proven": "proven"
+        "proven": "proven",
+        "scudo_block": "Scudo block"
       },
       "fallback": {
         "codes": {
@@ -803,11 +814,40 @@
           "pipeline.emit.proven_single_capture": "A proven plugin needs a key in at least two captures.",
           "pipeline.emit.proven_synthesis_refused": "The proven plugin could not be synthesized for this hit."
         }
+      },
+      "scudo": {
+        "sitesTitle": "Block kinds the plugin scans for",
+        "sitesCaption": "Scudo block signatures, key offsets and the memory proof of each key",
+        "colSignature": "Block",
+        "colOffset": "Offset",
+        "colProof": "Memory proof",
+        "noProof": "none (candidates only)",
+        "testTitle": "Test on every dump",
+        "testCaption": "Keys per dump: proven from memory and by the oracle, by the oracle only, from memory only, or by neither",
+        "totals": "{{both}} key(s) proven from memory and by the oracle, {{pcapOnly}} by the oracle only, {{memoryOnly}} from memory only, {{unverified}} unverified ({{tested}}/{{dumps}} dumps tested)",
+        "heldOutRecall": "Held-out recall: {{recall}}",
+        "colDump": "Dump",
+        "colRole": "Role",
+        "roles": {
+          "reference": "reference",
+          "held_out": "held out"
+        },
+        "colBoth": "Both",
+        "colPcapOnly": "Oracle only",
+        "colMemoryOnly": "Memory only",
+        "colUnverified": "Unverified",
+        "untested": "untested",
+        "volCommand": "Run it under Volatility 3:",
+        "colOracle": "Oracle",
+        "colKey": "Key",
+        "keyBytes_one": "{{count}} byte",
+        "keyBytes_other": "{{count}} bytes"
       }
     }
   },
   "scudo": {
-    "pluginUnsupported": "Volatility 3 plugin generation is not supported yet with the Android Scudo method. A plugin is built from the per-byte variance around a hit, and this method compares whole heap chunks across runs instead of byte positions, so that data is not available."
+    "pluginUnsupported": "Volatility 3 plugin generation is supported with the Android Scudo method, on the automatic template only: the plugin finds the key by its Scudo block header and its offset in the block. The variance-anchor and proven templates are not supported: they need the per-byte variance around a hit, and this method compares whole heap blocks across runs instead of byte positions.",
+    "pluginHint": "Volatility 3 plugin generation is supported with the Android Scudo method. It writes the Scudo plugin: it finds the key by its Scudo block header and its offset in the block, and proves it from memory alone, with no capture at run time. The run then tests the plugin on every dump with that dump's oracle."
   },
   "goHeap": {
     "pluginUnsupported": "Volatility 3 plugin generation is not supported yet with the Go heap method. A plugin is built from the per-byte variance around a hit along the reference's address space, and this method compares Go heap slots paired across processes instead, so that data is not available."

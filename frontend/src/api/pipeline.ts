@@ -75,6 +75,11 @@ export interface EmitParams {
    * form always sends it explicitly: an omitted value means ``auto``.
    */
   template?: EmitTemplate;
+  /**
+   * Scudo plugin test pass of a pcap run: one capture (or ``null``: untested) per
+   * source dump. Unset: each dump's capture with the same stem.
+   */
+  test_pcaps?: (string | null)[] | null;
 }
 
 /** Mirrors ``EmitParams.template`` in api/routers/pipeline.py. */
@@ -261,6 +266,52 @@ export interface EmitWarning {
   cause?: string | null;
 }
 
+/** One key of a Scudo plugin site (``ScudoSite.summary`` in architect/vol3_recipe_scudo.py). */
+export interface ScudoPluginSiteKey {
+  label: string;
+  offset: number;
+  length: number;
+  /** The derived-state chains that prove it from memory (empty: candidates only). */
+  chains: string[];
+}
+
+/** One block kind the Scudo plugin scans for (no key bytes). */
+export interface ScudoPluginSite {
+  signature: string;
+  keys: ScudoPluginSiteKey[];
+  proof_mappings?: string[];
+  mask_static_bytes?: number | null;
+}
+
+/** Run-level counts of the Scudo plugin test (``emit_scudo.summarize``). */
+export interface ScudoPluginTest {
+  dumps: number;
+  tested: number;
+  candidates: number;
+  both: number;
+  pcap_only: number;
+  memory_only: number;
+  unverified: number;
+  pcap_proven?: number;
+  memory_recall?: number | null;
+  held_out_recall?: number | null;
+}
+
+/** One dump's counts of the Scudo plugin test. */
+export interface ScudoPluginTestDump {
+  dump: string;
+  role: "reference" | "held_out" | string;
+  tested: boolean;
+  /** The capture or oracle file the dump was checked with (``null``: untested). */
+  oracle?: string | null;
+  pairing?: string | null;
+  candidates: number;
+  both: number;
+  pcap_only: number;
+  memory_only: number;
+  unverified: number;
+}
+
 /** ``summary["emit"]``: which template ran, its per-dump keys, any fallback / refusal / warnings. */
 export interface EmitSummary {
   template?: string | null;
@@ -273,6 +324,11 @@ export interface EmitSummary {
   fallback?: EmitFallback | null;
   keys?: EmitKeyRecord[];
   warnings?: EmitWarning[];
+  /** Scudo ``scudo_block`` plugin: the sites, the test totals and one row per dump. */
+  sites?: ScudoPluginSite[];
+  test?: ScudoPluginTest | null;
+  test_dumps?: ScudoPluginTestDump[];
+  vol_command?: string | null;
 }
 
 export interface ScudoParams {

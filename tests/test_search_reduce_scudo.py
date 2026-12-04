@@ -1326,7 +1326,7 @@ def test_brute_force_refuses_a_scudo_session_as_its_state(scudo_runs, tmp_path, 
             _oracle(tmp_path, secret_value(0)), out, "--state", str(state))))
 
     assert refused.value.code == PLUGIN_UNSUPPORTED_CODE
-    assert "not supported yet" in refused.value.message
+    assert "per-byte variance" in refused.value.message
     assert "without --state" in refused.value.message
     assert not out.exists()
 

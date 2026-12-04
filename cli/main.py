@@ -43,6 +43,7 @@ from .oracle import _cmd_oracle, add_oracle_parser
 from .vol3 import _cmd_vol3, add_vol3_parser
 from .pipeline_run import _cmd_pipeline, add_pipeline_parser
 from .experiment import _cmd_experiment
+from .emit_scudo import _cmd_emit_plugin_scudo
 from .pcap_capture import _cmd_inspect_pcap_protocols, _cmd_verify_pcap_candidate
 from .pipeline import (
     _cmd_analyze_candidates,
@@ -195,6 +196,7 @@ def main():
         "n-sweep": _cmd_n_sweep,
         "auto-floor": _cmd_auto_floor,
         "emit-plugin": _cmd_emit_plugin,
+        "emit-plugin-scudo": _cmd_emit_plugin_scudo,
         "export-keylog": _cmd_export_keylog,
         "locate-key": _cmd_locate_key,
         "locate-field-pairs": _cmd_locate_field_pairs,

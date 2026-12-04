@@ -21,7 +21,8 @@ surface). An explicit method always wins. Left to ``auto``, in this order:
 An auto choice never overrides an option the caller set: when any option that
 only a positional consensus honours (N-sweep, an explicit escalation, a region
 filter, reduce knobs -- ``heap_policy`` included --, or a plugin request) is
-given, ``auto`` resolves to ``positional``. A heap-block method has no
+given, ``auto`` resolves to ``positional``. A plugin request alone keeps a
+detected heap method that has its own plugin emitter (Scudo, template ``auto``). A heap-block method has no
 ``heap_policy``: L1's automatic ``user_data`` policy
 (:mod:`memdiver.app.pipeline.heap_policy_auto`) applies to positional runs only.
 
@@ -498,13 +499,17 @@ def resolve_pipeline_method(
     requested: Optional[str], dump_paths: Sequence[str], *,
     positional_options: Sequence[str] = (), allowed: Sequence[str] = (),
     key_material: Optional[Mapping[str, Any]] = None,
+    plugin_template: Optional[str] = None,
 ) -> Dict[str, Any]:
     """The method a run uses, as the :data:`METHOD_FIELDS` record.
 
     *requested* ``None`` or ``"auto"`` lets :func:`detect_pipeline_method`
     pick, unless *positional_options* names an option the caller explicitly set
-    that only a positional run honours: then ``positional``. Anything else is
-    explicit and returned as is (*allowed*, when given, bounds it).
+    that only a positional run honours: then ``positional``. A plugin request
+    (``"plugin"``) alone is the exception: when the detected method has its own
+    plugin emitter for *plugin_template* (``None``: ``"auto"``; Scudo), that
+    method is kept. Anything else is explicit and returned as is (*allowed*, when
+    given, bounds it).
     """
     method = (requested or METHOD_AUTO).strip().lower()
     if method != METHOD_AUTO:
@@ -513,10 +518,23 @@ def resolve_pipeline_method(
                 f"method must be one of {[METHOD_AUTO, *allowed]}, not {requested!r}",
                 category=ErrorCategory.INVALID_INPUT, code="pipeline.invalid_method")
         return explicit_method_record(method)
+    pinned = auto_method_record(_choice(
+        METHOD_POSITIONAL, REASON_POSITIONAL_OPTIONS, (), options=list(positional_options)))
+    if list(positional_options) == ["plugin"]:
+        found = detect_pipeline_method(dump_paths, key_material=key_material)
+        return auto_method_record(found) if _emits_plugin(found["method"], plugin_template) \
+            else pinned
     if positional_options:
-        return auto_method_record(_choice(
-            METHOD_POSITIONAL, REASON_POSITIONAL_OPTIONS, (), options=list(positional_options)))
+        return pinned
     return auto_method_record(detect_pipeline_method(dump_paths, key_material=key_material))
+
+
+def _emits_plugin(method: str, template: Optional[str]) -> bool:
+    """Whether heap *method* emits its own plugin with *template* (positional: no)."""
+    from .heap_block_options import heap_plugin_allowed
+    from .heap_methods import find_heap_method
+
+    return find_heap_method(method) is not None and heap_plugin_allowed(method, template)
 
 
 def explicit_method_record(method: str) -> Dict[str, Any]:

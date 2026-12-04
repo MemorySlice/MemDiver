@@ -30,7 +30,14 @@ prefix is `scudo`, `winheap` or `goheap`.
 | `consensus.mode_required` | `consensus-begin` got neither `--size` nor `--allocator` | Add `--size N`, or add `--allocator auto`, `scudo`, `windows_heap` or `go_heap`. |
 | `consensus.bad_scudo_allocator` | `consensus-begin` got another allocator name without `--size` | Use `auto`, `scudo`, `windows_heap` or `go_heap`, or add `--size`. |
 | `consensus.heap_auto_plugin_unsupported` | `brute-force --state` got a `heap_auto` collect session | Run `brute-force` without `--state`. |
-| `<method>.plugin_unsupported` | A heap method got a Volatility 3 plugin request, or `brute-force --state` got its collect session | Remove the plugin request. `emit=false` and `--no-emit` are accepted. Run `brute-force` without `--state`. |
+| `<method>.plugin_unsupported` | The Windows or Go heap method got a Volatility 3 plugin request. The Scudo method got the `anchor` or `proven` template. Scudo supports plugin generation on template `auto` only. Or `brute-force --state` got a heap collect session. | Remove the plugin request, or use template `auto` with Scudo. `emit=false` and `--no-emit` are accepted. Run `brute-force` without `--state`. |
+| `scudo.plugin.no_hits` | The Scudo run verified no key, so the plugin has nothing to learn | Fix the oracle or the dumps first. The plugin needs one verified hit. |
+| `scudo.plugin.hit_not_in_block`, `scudo.plugin.no_sites` | A hit does not lie in a Scudo block of the reference, or no hit does | Give the reference dump first, with the `hits.json` and `candidates.json` of the same run. |
+| `scudo.plugin.no_memory_proof` | No memory chain proves the reference key. The plugin shows its candidates as `unverified`. | The app keeps no derived state of the key beside it. Use the run's oracle on the candidates. |
+| `scudo.plugin.pcap_only` | The oracle proved a key on a dump that the plugin did not prove from memory | The derived state is missing on that dump. Look at that dump in the test report. |
+| `scudo.plugin.peer_missed` | A dump has fewer oracle-proven keys of a site than the reference | The session on that dump can be shorter. Or the app moved the key. Compare the test report rows. |
+| `scudo.plugin.peer_untested`, `scudo.plugin.test_oracle_failed` | No oracle for a dump, or its oracle did not load | Give `test_pcaps` (`--test-pcap`) for each dump, or a BYO oracle. |
+| `scudo.plugin.oracle_conflict`, `scudo.plugin.invalid_input` | `emit-plugin-scudo` got two oracle sources, or a `test_pcaps` list of the wrong length | Give one oracle source. Give one `test_pcaps` entry for each dump. |
 | `<method>.unsupported_option` | A heap method got an N-sweep, escalation, region filter or reduce option | Remove the option, or use `--method positional`. |
 | `<method>.wrong_allocator` | A dump does not have the heap that the method reads, or the allocator hint is not valid | Run `memdiver heap detect` on each dump. Remove the dump, or use another method. |
 | `<method>.too_few_dumps` | Fewer than 2 dumps | Add dumps. A heap method compares at least 2. |
@@ -42,7 +49,7 @@ prefix is `scudo`, `winheap` or `goheap`.
 | `cohort.mixed` | The `meta.json` files of the dumps name different experiment cohorts | Use dumps of one cohort, or add `--mixed-ok` (`mixed_ok`). |
 | `pipeline.method_conflict` | A REST run names two methods, for example `method` and a different heap parameter object | Name one method. |
 | **Method** line says the dump is encrypted (`method.encrypted`) | `auto` could not read an encrypted `.msl` | Give the key material, or name the method. See [Encrypted dumps under auto](#encrypted-dumps-under-auto). |
-| `auto` selects `positional` with `method.positional_options` | A positional-only option is set | Remove the N-sweep, region filter, reduce option, escalation or plugin request. |
+| `auto` selects `positional` with `method.positional_options` | A positional-only option is set | Remove the N-sweep, region filter, reduce option, escalation or plugin request. A plugin request alone keeps a Scudo cohort on `scudo`. |
 | `consensus.options_need_batch` | `align_by`, `frames` or `propagate` together with `persist_welford` | Use the batch consensus for these options. |
 | Heap status `no_va_coordinate` | Raw dumps without a memory map have no virtual addresses | Use `.msl` or core dumps for heap roles in a consensus. |
 | Heap status `unsupported_allocator` in `search-reduce` | The detected allocator is not reduction-ready, for example `scudo` | Use the heap method for that allocator, for example `scudo`. |

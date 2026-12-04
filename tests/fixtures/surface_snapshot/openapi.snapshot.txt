@@ -1973,6 +1973,7 @@ prop hit_index: {"default": 0, "type": "integer"}
 prop min_static_ratio: {"default": 0.3, "type": "number"}
 prop name: {"default": "memdiver_plugin", "type": "string"}
 prop template: {"default": "auto", "enum": ["auto", "anchor", "proven"], "type": "string"}
+prop test_pcaps: {"anyOf": [{"items": {"anyOf": [{"type": "string"}, {"type": "null"}]}, "type": "array"}, {"type": "null"}]}
 prop variance_threshold: {"anyOf": [{"type": "number"}, {"type": "null"}]}
 ## schema EnableRequest
 required: []

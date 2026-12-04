@@ -234,7 +234,7 @@ MAX_ROWS = 4096
 #: Candidates whose Shannon entropy (bits/byte) is below this never reach the
 #: oracle: a real key is random. They are reported as rejected by the prefilter.
 PREFILTER_MIN_ENTROPY = 3.0
-IMPLEMENTED_LOCATORS = ("anchor_regex", "entropy", "pointer_path")
+IMPLEMENTED_LOCATORS = ("anchor_regex", "entropy", "pointer_path", "scudo_block")
 #: Bounds on reading an --oracle-sample DIRECTORY (a vault, not a filesystem).
 SAMPLE_DIR_MAX_DEPTH = 3
 SAMPLE_DIR_MAX_FILES = 10000
@@ -993,6 +993,108 @@ class MemDiverSynthWindowsPin(interfaces.plugins.PluginInterface):
                 self._observe(candidates, layer_name, key, address, None, None,
                               "pointer_path", (path.get("label"),))
 
+    def _scudo_block_locator(self, layer_name, params, candidates, stats):
+        """Every Scudo block of a learned signature; each learned key offset is a candidate.
+
+        A block is found by the 6 cookie-free bytes of its header (class, state, origin,
+        size, offset) at a 16-byte-aligned address: no size-class table and no region
+        grid, so a block the grid scan would miss is still found. The learned byte mask
+        never removes a block; its agreement is the row's StaticRatio (a rank only)."""
+        self._scudo_check_scope(stats)
+        spans, scope = self._scudo_spans(layer_name, params)
+        stats["scope"] = scope
+        if scope != "named":
+            vollog.warning("scudo_block on %s: no mapping named %s; scanning %s memory",
+                           layer_name, params.get("mapping_names") or SCUDO_PRIMARY_MAPPING,
+                           scope)
+        if not spans:
+            stats["skipped"] = "no memory to scan (fallback %s)" % params.get("fallback")
+            return
+        layer = self.context.layers[layer_name]
+        cap = int(params.get("max_blocks", 1000000))
+        sites = [ScudoSite(site) for site in params.get("sites") or []]
+        for start, length in spans:
+            for base, data in self._scudo_windows(layer, start, length):
+                for site in sites:
+                    for block in scudo_block_starts(data, base, site.needle):
+                        site.blocks += 1
+                        if site.blocks > cap:
+                            stats["truncated"] = True
+                            continue
+                        self._scudo_observe(layer, layer_name, site, block, candidates, stats)
+        stats["blocks"] = dict((site.signature, site.blocks) for site in sites)
+        stats["hits"] = stats.get("hits", 0) + sum(min(s.blocks, cap) for s in sites)
+        if stats.get("truncated"):
+            vollog.warning("scudo_block on %s stopped at max_blocks=%d for a site: blocks "
+                           "above it were NOT read. Raise max_blocks in the recipe.",
+                           layer_name, cap)
+
+    def _scudo_spans(self, layer_name, params):
+        """``([(start, length)], scope)``: the named Scudo mappings, else (``fallback``
+        ``anonymous``) every anonymous mapping, else the whole target."""
+        maps = self._mappings(layer_name)
+        names = set(params.get("mapping_names") or [SCUDO_PRIMARY_MAPPING])
+        named = [(start, end - start) for start, end, name, _file in maps if name in names]
+        if named:
+            return named, "named"
+        if params.get("fallback", "anonymous") == "none":
+            return [], "none"
+        anonymous = [(start, end - start) for start, end, _name, file_backed in maps
+                     if not file_backed]
+        if anonymous:
+            return anonymous, "anonymous"
+        sections = getattr(self, "_layer_sections", {}).get(layer_name)
+        return self._spans(layer_name, sections), "layer"
+
+    @staticmethod
+    def _scudo_windows(layer, start, length):
+        """``(base, bytes)`` windows of a span, 16-byte aligned, unreadable bytes as zeros.
+
+        A window is a multiple of 16 bytes long and starts on a 16-byte boundary, so a
+        header (16-byte aligned, 6 bytes long) never straddles two windows."""
+        end = start + length
+        offset = start - start % SCUDO_HEADER_SIZE
+        while offset < end:
+            size = min(FIND_READ_CHUNK, end - offset)
+            size += -size % SCUDO_HEADER_SIZE
+            try:
+                data = bytes(layer.read(offset, size, pad=True))
+            except exceptions.InvalidAddressException:
+                data = bytes(size)
+            yield offset, data
+            offset += size
+
+    def _scudo_observe(self, layer, layer_name, site, block, candidates, stats):
+        """Read the block's user bytes and record each learned key as a candidate."""
+        user = block + SCUDO_HEADER_SIZE
+        data = self._read_exact(layer, user, site.size)
+        score = site.score(data) if data is not None else 0.0
+        for key in site.keys:
+            offset, length = int(key["offset"]), int(key["length"])
+            value = data[offset:offset + length] if data is not None else \
+                self._read_exact(layer, user + offset, length)
+            if value is None:
+                stats["unreadable"] = stats.get("unreadable", 0) + 1
+                continue
+            self._observe(candidates, layer_name, bytes(value), user + offset, user, score,
+                          "scudo_block", (key["label"],))
+
+    def _scudo_check_scope(self, stats):
+        """Warn when the target is not the build + ABI the recipe was learned on."""
+        if getattr(self, "_scudo_scope_checked", False):
+            return
+        self._scudo_scope_checked = True
+        learned = (RECIPE.get("provenance") or {}).get("scope") or {}
+        metadata = self.context.layers[self._base_layer()].metadata
+        found = {"arch": metadata.get("msl_arch"), "exe_path": metadata.get("msl_exe_path")}
+        mismatch = sorted(field for field, value in learned.items()
+                          if field in found and found[field] and value and found[field] != value)
+        if mismatch:
+            stats["scope_mismatch"] = mismatch
+            vollog.warning("scudo_block: this target differs from the learned build in %s "
+                           "(learned %s, found %s); block signatures and key offsets may "
+                           "not apply", ", ".join(mismatch), learned, found)
+
     def _path_roots(self, layer_name, layer, maps, path, stats):
         """Where the path's ``root_offset`` is added: each module base, or (``root: value``)
         each occurrence of the tag ``module base + value_offset`` in anonymous memory."""
@@ -1317,7 +1419,8 @@ class MemDiverSynthWindowsPin(interfaces.plugins.PluginInterface):
         layer = self.context.layers[layer_name]
         sections = getattr(self, "_layer_sections", {}).get(layer_name)
         runs, total = [], 0
-        for start, length in self._readable_runs(layer, self._spans(layer_name, sections)):
+        pieces = self._readable_runs(layer, self._spans(layer_name, sections))
+        for start, length in self._proof_first(layer_name, pieces):
             if total >= FIND_MAX_BYTES or (deadline is not None and time.monotonic() >= deadline):
                 vollog.warning("ctx find on %s: read stopped after %d bytes (%s)", layer_name,
                                total, "budget" if total < FIND_MAX_BYTES else "size cap")
@@ -1326,6 +1429,19 @@ class MemDiverSynthWindowsPin(interfaces.plugins.PluginInterface):
             runs.append((start, self._read_run(layer, start, length)))
             total += length
         return runs
+
+    def _proof_first(self, layer_name, pieces):
+        """*pieces* with the parts inside a ``scudo_block`` proof mapping read first.
+
+        The learner records where the derived state of each key was found; reading those
+        mappings first keeps it inside the FIND_MAX_BYTES cap of a large process. Other
+        recipes keep the address order."""
+        if not any(loc.get("kind") == "scudo_block" for loc in RECIPE["locators"]):
+            return pieces
+        names = proof_mapping_names(RECIPE)
+        intervals = [(start, end) for start, end, name, _file in self._mappings(layer_name)
+                     if name in names]
+        return prioritized_runs(pieces, intervals)
 
     @staticmethod
     def _readable_runs(layer, spans):
@@ -1591,6 +1707,8 @@ class MemDiverSynthWindowsPin(interfaces.plugins.PluginInterface):
                                           candidates, lstats)
                 elif locator["kind"] == "pointer_path":
                     self._pointer_path_locator(layer_name, locator["params"], candidates, lstats)
+                elif locator["kind"] == "scudo_block":
+                    self._scudo_block_locator(layer_name, locator["params"], candidates, lstats)
                 else:
                     vollog.warning("locator %s is not implemented in this plugin",
                                    locator["kind"])
@@ -1799,7 +1917,7 @@ def observations(candidates):
             sites.setdefault(address, []).append({
                 "locator": locator,
                 "anchor_offset": pattern if locator == "anchor" else None,
-                "static_ratio": ratio if locator == "anchor" else None,
+                "static_ratio": ratio if locator in ("anchor", "scudo_block") else None,
                 "pattern_offset": pattern,
             })
         for address, diagnostics in sites.items():

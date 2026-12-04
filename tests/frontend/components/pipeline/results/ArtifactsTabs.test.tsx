@@ -16,15 +16,26 @@ describe("ArtifactsTabs Plugin tab without a plugin", () => {
     usePipelineStore.setState(PRISTINE, true);
   });
 
-  it("says a Scudo run cannot produce one, and why", () => {
+  it("says a Windows heap run cannot produce one, and why", () => {
     usePipelineStore.setState({
       taskId: "task-1",
-      form: { ...PRISTINE.form, scudo: { allocator: "auto" } },
+      form: { ...PRISTINE.form, windowsHeap: { allocator: "auto" } },
     });
     render(<ArtifactsTabs />);
     const note = screen.getByTestId("pipeline-no-plugin");
     expect(note).toHaveTextContent("Volatility 3 plugin generation is not supported yet");
     expect(note).toHaveTextContent("per-byte variance");
+  });
+
+  it("keeps the plain message on a Scudo run, which can write its own plugin", () => {
+    usePipelineStore.setState({
+      taskId: "task-1",
+      form: { ...PRISTINE.form, scudo: { allocator: "auto" } },
+    });
+    render(<ArtifactsTabs />);
+    expect(screen.getByTestId("pipeline-no-plugin")).toHaveTextContent(
+      "No vol3_plugin artifact in this run.",
+    );
   });
 
   it("keeps the plain message on a positional run", () => {

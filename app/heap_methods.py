@@ -73,6 +73,11 @@ class HeapMethodSpec:
     ``session_opt_outs`` names the producer's boolean switches, on by default,
     that the CLI collect session turns off with ``--no-<switch>`` (Scudo:
     ``window_refine`` and ``entropy_filter``).
+    ``emitter_module`` / ``emitter_name`` name the method's own Volatility 3
+    plugin emitter (Scudo: the ``scudo_block`` plugin of
+    ``app.pipeline.emit_scudo``); ``None`` refuses a plugin request with
+    ``plugin_message``. ``plugin_templates`` lists the emit templates such an
+    emitter honours; another template is refused with ``plugin_message`` too.
     """
 
     name: str
@@ -87,6 +92,21 @@ class HeapMethodSpec:
     producer_module: str
     producer_name: str
     validator_name: str
+    emitter_module: Optional[str] = None
+    emitter_name: Optional[str] = None
+    plugin_templates: Tuple[str, ...] = ()
+
+    @property
+    def emits_plugin(self) -> bool:
+        """Whether this method has its own Volatility 3 plugin emitter."""
+        return self.emitter_module is not None
+
+    def emitter(self) -> Callable[..., Dict[str, Any]]:
+        """The method's plugin emitter (imported on first use); ``None`` refuses."""
+        if self.emitter_module is None or self.emitter_name is None:
+            raise LookupError(f"{self.labels.title} has no plugin emitter")
+        module = importlib.import_module(f"memdiver.app.{self.emitter_module}")
+        return getattr(module, self.emitter_name)
 
     @property
     def plugin_code(self) -> str:
@@ -136,16 +156,22 @@ _SCUDO = HeapMethodSpec(
     compares="whole heap chunks",
     allocators=SCUDO_ALLOCATOR_CHOICES,
     plugin_message=(
-        "Volatility 3 plugin generation is not supported yet with the Android "
-        "Scudo method. A plugin is built from the per-byte variance around a hit, "
-        "and this method compares whole heap chunks across runs instead of byte "
-        "positions, so that data is not available."),
+        "Volatility 3 plugin generation is supported with the Android Scudo method, "
+        "on template \"auto\" only: the plugin finds the key by its Scudo block "
+        "header and its offset in the block. Use pipeline run --method scudo --emit, "
+        "or emit-plugin-scudo on a finished run. The variance-anchor and proven "
+        "templates, and a collect session as --state, are not supported: they need "
+        "the per-byte variance around a hit, and this method compares whole heap "
+        "blocks across runs instead of byte positions."),
     session_label="Scudo",
     forwards_session_allocator=True,
     session_opt_outs=("window_refine", "entropy_filter"),
     producer_module="tools_pipeline_android",
     producer_name="search_reduce_android",
     validator_name="validate_scudo_dumps",
+    emitter_module="pipeline.emit_scudo",
+    emitter_name="emit_scudo_from_run",
+    plugin_templates=("auto",),
 )
 
 _WINDOWS_HEAP = HeapMethodSpec(

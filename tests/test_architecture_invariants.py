@@ -1105,6 +1105,9 @@ _MCP_TOOL_PRODUCERS = {
     # Its Android Scudo chunk twin (pipeline.search_reduce_android), same 1:1
     # mirror under the method's name.
     "search_reduce_scudo": "search_reduce_android",
+    # The Scudo run's own plugin (pipeline.emit_plugin_scudo). Mirrors its
+    # producer 1:1 (minus the hooks), so it needs no _MCP_ALLOWED_OMISSIONS entry.
+    "emit_plugin_scudo": "emit_plugin_scudo",
     # The capture-adapter pair (pcap.protocols / pcap.verify_candidate). Both
     # live in app.tools_pcap_capture (see producer_modules below) and mirror
     # their producer 1:1, so they need no _MCP_ALLOWED_OMISSIONS entry.
@@ -1157,6 +1160,7 @@ def test_mcp_pipeline_tools_expose_all_producer_params():
         tools_inspect,
         tools_pipeline,
         tools_discover,
+        tools_emit_scudo,
         tools_pcap_capture,
         tools_pipeline_android,
         tools_pipeline_run,
@@ -1185,6 +1189,7 @@ def test_mcp_pipeline_tools_expose_all_producer_params():
         "search_reduce_android": tools_pipeline_android,
         "capture_protocols_result": tools_pcap_capture,
         "capture_verify_result": tools_pcap_capture,
+        "emit_plugin_scudo": tools_emit_scudo,
     }
 
     # CLI and job callers select whether a coded synthesis refusal retains discovery.

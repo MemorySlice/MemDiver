@@ -34,10 +34,12 @@ import type {
 import { readableFailure } from "@/api/client";
 import type { WizardStage } from "@/stores/pipeline-store";
 import {
+  heapMethodEmitsPlugin,
   heapMethodOf,
   pipelineMethodOf,
   usePipelineStore,
 } from "@/stores/pipeline-store";
+import { baseName } from "@/utils/path";
 import { imageExtractionEvidence, runRequestFromForm } from "@/stores/pipeline-run-request";
 import { useOracleStore } from "@/stores/oracle-store";
 import type { HeapPolicy } from "@/api/types";
@@ -260,6 +262,10 @@ export function StageThresholds({ onAdvance, runBlocked = false }: Props) {
   // not byte positions, so the positional-only stages are off and say why.
   const heapMethod = heapMethodOf(form);
   const heapMethodOn = heapMethod !== null;
+  // Scudo writes its own plugin (one template, no variance knobs); the other
+  // heap methods refuse the stage.
+  const heapPlugin = heapMethodEmitsPlugin(form);
+  const emitLocked = heapMethodOn && !heapPlugin;
   // On ``auto`` the positional-only options stay usable, but setting one makes
   // the server pick the positional method; each says so.
   const autoMethod = pipelineMethodOf(form) === "auto";
@@ -287,6 +293,11 @@ export function StageThresholds({ onAdvance, runBlocked = false }: Props) {
   const emitTemplate: EmitTemplate = chosenTemplate && EMIT_TEMPLATES.includes(chosenTemplate) ? chosenTemplate : "auto";
   const toggleEmit = (on: boolean): void => {
     updateForm({ emit: on ? { ...DEFAULT_EMIT, ...form.emit } : null });
+  };
+  /** One test capture per dump; all empty drops the list (each dump then pairs by name). */
+  const setTestPcap = (index: number, value: string): void => {
+    const captures = form.sourcePaths.map((_path, i) => (i === index ? value : form.emit?.test_pcaps?.[i] ?? ""));
+    patchEmit({ test_pcaps: captures.some((path) => path?.trim()) ? captures : null });
   };
 
   /** The grid the sweep last carried, kept across an off/on flick of the box. */
@@ -520,7 +531,7 @@ export function StageThresholds({ onAdvance, runBlocked = false }: Props) {
             type="checkbox"
             data-testid="emit-enable"
             checked={emitOn}
-            disabled={heapMethodOn}
+            disabled={emitLocked}
             onChange={(e) => toggleEmit(e.target.checked)}
           />
           <span className="md-text-secondary">
@@ -528,13 +539,48 @@ export function StageThresholds({ onAdvance, runBlocked = false }: Props) {
           </span>
         </label>
         <p
-          className={heapMethodOn ? "text-xs md-text-warning" : "text-[10px] md-text-muted"}
+          className={emitLocked ? "text-xs md-text-warning" : "text-[10px] md-text-muted"}
           data-testid="emit-hint"
         >
-          {heapMethod ? t(`${heapMethod}.pluginUnsupported`) : t("stages.thresholds.emitHint")}
+          {heapMethod
+            ? t(heapPlugin ? `${heapMethod}.pluginHint` : `${heapMethod}.pluginUnsupported`)
+            : t("stages.thresholds.emitHint")}
         </p>
         {autoPositionalNote}
-        {emitOn && (
+        {emitOn && heapPlugin && (
+          <div className="space-y-3" data-testid="emit-heap-plugin">
+            <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
+              <TextField
+                label={t("stages.thresholds.fields.pluginName")}
+                help={t("stages.thresholds.fields.pluginNameHelp")}
+                value={form.emit?.name ?? ""}
+                testId="emit-name"
+                onChange={(v) => patchEmit({ name: v })}
+              />
+            </div>
+            {pcapOracle && (
+              <fieldset className="space-y-1" data-testid="emit-test-pcaps">
+                <FieldLabel
+                  label={t("stages.thresholds.fields.testPcaps")}
+                  help={t("stages.thresholds.fields.testPcapsHelp")}
+                />
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                  {form.sourcePaths.map((path, index) => (
+                    <TextField
+                      key={path}
+                      label={baseName(path)}
+                      help={path}
+                      value={form.emit?.test_pcaps?.[index] ?? ""}
+                      testId={`emit-test-pcap-${index}`}
+                      onChange={(v) => setTestPcap(index, v)}
+                    />
+                  ))}
+                </div>
+              </fieldset>
+            )}
+          </div>
+        )}
+        {emitOn && !heapPlugin && (
           <div className="grid grid-cols-2 md:grid-cols-3 gap-3">
             <TextField
               label={t("stages.thresholds.fields.pluginName")}

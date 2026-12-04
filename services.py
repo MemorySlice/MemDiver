@@ -71,6 +71,7 @@ from memdiver.app.tools_pcap_capture import (
 
 # --- pipeline stages + verify / experiment ----------------------------------
 from memdiver.app.experiment_orchestration import capture_result, experiment_result
+from memdiver.app.tools_emit_scudo import emit_plugin_scudo
 from memdiver.app.tools_pipeline import (
     analyze_candidates,
     auto_floor,
@@ -291,6 +292,8 @@ __all__ = [
     "n_sweep",
     "auto_floor",
     "emit_plugin",
+    # The Scudo run's own plugin (scudo_block), re-emitted from its artifacts.
+    "emit_plugin_scudo",
     "export_pattern",
     "manual_export_pattern",
     "locate_key",

@@ -140,11 +140,13 @@ def _add_stage_arguments(run: argparse.ArgumentParser) -> None:
     bf.add_argument("--n-values", help="Comma-separated N values: also run the N-sweep")
     ep = run.add_argument_group("emit")
     # Default None = not given: on for --method positional, off for the heap
-    # methods (where an explicit --emit is refused).
+    # methods. An explicit --emit is refused there, except with --method scudo,
+    # which writes its own block-header plugin.
     ep.add_argument("--emit", action=argparse.BooleanOptionalAction, default=None,
                     help="Generate the Volatility 3 plugin (default for --method "
-                         "positional; --no-emit skips it; refused with a heap "
-                         "--method)")
+                         "positional; --no-emit skips it; --method scudo emits its "
+                         "own block-header plugin; refused with the other heap "
+                         "methods)")
     ep.add_argument("--template", choices=("auto", "anchor", "proven"), default="auto",
                     dest="emit_template",
                     help="auto (default): the proven plugin when the run allows it, else "
@@ -154,6 +156,11 @@ def _add_stage_arguments(run: argparse.ArgumentParser) -> None:
     ep.add_argument("--name", dest="plugin_name", default="memdiver_plugin")
     ep.add_argument("--hit-index", type=int, default=0)
     ep.add_argument("--variance-threshold", type=float, default=None)
+    ep.add_argument("--emit-test-pcap", action="append", dest="emit_test_pcaps",
+                    metavar="PCAP",
+                    help="--method scudo with --pcap: the capture of each dump for the "
+                         "plugin's test pass, once per dump in order ('-' = untested); "
+                         "default: the capture with the dump's stem")
     run.add_argument("--region-filter", dest="region_filter",
                      help="Region view filter for .msl sources, e.g. heap,stack")
 
@@ -195,6 +202,8 @@ def pipeline_run_kwargs(args: argparse.Namespace, dump_paths: list) -> Dict[str,
         "emit": args.emit, "emit_template": args.emit_template,
         "plugin_name": args.plugin_name, "hit_index": args.hit_index,
         "variance_threshold": args.variance_threshold, "region_filter": args.region_filter,
+        "emit_test_pcaps": ([None if p in ("-", "") else p for p in args.emit_test_pcaps]
+                            if getattr(args, "emit_test_pcaps", None) else None),
         "force_memory": args.force_memory, "mixed_ok": args.mixed_ok,
         "method": getattr(args, "method", None),
         "heap_allocator": getattr(args, "heap_allocator", "auto"),

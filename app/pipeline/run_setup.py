@@ -194,12 +194,16 @@ def prepare_pipeline_run(
     nsweep: Optional[Mapping[str, Any]],
     mixed_ok: bool,
     key_inputs: Optional[Mapping[str, Optional[str]]] = None,
+    emit_template: Optional[str] = None,
 ) -> PreparedPipelineRun:
     """Resolve the method, refuse what it cannot run, and settle the run's options.
 
     *method* is the explicitly requested method (``None`` / ``"auto"`` to
     detect it); *positional_options* comes from :func:`positional_only_options`.
-    *escalate* / *emit* ``None`` means unset. *key_inputs* (``key_file`` /
+    *escalate* / *emit* ``None`` means unset; a plugin request in
+    *positional_options* with *emit* unset is an explicit ``emit``.
+    *emit_template* (``None``: ``"auto"``) decides whether a heap method's own
+    emitter takes the plugin request. *key_inputs* (``key_file`` /
     ``passphrase`` / ``kem_key_file``) decrypt an encrypted ``.msl`` cohort: they
     are admitted here (:func:`checked_key_inputs`) and the ``auto`` probe opens
     the dumps with them, so it sees the real heap. Raises the shared
@@ -209,7 +213,8 @@ def prepare_pipeline_run(
 
     admitted = checked_key_inputs(key_inputs)
     record = resolve_pipeline_method(method, sources, positional_options=positional_options,
-                                     key_material=_open_kwargs(admitted))
+                                     key_material=_open_kwargs(admitted),
+                                     plugin_template=emit_template)
     spec = find_heap_method(record["method_effective"])
     heap_method = spec.name if spec is not None else None
     if heap_method is not None:
@@ -217,8 +222,10 @@ def prepare_pipeline_run(
             heap_method, plugin="plugin" in positional_options,
             options=[o for o in positional_options if o != "plugin"],
             dump_paths=sources, key_sizes=[int(k) for k in brute_force["key_sizes"]],
-            mixed_ok=mixed_ok)
+            mixed_ok=mixed_ok, template=emit_template)
     heap_blocks = heap_method is not None
+    if emit is None and "plugin" in positional_options:
+        emit = True
     return PreparedPipelineRun(
         method_record=dict(record), heap_method=heap_method,
         escalate=resolve_escalate(escalate, heap_blocks=heap_blocks),

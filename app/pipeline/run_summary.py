@@ -32,6 +32,16 @@ EMIT_FALLBACK_FIELDS = ("code", "severity", "cause", "cause_detail", "message")
 #: Fields of each ``summary["emit"]["keys"]`` row the persisted summary keeps: the proof
 #: kind and the key's *id* (a hash prefix), never the key bytes nor the per-dump VAs.
 EMIT_KEY_FIELDS = ("index", "dump_path", "proof", "detail", "key_id", "chain")
+#: ``summary["emit"]["test"]`` fields of a heap method's plugin (Scudo ``scudo_block``):
+#: run-level counts of the plugin's test pass, no key bytes.
+EMIT_TEST_FIELDS = ("dumps", "tested", "candidates", "both", "pcap_only", "memory_only",
+                    "unverified", "pcap_proven", "memory_recall", "held_out_recall")
+#: Fields of each ``summary["emit"]["sites"]`` entry (Scudo block signature, key offsets
+#: and lengths, proof chains): what the plugin looks for, never a key byte.
+EMIT_SITE_FIELDS = ("signature", "keys", "proof_mappings", "mask_static_bytes")
+#: Fields of each ``summary["emit"]["test_dumps"]`` row: one dump's test counts.
+EMIT_TEST_DUMP_FIELDS = ("dump", "role", "tested", "oracle", "pairing", "candidates",
+                         "both", "pcap_only", "memory_only", "unverified")
 #: Fields of each ``summary["emit"]["warnings"]`` entry the persisted summary keeps.
 EMIT_WARNING_FIELDS = ("code", "severity", "message", "cause")
 #: Fields of a failed pre-sweep oracle self-test the persisted summary keeps.
@@ -98,6 +108,15 @@ def _emit_record(value: Any) -> Optional[Dict[str, Any]]:
                 if isinstance(w.get("code"), str)]
     if warnings:
         out["warnings"] = warnings
+    test = value.get("test")
+    if isinstance(test, Mapping):
+        out["test"] = _pick(test, EMIT_TEST_FIELDS)
+    sites = _rows(value.get("sites"), EMIT_SITE_FIELDS)
+    if sites:
+        out["sites"] = sites
+    test_dumps = _rows(value.get("test_dumps"), EMIT_TEST_DUMP_FIELDS)
+    if test_dumps:
+        out["test_dumps"] = test_dumps
     if not out:
         return None
     out["template"] = value.get("template")

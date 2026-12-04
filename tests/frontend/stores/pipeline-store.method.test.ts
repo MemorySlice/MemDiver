@@ -82,6 +82,9 @@ describe("method selection", () => {
     const busy = { ...FORM, emit: { name: "p" }, nsweep: { n_values: [2] }, windowsHeap: { allocator: "nt_heap" as const } };
     const go = methodSelectionPatch("go_heap", busy);
     expect(go).toMatchObject({ goHeap: { allocator: "auto" }, scudo: null, windowsHeap: null, emit: null, nsweep: null });
+    // Scudo writes its own plugin: the request stays, pinned to its only template.
+    const scudo = methodSelectionPatch("scudo", { ...busy, emit: { name: "p", template: "proven" } });
+    expect(scudo).toMatchObject({ scudo: { allocator: "auto" }, emit: { name: "p", template: "auto" }, nsweep: null });
 
     const auto = methodSelectionPatch("auto", { ...FORM, bruteForce: { ...FORM.bruteForce, key_sizes: [48] } });
     expect(auto).toMatchObject({ autoMethod: true, scudo: null, windowsHeap: null, goHeap: null });
@@ -115,6 +118,19 @@ describe("request body", () => {
     expect(autoPositionalOptions(FORM)).toEqual([]);
     expect(autoPositionalOptions({ ...FORM, emit: { name: "p" }, nsweep: { n_values: [2] },
       reduce: { ...REDUCE, alignment: 4 } })).toEqual(["plugin", "nsweep", "reduce"]);
+    expect(autoPositionalOptions(FORM, { regionFilter: true })).toEqual(["region_filter"]);
+  });
+
+  it("lets a plugin request alone keep a detected Scudo cohort, as the server does", () => {
+    const plugin = { ...FORM, emit: { name: "p", template: "auto" as const } };
+    expect(autoPositionalOptions(plugin, { detected: "scudo" })).toEqual([]);
+    expect(autoPositionalOptions(plugin, { detected: "windows_heap" })).toEqual(["plugin"]);
+    expect(autoPositionalOptions(plugin, { detected: null })).toEqual(["plugin"]);
+    // Another template, or a second positional-only option, still forces positional.
+    expect(autoPositionalOptions({ ...plugin, emit: { name: "p", template: "anchor" } },
+      { detected: "scudo" })).toEqual(["plugin"]);
+    expect(autoPositionalOptions(plugin, { detected: "scudo", regionFilter: true }))
+      .toEqual(["plugin", "region_filter"]);
   });
 });
 

@@ -90,7 +90,7 @@ def observations(candidates):
             sites.setdefault(address, []).append({
                 "locator": locator,
                 "anchor_offset": pattern if locator == "anchor" else None,
-                "static_ratio": ratio if locator == "anchor" else None,
+                "static_ratio": ratio if locator in ("anchor", "scudo_block") else None,
                 "pattern_offset": pattern,
             })
         for address, diagnostics in sites.items():

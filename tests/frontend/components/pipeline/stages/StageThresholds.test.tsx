@@ -627,10 +627,40 @@ describe("StageThresholds Android Scudo method", () => {
     expect(screen.queryByText("Search-reduce")).toBeNull();
   });
 
-  it("says the plugin is not supported yet and locks its checkbox", async () => {
+  it("offers its own block plugin: one template, no variance knobs", async () => {
     await chooseScudo();
-    expect(screen.getByTestId("emit-enable")).toBeDisabled();
-    expect(screen.getByTestId("emit-hint")).toHaveTextContent(PLUGIN_NOTE);
+    expect(screen.getByTestId("emit-enable")).toBeEnabled();
+    expect(screen.getByTestId("emit-hint")).toHaveTextContent(
+      /Volatility 3 plugin generation is supported with the Android Scudo method/);
+    expect(screen.getByTestId("emit-hint")).toHaveTextContent(/Scudo block header/);
+    expect(screen.getByTestId("emit-hint")).not.toHaveTextContent(PLUGIN_NOTE);
+    fireEvent.click(screen.getByTestId("emit-enable"));
+    expect(screen.getByTestId("emit-heap-plugin")).toBeInTheDocument();
+    expect(screen.queryByTestId("emit-template")).toBeNull();
+    expect(screen.queryByTestId("emit-min-static-ratio")).toBeNull();
+    // An armed-oracle run checks every dump with that oracle: no capture list.
+    expect(screen.queryByTestId("emit-test-pcaps")).toBeNull();
+
+    const body = await submit();
+    expect(body.scudo).toEqual({ allocator: "auto" });
+    expect(body.emit).toMatchObject({ name: "memdiver_plugin", template: "auto" });
+    expect(body.emit).not.toHaveProperty("test_pcaps");
+  });
+
+  it("sends one test capture per dump on a pcap run once one is set", async () => {
+    usePipelineStore.getState().updateForm({ pcapPath: "/caps/run-0.pcap", oracleId: null });
+    await chooseScudo();
+    fireEvent.click(screen.getByTestId("emit-enable"));
+    expect(screen.getByTestId("emit-test-pcaps")).toBeInTheDocument();
+    // Typed and cleared again: all empty sends no list (each dump pairs by name).
+    fireEvent.change(screen.getByTestId("emit-test-pcap-0"), { target: { value: "/caps/a.pcap" } });
+    fireEvent.change(screen.getByTestId("emit-test-pcap-0"), { target: { value: "" } });
+    expect(usePipelineStore.getState().form.emit?.test_pcaps).toBeNull();
+
+    fireEvent.change(screen.getByTestId("emit-test-pcap-1"), { target: { value: " /caps/b.pcap " } });
+    const body = await submit();
+    expect(body.pcap_path).toBe("/caps/run-0.pcap");
+    expect(body.emit?.test_pcaps).toEqual([null, "/caps/b.pcap"]);
   });
 
   it("shows no such note on the positional method", async () => {
@@ -645,15 +675,15 @@ describe("StageThresholds Android Scudo method", () => {
     expect(screen.getByText(/not available with the Android Scudo method/)).toBeInTheDocument();
   });
 
-  it("drops an already-enabled plugin and sweep when the method is chosen", async () => {
+  it("keeps an already-enabled plugin on template auto and drops the sweep", async () => {
     usePipelineStore.getState().updateForm({
-      emit: { name: "p" },
+      emit: { name: "p", template: "anchor" },
       nsweep: { n_values: [2] },
     });
     await chooseScudo();
 
     const body = await submit();
-    expect(body).not.toHaveProperty("emit");
+    expect(body.emit).toMatchObject({ name: "p", template: "auto" });
     expect(body).not.toHaveProperty("nsweep");
   });
 

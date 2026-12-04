@@ -164,6 +164,14 @@ CAPABILITIES: Tuple[Capability, ...] = (
          ("library", "cli", "web", "mcp")),
     _cap("pipeline.emit_plugin", "memdiver.app.tools_pipeline.emit_plugin",
          ("library", "cli", "web", "mcp")),
+    # The Scudo method's own plugin (``scudo_block`` locator: block header +
+    # key offset, keys proven from memory alone), learned from a finished run's
+    # hits.json / candidates.json and tested per dump. The web UI reaches the same
+    # emitter through the pipeline run's emit stage (``HeapMethodSpec.emitter``),
+    # like pipeline.emit_plugin. CLI ``memdiver emit-plugin-scudo``, MCP
+    # ``emit_plugin_scudo``.
+    _cap("pipeline.emit_plugin_scudo", "memdiver.app.tools_emit_scudo.emit_plugin_scudo",
+         ("library", "cli", "web", "mcp")),
     # L2: the whole pipeline in ONE inline call (consensus -> search_reduce ->
     # brute_force -> [escalate] -> [nsweep] -> [emit_plugin], plus the escalation
     # verdict). A thin producer over app.pipeline.pipeline_runner.run_pipeline,

@@ -352,6 +352,39 @@ def add_pipeline_stage_parsers(sub) -> None:
     )
     ep_emit.add_argument("-o", "--output", required=True, help="Output .py file path")
     ep_emit.add_argument("-v", "--verbose", action="store_true")
+    # emit-plugin-scudo
+    es = sub.add_parser(
+        "emit-plugin-scudo",
+        help="Emit and test the Volatility3 plugin of a finished Scudo run "
+             "(block header + key offset, keys proven from memory alone)",
+        parents=[_decrypt_parent_parser()],
+    )
+    es.add_argument("dumps", nargs="+",
+                    help="The run's dumps, the reference (the dump of --hits) first")
+    es.add_argument("--hits", required=True, help="The run's hits.json (reference hits)")
+    es.add_argument("--candidates", required=True,
+                    help="The run's candidates.json (search-reduce --method scudo)")
+    es.add_argument("--name", default="memdiver_plugin", help="Plugin module name")
+    es.add_argument("--description")
+    es_oracle = es.add_mutually_exclusive_group()
+    es_oracle.add_argument("--oracle", dest="oracle_path",
+                           help="BYO oracle that tests the plugin on every dump")
+    es_oracle.add_argument("--pcap", dest="pcap_path",
+                           help="The reference's capture (pcap test pass)")
+    es.add_argument("--oracle-config", dest="oracle_config_path",
+                    help="TOML config of --oracle")
+    es.add_argument("--test-pcap", action="append", dest="test_pcaps", metavar="PCAP",
+                    help="The capture of each dump for the test pass, once per dump in "
+                         "order ('-' = untested); default: the capture with the dump's stem")
+    es.add_argument("--resource-type", default="tls-pcap",
+                    help="Verification resource of the pcap test pass (default: tls-pcap)")
+    es.add_argument("--no-test", dest="test", action="store_false",
+                    help="Write the plugin without the test pass")
+    es.add_argument("--no-mask", dest="mask", action="store_false",
+                    help="Write no ranking mask (the mask never drops a block)")
+    es.add_argument("-o", "--output-dir", required=True,
+                    help="Directory for <name>.py, <name>.recipe.json, <name>_test.json")
+    es.add_argument("-v", "--verbose", action="store_true")
     # export
     ex = sub.add_parser("export", help="Export pattern as YARA/JSON/Volatility3",
                         parents=[_decrypt_parent_parser()])

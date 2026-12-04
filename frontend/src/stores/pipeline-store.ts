@@ -599,19 +599,26 @@ export function pipelineMethodOf(form: HeapMethodForm): PipelineMethod {
   return form.autoMethod === false ? "positional" : "auto";
 }
 
+/** True when the form's heap method writes its own Volatility 3 plugin (Scudo). */
+export function heapMethodEmitsPlugin(form: HeapMethodForm): boolean {
+  return selectedHeapMethod(form)?.emitsPlugin ?? false;
+}
+
 /**
- * The form patch that selects *method*. A heap method clears the plugin and
- * the sweep, which it refuses; leaving the heap methods restores the default
+ * The form patch that selects *method*. A heap method clears the sweep, which
+ * it refuses, and the plugin unless it writes its own (Scudo keeps the request,
+ * on its only template ``auto``); leaving the heap methods restores the default
  * key sizes (only the heap panel has a key-size control).
  */
 export function methodSelectionPatch(
   method: PipelineMethod,
-  form: Pick<PipelineFormValues, "bruteForce"> & HeapMethodForm,
+  form: Pick<PipelineFormValues, "bruteForce"> & Partial<Pick<PipelineFormValues, "emit">> & HeapMethodForm,
 ): Partial<PipelineFormValues> {
   const none = noHeapMethodPatch();
   if (isHeapWireMethod(method)) {
-    const { formKey, defaultParams } = HEAP_METHODS[method];
-    return { ...none, emit: null, nsweep: null, [formKey]: form[formKey] ?? defaultParams };
+    const { formKey, defaultParams, emitsPlugin } = HEAP_METHODS[method];
+    const emit = emitsPlugin && form.emit ? { ...form.emit, template: "auto" as const } : null;
+    return { ...none, emit, nsweep: null, [formKey]: form[formKey] ?? defaultParams };
   }
   return { ...none, autoMethod: method === "auto",
     bruteForce: { ...form.bruteForce, key_sizes: DEFAULT_KEY_SIZES } };
@@ -631,16 +638,24 @@ export type PositionalOnlyOption = "plugin" | "nsweep" | "reduce" | "region_filt
 /**
  * The form's options that make an ``auto`` run resolve to ``positional``
  * (``app.pipeline_method``). The session region filter lives in another store,
- * so a caller that knows it appends ``region_filter`` itself.
+ * so a caller that knows it passes it as *regionFilter*. A plugin request alone,
+ * on template ``auto``, keeps a *detected* heap method that writes its own
+ * plugin (Scudo), as the server does: then nothing forces ``positional``.
  */
 export function autoPositionalOptions(
   form: Pick<PipelineFormValues, "emit" | "nsweep" | "reduce">,
+  { regionFilter = false, detected = null }: { regionFilter?: boolean; detected?: string | null } = {},
 ): PositionalOnlyOption[] {
-  return [
+  const options: PositionalOnlyOption[] = [
     ...(form.emit ? ["plugin" as const] : []),
     ...(form.nsweep ? ["nsweep" as const] : []),
     ...(reduceChangedFromDefaults(form.reduce) ? ["reduce" as const] : []),
+    ...(regionFilter ? ["region_filter" as const] : []),
   ];
+  const pluginAlone = options.length === 1 && options[0] === "plugin";
+  const keepsHeapPlugin = isHeapWireMethod(detected) && HEAP_METHODS[detected].emitsPlugin
+    && (form.emit?.template ?? "auto") === "auto";
+  return pluginAlone && keepsHeapPlugin ? [] : options;
 }
 
 /**
@@ -885,7 +900,7 @@ export function runSummaryPatch(
   }
   // Passed through as is when it has something ``EmitOutcomeSummary`` shows.
   const emit = summary?.emit;
-  if (emit?.fallback || emit?.keys?.length) {
+  if (emit?.fallback || emit?.keys?.length || emit?.test || emit?.sites?.length) {
     patch.emitOutcome = emit;
   }
   const runVerdict = summary?.run_verdict;

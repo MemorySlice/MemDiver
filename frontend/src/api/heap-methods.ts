@@ -63,6 +63,11 @@ export interface HeapMethodSpec<W extends HeapWireMethod = HeapWireMethod> {
   radioTestId: string;
   /** ``source`` of the search_reduce ``stage_end`` summary this method emits. */
   summarySource: string;
+  /**
+   * Whether the method writes its own Volatility 3 plugin (``HeapMethodSpec.emits_plugin``
+   * in app/heap_methods.py): Scudo's ``scudo_block`` plugin, template ``auto`` only.
+   */
+  emitsPlugin: boolean;
 }
 
 const METHOD_COPY = "stages.thresholds.method";
@@ -84,6 +89,7 @@ export const HEAP_METHODS: HeapMethodTable = {
     hintKey: `${METHOD_COPY}.scudoHint`,
     radioTestId: "pipeline-method-scudo",
     summarySource: SCUDO_REDUCE_SOURCE,
+    emitsPlugin: true,
   },
   windows_heap: {
     wire: "windows_heap",
@@ -97,6 +103,7 @@ export const HEAP_METHODS: HeapMethodTable = {
     hintKey: `${METHOD_COPY}.windowsHeapHint`,
     radioTestId: "pipeline-method-windows-heap",
     summarySource: WINDOWS_HEAP_REDUCE_SOURCE,
+    emitsPlugin: false,
   },
   go_heap: {
     wire: "go_heap",
@@ -110,6 +117,7 @@ export const HEAP_METHODS: HeapMethodTable = {
     hintKey: `${METHOD_COPY}.goHeapHint`,
     radioTestId: "pipeline-method-go-heap",
     summarySource: GO_HEAP_REDUCE_SOURCE,
+    emitsPlugin: false,
   },
 };
 

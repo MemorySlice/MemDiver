@@ -145,7 +145,7 @@ need one. The library, CLI, MCP and REST give the same refusal codes.
 
 | Option | Positional | Heap method |
 |---|---|---|
-| Volatility 3 plugin (`emit`) | On by default | Off by default. A request is refused with `<method>.plugin_unsupported`. |
+| Volatility 3 plugin (`emit`) | On by default | Off by default. Scudo supports plugin generation: a request writes the [Scudo plugin](scudo_allocator.md#volatility-3-plugin), on template `auto` only. The Windows heap and Go heap methods refuse a request with `<method>.plugin_unsupported`. |
 | Escalation (`escalate`) | On by default | Off by default. A request is refused with `<method>.unsupported_option`. |
 | N-sweep, region filter, reduce settings | Available | Refused with `<method>.unsupported_option` |
 | Pipeline `consensus` stage | Runs | Skipped. The pairing occurs in `search_reduce`. |

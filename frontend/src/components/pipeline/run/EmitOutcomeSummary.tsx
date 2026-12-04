@@ -5,7 +5,9 @@
  * key of every capture with the kind of proof it got. Codes are worded here; an
  * unknown code shows the backend's own message. The emit warnings are not
  * repeated here: they are part of the run's warnings (`RunVerdictSummary`).
- * Self-hides without an outcome (the store keeps one only with a fallback or keys).
+ * A Scudo plugin adds its sites and its test on every dump (`ScudoPluginTest`).
+ * Self-hides without an outcome (the store keeps one only with a fallback, keys,
+ * Scudo sites or a Scudo test).
  */
 
 import type { JSX } from "react";
@@ -14,6 +16,7 @@ import type { TFunction } from "i18next";
 
 import type { EmitFallback, EmitKeyRecord, EmitSummary } from "@/api/pipeline";
 import { codedWarningText } from "@/components/common/coded-warning-text";
+import { ScudoPluginTest } from "@/components/pipeline/run/ScudoPluginTest";
 import { usePipelineStore } from "@/stores/pipeline-store";
 import { baseName } from "@/utils/path";
 
@@ -97,6 +100,7 @@ export function EmitOutcomeSummary(): JSX.Element | null {
       {line && <p className="text-xs md-text-secondary" data-testid="pipeline-emit-template">{line}</p>}
       {outcome.fallback && <FallbackNotice fallback={outcome.fallback} />}
       {keys.length > 0 && <KeyTable keys={keys} />}
+      <ScudoPluginTest outcome={outcome} />
     </div>
   );
 }

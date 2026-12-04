@@ -3,7 +3,9 @@
 The Windows heap method (``windows_heap``), the Android Scudo method
 (``scudo``) and the Go heap method (``go_heap``) compare heap blocks / chunks /
 slots across runs instead of building a positional consensus, so the options built on one (N-sweep, escalation, region
-filter, reduce knobs) and the Volatility 3 plugin cannot apply. The REST
+filter, reduce knobs) cannot apply. The variance-based Volatility 3 plugin cannot
+apply either: a method with its own emitter (Scudo: ``scudo_block``) takes a plugin
+request with its template, the others refuse it. The REST
 ``POST /api/pipeline/run`` and the library / CLI / MCP ``pipeline_run`` refuse
 an EXPLICIT request for any of them through :func:`refuse_heap_block_options`
 for all three methods, so every surface answers with the same code and
@@ -22,7 +24,7 @@ from .heap_methods import HEAP_METHOD_NAMES, heap_method_spec
 from .vocabulary import DEFAULT_ESCALATE
 
 __all__ = [
-    "HEAP_BLOCK_METHODS", "POSITIONAL_ONLY_OPTIONS", "plugin_requested",
+    "HEAP_BLOCK_METHODS", "POSITIONAL_ONLY_OPTIONS", "heap_plugin_allowed", "plugin_requested",
     "refuse_heap_block_options", "refuse_invalid_heap_run", "resolve_emit",
     "resolve_escalate",
 ]
@@ -45,14 +47,18 @@ def plugin_requested(emit: object) -> bool:
     return emit is not None and emit is not False
 
 
-def refuse_heap_block_options(method: str, *, plugin: bool, options: Iterable[str]) -> None:
-    """Refuse an explicit plugin request, then every explicit positional-only option.
+def refuse_heap_block_options(method: str, *, plugin: bool, options: Iterable[str],
+                              template: Optional[str] = None) -> None:
+    """Refuse a plugin request the method cannot honour, then every explicit positional-only option.
 
-    *options* names the positional-only options the caller EXPLICITLY asked for
-    (any of :data:`POSITIONAL_ONLY_OPTIONS`); they are listed in that order.
+    A method with its own plugin emitter (``HeapMethodSpec.emits_plugin``: Scudo)
+    takes a plugin request with one of its ``plugin_templates`` (*template*
+    ``None`` is the default ``"auto"``); a method without one refuses any plugin
+    request. *options* names the positional-only options the caller EXPLICITLY
+    asked for (any of :data:`POSITIONAL_ONLY_OPTIONS`); they are listed in that order.
     """
     spec = heap_method_spec(method)
-    if plugin:
+    if plugin and not heap_plugin_allowed(method, template):
         raise CapabilityError(spec.plugin_message, category=ErrorCategory.INVALID_INPUT,
                               code=spec.plugin_code)
     requested = set(options)
@@ -65,9 +71,15 @@ def refuse_heap_block_options(method: str, *, plugin: bool, options: Iterable[st
             details={"options": unsupported})
 
 
+def heap_plugin_allowed(method: str, template: Optional[str] = None) -> bool:
+    """Whether heap method *method* emits a plugin with emit *template* (``None``: ``auto``)."""
+    spec = heap_method_spec(method)
+    return spec.emits_plugin and (template or "auto") in spec.plugin_templates
+
+
 def refuse_invalid_heap_run(method: str, *, plugin: bool, options: Iterable[str],
                             dump_paths: Sequence[str], key_sizes: Sequence[int],
-                            mixed_ok: bool) -> None:
+                            mixed_ok: bool, template: Optional[str] = None) -> None:
     """Refuse what heap method *method* cannot run, before any worker starts.
 
     The option refusals of :func:`refuse_heap_block_options`, then the
@@ -75,7 +87,7 @@ def refuse_invalid_heap_run(method: str, *, plugin: bool, options: Iterable[str]
     reference). Shared by the REST router and the library / CLI / MCP
     ``pipeline_run``, so a bad request is refused alike on every surface.
     """
-    refuse_heap_block_options(method, plugin=plugin, options=options)
+    refuse_heap_block_options(method, plugin=plugin, options=options, template=template)
     heap_method_spec(method).validate_dumps(dump_paths, dump_paths[0], key_sizes, mixed_ok)
 
 
@@ -87,7 +99,10 @@ def resolve_escalate(requested: Optional[bool], *, heap_blocks: bool) -> bool:
 
 
 def resolve_emit(requested: Optional[bool], *, heap_blocks: bool) -> bool:
-    """Unset plugin generation is on positionally and off for heap blocks."""
+    """Unset plugin generation is on positionally and off for heap blocks.
+
+    A heap method with its own emitter (Scudo) emits only on an explicit request:
+    its test pass runs the plugin on every dump, which is not free."""
     if requested is None:
         return not heap_blocks
     return bool(requested)

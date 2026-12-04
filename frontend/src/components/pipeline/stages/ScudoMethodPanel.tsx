@@ -62,10 +62,9 @@ export function ScudoMethodPanel() {
   const heapMethodsOn = HEAP_METHOD_LIST.filter((spec) => form[spec.formKey] != null);
   const suggestion = useMethodSuggestion(sourcePaths);
   const regionFilter = useRegionSelectionStore((s) => s.regionFilter);
-  const positionalOptions = [
-    ...autoPositionalOptions(form),
-    ...(regionFilter ? ["region_filter" as const] : []),
-  ];
+  const positionalOptions = autoPositionalOptions(form, {
+    regionFilter: Boolean(regionFilter), detected: suggestion?.method ?? null,
+  });
   const updateForm = usePipelineStore((s) => s.updateForm);
   // Free text so a half-typed list ("32,") need not round-trip through numbers.
   const [keySizesText, setKeySizesText] = useState(() => (bruteForce.key_sizes ?? [32]).join(","));

@@ -142,8 +142,8 @@ def test_library_scudo_declining_the_plugin_is_neutral(scudo_runs, oracle, tmp_p
         ({"escalate": True}, android.UNSUPPORTED_OPTION_CODE),
         ({"region_filter": "heap"}, android.UNSUPPORTED_OPTION_CODE),
         ({"reduce_kwargs": {"order": "offset"}}, android.UNSUPPORTED_OPTION_CODE),
-        ({"emit": True}, android.PLUGIN_UNSUPPORTED_CODE),
-        ({"plugin_name": "mine"}, android.PLUGIN_UNSUPPORTED_CODE),
+        ({"emit": True, "emit_template": "anchor"}, android.PLUGIN_UNSUPPORTED_CODE),
+        ({"emit_template": "proven"}, android.PLUGIN_UNSUPPORTED_CODE),
     ],
 )
 def test_library_explicit_scudo_refuses_positional_options(scudo_runs, oracle, tmp_path, kw, code):
@@ -151,6 +151,34 @@ def test_library_explicit_scudo_refuses_positional_options(scudo_runs, oracle, t
         _run(scudo_runs, oracle, tmp_path / "out", method="scudo", **kw)
     assert exc_info.value.code == code
     assert not (tmp_path / "out").exists()
+
+
+@pytest.mark.parametrize("method, kw", [("scudo", {"emit": True}),
+                                        (None, {"plugin_name": "scudo_fixture"})])
+def test_library_scudo_emits_its_block_plugin(scudo_runs, oracle, tmp_path, method, kw):
+    """A plugin request on a Scudo cohort emits the ``scudo_block`` plugin and tests it.
+
+    Under ``auto`` a plugin request alone keeps the detected Scudo method. The
+    fixture key has no derived state, so the plugin cannot prove it from memory,
+    and the fixture oracle knows the reference key only: both are reported."""
+    pytest.importorskip("volatility3")
+    result = _run(scudo_runs, oracle, tmp_path / "out", method=method, **kw)
+    assert result["method_effective"] == "scudo"
+    emit = result["emit"]
+    assert emit["template"] == "scudo_block"
+    assert [s["signature"] for s in emit["sites"]] == ["scudo:c3:o0:s40"]
+    assert emit["test"]["dumps"] == N_RUNS and emit["test"]["tested"] == N_RUNS
+    assert emit["test"]["pcap_only"] >= 1 and emit["test"]["memory_only"] == 0
+    codes = {w["code"] for w in emit["warnings"]}
+    assert {"scudo.plugin.no_memory_proof", "scudo.plugin.peer_missed"} <= codes
+    plugin = Path(result["plugin_path"])
+    assert plugin.is_file() and plugin.parent.name == "emit_plugin"
+    names = {a["name"] for a in result["artifacts"]}
+    assert {"vol3_plugin", "vol3_plugin_recipe", "vol3_plugin_test"} <= names
+    test_doc = json.loads(plugin.with_name(f"{plugin.stem}_test.json").read_text())
+    assert [d["role"] for d in test_doc["dumps"]] == ["reference"] + ["held_out"] * (N_RUNS - 1)
+    assert android_secret(0).hex() not in plugin.read_text()
+    assert android_secret(0).hex() not in json.dumps(result["emit"])
 
 
 def test_library_positional_options_pin_auto_to_positional(scudo_runs):

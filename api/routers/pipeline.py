@@ -168,6 +168,10 @@ class EmitParams(BaseModel):
     #: anything that prevents it is a named refusal in ``summary["emit"]``, never a
     #: silent anchor.
     template: Literal["auto", "anchor", "proven"] = "auto"
+    #: Scudo plugin (``scudo_block``) test pass of a pcap run: one capture or ``None``
+    #: per source dump. Unset: each dump's capture with the same stem, the run's own
+    #: capture for the reference. Ignored by the positional templates.
+    test_pcaps: Optional[List[Optional[str]]] = None
 
 
 class RefineRequest(BaseModel):
@@ -532,7 +536,8 @@ def _prepare_run(request: PipelineRunRequest) -> tuple:
         reduce_kwargs=request.reduce.model_dump(),
         nsweep=_explicit_nsweep(request), mixed_ok=request.mixed_ok,
         key_inputs={"key_file": request.key_file, "passphrase": request.passphrase,
-                    "kem_key_file": request.kem_key_file})
+                    "kem_key_file": request.kem_key_file},
+        emit_template=request.emit.template if isinstance(request.emit, EmitParams) else None)
     method = prepared.heap_method
     if method is not None and getattr(request, method) is None:
         request = request.model_copy(update={method: _HEAP_METHOD_PARAMS[method]()})

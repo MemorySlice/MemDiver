@@ -6,6 +6,36 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- The Android Scudo method writes its own Volatility 3 plugin. The new
+  `scudo_block` locator finds each Scudo block of a learned signature by its 6
+  cookie-free header bytes at a 16-byte-aligned address in
+  `[anon:scudo:primary]` (no size-class table, no region grid; announced fallback
+  to all anonymous memory, then the whole layer), reads the key at the learned
+  offset, and proves it from memory alone with `derived-state`. A byte mask only
+  ranks (`StaticRatio`); no block is ever dropped and no candidate rejected. The
+  plugin is learned from the run's reference `hits.json` / `candidates.json`
+  (`architect/vol3_recipe_scudo.py`), then run in-process on every dump and each
+  candidate checked with that dump's oracle (a BYO oracle, or a capture per dump:
+  `test_pcaps`, else the capture with the dump's stem). The report
+  `<name>_test.json` counts per dump `both`, `pcap_only` (a false negative of the
+  memory proof), `memory_only` and `unverified`, with `held_out_recall` over the
+  dumps the plugin did not learn from. Surfaces: `pipeline run --method scudo
+  --emit` (REST `emit` with `scudo`, `emit.test_pcaps`; `--emit-test-pcap`,
+  MCP/library `emit_test_pcaps`), and `emit-plugin-scudo` / MCP
+  `emit_plugin_scudo` / `memdiver.services.emit_plugin_scudo` on a finished run
+  (capability `pipeline.emit_plugin_scudo`). `HeapMethodSpec` gains
+  `emitter_module` / `emitter_name` / `plugin_templates`; a plugin request alone
+  keeps an `auto` Scudo cohort on `scudo`. On 10 OpenVPN runs each (Galaxy S20+
+  and an x86_64 AVD): 30/30 oracle-proven keys also proven from memory,
+  `pcap_only` 0, no ground-truth key missed, every other proven key a real
+  TLS 1.3 control-channel or later epoch key; stock `vol` prints the same rows.
+- `derived-state` chains `tls13-sha256` (32-byte secret), `tls13-sha384`
+  (48-byte) and `ovpn-epoch` (32-byte OpenVPN epoch secret): the proof is the
+  record key (16 or 32 bytes, raw or as its AES schedule), the IV or the next
+  epoch secret that HKDF-Expand-Label derives, found in the same memory. Pinned to
+  RFC 8448; a candidate ending in 16 zero bytes (a zero-padded twin) is refused.
+- `heap/allocators/scudo_header.py`: the stdlib Scudo header codec the engine and
+  the inlined plugin runtime share.
 - `memdiver.ssh.SSHKeys --fast`: an opt-in, not exhaustive Tier A proof (`oracle:ssh-kdf-consistency`) for triage. It drops `(K, H, session_id)` candidates whose `H` or `session_id` length matches no known kex hash, tries `session_id == H` first, screens each candidate with only the first hash block of each key A–F (6 hashes instead of the full expansion; searched aligned, normal and word-swapped, and in the window around its struct), fully derives only candidates with a hit and checks them with the default pipeline, and skips further tuples of an exchange already proven. Accepted losses: a key found only as its second 32-byte half (e.g. a lone `chacha20-poly1305` K1 copy), extra rows from duplicate tuples of a settled exchange, and a rekey tuple whose `session_id` came from an earlier kex with a different hash size. On the v2f traffic image (`--export wireshark`, all 69 processes, 32 analysed) 80.1 s default vs 66.7 s with `--fast`, with `-r json` output and `ssh_keys.wireshark.log` byte-identical. The default (no flag) proof is unchanged and exhaustive; use it for evidence and validation.
 - The first-party pcap oracle (`resource_type = "tls-pcap"`) verifies TLS 1.3
   carried over QUIC (v1, RFC 9000/9001, and v2, RFC 9369) alongside TLS over TCP,
@@ -40,6 +70,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Added window refinement to the Android Scudo `search-reduce`, on by default: kept chunks are cut down to the windows whose 8-byte words no other run holds and whose entropy reaches the key-material threshold, at every offset. On real app heaps this cuts about 19 million windows to under 100,000. It adds a chance of about 1.4e-4 per 32-byte key of missing it. `--no-entropy-filter` and `--no-window-refine` opt out on the CLI, `entropy_filter` and `window_refine` in the MCP tool `search_reduce_scudo`.
 
 ### Changed
+- Volatility 3 plugin generation is now supported with the Android Scudo method.
+  `scudo.plugin_unsupported` now refuses only the `anchor` and `proven` templates
+  and a Scudo collect session as `brute-force --state`, and its message says that
+  plugin generation is supported on template `auto`. A plain plugin request with
+  `method="scudo"` runs the `scudo_block` emitter.
 - `memdiver.ssh.SSHKeys` default output is a session overview. Under the `vol` command line with the default renderer it prints a text overview: processes read, analysed and with recovered material; one line per SSH session (the keys that both ends of a connection hold are joined, e.g. a Paramiko client and its Dropbear server) with its processes, cipher, best check, unverified count and key-log status; the material records per kind; the verification legend; the Wireshark export; and the files written. `--details` adds one block per session with its key records (PID, process, direction, material, value fingerprint, address, verification such as `KDF match`, `Peer KDF (PID n)`, `Structure`), a legend, the provenance per process and the export status. `--full-keys` prints the full key hex there. The text mode also writes `ssh_keys.report.txt` to the `-o` directory: the overview, then per session, process and key the full key hex (ChaCha20 as `K2`/`K1` lines), every address, the copy count, each full `Proven` verdict and `Detail` once per process, an `Exports` section and a `Legend`. `--no-report` skips the file. `--view` is removed: with a machine renderer (`-r json`, `-r csv`, `-r pretty`, `-r none`) and in library use the plugin always gives the flat 14-column rows with full hex and `Detail`, unchanged; passing `--view` is now an argument error. MemDiver no longer adds `--view rows` to its runs (`engine.vol3_subproc.with_flat_view` and `FLAT_VIEW_ARGS` are removed); its runs use `-r json` and get the flat rows. Each key row (and each `--export json` row) gains a `context` field naming the per-process locator its keys came from. New option `--summary {auto,always,never}`: with a machine renderer it prints the overview on stderr after the rows (stdout stays clean for `-r json` / `-r csv`); `auto` (the default) only when run from the `vol` command line with stderr on a terminal, `always` also for e.g. `&> run.log`. MemDiver's web UI and tools run `vol` with stderr piped and get no overview. The flat output was hard to read: long `Detail`, 128-hex-digit keys, and one session split across processes.
 - Scudo `search-reduce` key sizes now decide which windows are kept, and `brute-force` refuses key sizes the candidates were not refined for (`scudo.refine_key_sizes`). Scudo candidates format 0.2.0.
 

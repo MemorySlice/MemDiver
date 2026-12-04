@@ -6,8 +6,8 @@ Tool defaults come from the shared analysis services.
 import json
 from typing import Any, Dict, List, Optional
 
-from memdiver.app import (goheap_reduce, tools_pipeline_android, tools_pipeline_run,
-                          tools_pipeline_windows)
+from memdiver.app import (goheap_reduce, tools_emit_scudo, tools_pipeline_android,
+                          tools_pipeline_run, tools_pipeline_windows)
 # Same reason again: the pcap verification resource default is the app
 # layer's constant, so the MCP spelling cannot drift from the producer's.
 from memdiver.app.tools_pipeline import DEFAULT_RESOURCE_TYPE
@@ -320,6 +320,46 @@ def register(mcp, ctx: ToolContext) -> None:
         ))
 
     @mcp.tool()
+    def emit_plugin_scudo(
+        dump_paths: List[str], hits_path: str, candidates_path: str, output_dir: str,
+        name: str = "memdiver_plugin", description: Optional[str] = None,
+        oracle_path: Optional[str] = None,
+        oracle_config: Optional[Dict[str, Any]] = None,
+        oracle_config_path: Optional[str] = None,
+        pcap_path: Optional[str] = None,
+        test_pcaps: Optional[List[Optional[str]]] = None,
+        resource_type: str = DEFAULT_RESOURCE_TYPE,
+        pcap_max_records: Optional[int] = None,
+        pcap_max_challenges: Optional[int] = None,
+        test: bool = True, mask: bool = True,
+        key_file: Optional[str] = None, passphrase: Optional[str] = None,
+        kem_key_file: Optional[str] = None,
+    ) -> str:
+        """Emit and test the Volatility 3 plugin of a finished Scudo run.
+
+        ``dump_paths``: the run's dumps, the reference (the dump ``hits_path``
+        and ``candidates_path`` describe) first. The plugin finds each key by its
+        Scudo block header and offset and proves it from memory alone, with no
+        capture at run time. The test pass runs it on every dump and checks
+        each candidate with that dump's oracle: ``oracle_path`` (every dump) or
+        ``pcap_path`` (the reference); ``test_pcaps`` gives one capture or null
+        per dump (default: the capture with the dump's stem). ``test.pcap_only``
+        counts keys the oracle proved and the plugin could not prove from
+        memory; ``test.memory_only`` keys the plugin proved and the oracle
+        could not check. No key byte is in the result.
+        """
+        return json.dumps(tools_emit_scudo.emit_plugin_scudo(
+            dump_paths=dump_paths, hits_path=hits_path, candidates_path=candidates_path,
+            output_dir=output_dir, name=name, description=description,
+            oracle_path=oracle_path, oracle_config=oracle_config,
+            oracle_config_path=oracle_config_path, pcap_path=pcap_path,
+            test_pcaps=test_pcaps, resource_type=resource_type,
+            pcap_max_records=pcap_max_records, pcap_max_challenges=pcap_max_challenges,
+            test=test, mask=mask, key_file=key_file, passphrase=passphrase,
+            kem_key_file=kem_key_file,
+        ))
+
+    @mcp.tool()
     def pipeline_run(
         dump_paths: List[str], output_dir: str,
         oracle_path: Optional[str] = None,
@@ -342,6 +382,7 @@ def register(mcp, ctx: ToolContext) -> None:
         emit: Optional[bool] = None, emit_template: str = "auto",
         plugin_name: str = "memdiver_plugin", hit_index: int = 0,
         variance_threshold: Optional[float] = None, min_static_ratio: float = 0.3,
+        emit_test_pcaps: Optional[List[Optional[str]]] = None,
         region_filter: Optional[str] = None,
         force_memory: bool = False, mixed_ok: bool = False,
         method: PipelineMethodName = "auto",
@@ -382,11 +423,16 @@ def register(mcp, ctx: ToolContext) -> None:
         ``method="go_heap"`` Go process dumps by heap slot and
         ``method="scudo"`` Android Scudo process dumps by heap chunk, instead
         of a positional consensus: they refuse N-sweep, region filter, reduce
-        knobs, an explicit ``escalate=true``, ``emit=true`` and plugin options
-        (the REST refusal codes and messages), and with them unset run without
+        knobs and an explicit ``escalate=true`` (the REST refusal codes and
+        messages). Windows and Go heap also refuse ``emit=true`` and plugin
+        options. ``method="scudo"`` with ``emit=true`` emits its own plugin
+        (Scudo block header + key offset, keys proven from memory alone), tested
+        on every dump with that dump's oracle: ``emit_test_pcaps`` gives one
+        capture or null per dump (default: the capture with the dump's stem);
+        ``emit.test`` holds the counts. Unset, a heap method runs without
         escalation or a plugin. ``method="auto"`` (the default) picks the
         method from the dumps (positional whenever a positional-only option is
-        given); the result's ``method_effective`` / ``method_source`` /
+        given; a plugin request alone keeps a detected Scudo cohort); the result's ``method_effective`` / ``method_source`` /
         ``method_reason`` say which and why (``method_reason_code`` /
         ``method_reason_params``: the reason, structured), and ``suggest_pipeline_method``
         shows the choice without running.
@@ -411,6 +457,7 @@ def register(mcp, ctx: ToolContext) -> None:
             nsweep_n_values=nsweep_n_values, emit=emit, emit_template=emit_template,
             plugin_name=plugin_name, hit_index=hit_index,
             variance_threshold=variance_threshold, min_static_ratio=min_static_ratio,
+            emit_test_pcaps=emit_test_pcaps,
             region_filter=region_filter, force_memory=force_memory, mixed_ok=mixed_ok,
             method=method, heap_allocator=heap_allocator,
             key_file=key_file, passphrase=passphrase, kem_key_file=kem_key_file,

@@ -117,10 +117,16 @@ describe("table-driven form helpers", () => {
     const busy = { ...FORM, emit: { name: "p" }, nsweep: { n_values: [2] } };
     for (const wire of HEAP_WIRE_METHODS) {
       const patch = methodSelectionPatch(wire, busy);
-      const expected = { ...noHeapMethodPatch(), emit: null, nsweep: null,
+      // A method that writes its own plugin (Scudo) keeps the request, on template auto.
+      const emit = HEAP_METHODS[wire].emitsPlugin ? { name: "p", template: "auto" } : null;
+      const expected = { ...noHeapMethodPatch(), emit, nsweep: null,
         [HEAP_FORM_KEY[wire]]: HEAP_METHODS[wire].defaultParams };
       expect(patch).toEqual(expected);
     }
+  });
+
+  it("marks only Scudo as writing its own plugin, as app/heap_methods.py does", () => {
+    expect(HEAP_WIRE_METHODS.filter((wire) => HEAP_METHODS[wire].emitsPlugin)).toEqual(["scudo"]);
   });
 
   it("keeps the form's own params when re-selecting a method", () => {

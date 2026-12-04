@@ -14,6 +14,7 @@ import type { HuntExtractionEvidence, PipelineRunRequest } from "@/api/pipeline"
 import type { CaptureFolderSession } from "@/api/types";
 
 import {
+  heapMethodEmitsPlugin,
   type PipelineKeyInputs,
   reductionMethodBody,
   runOptionsFromForm,
@@ -50,7 +51,22 @@ function oracleSourceBody(form: RunRequestForm): Pick<PipelineRunRequest, "oracl
  * selector (or was persisted before it existed) sends ``auto`` by name.
  */
 function emitBody(form: RunRequestForm): Pick<PipelineRunRequest, "emit"> {
-  return form.emit ? { emit: { ...form.emit, template: form.emit.template ?? "auto" } } : {};
+  if (!form.emit) return {};
+  const { test_pcaps: testPcaps, ...emit } = form.emit;
+  // A heap method's own plugin (Scudo) has one template. Per-dump test captures:
+  // only for its pcap run, and only once one is set.
+  // An empty field then leaves its dump untested (``null``).
+  const captures = (testPcaps ?? []).map((path) => path?.trim() || null);
+  const heapPlugin = heapMethodEmitsPlugin(form);
+  const sendCaptures = heapPlugin && Boolean(form.pcapPath?.trim())
+    && captures.some((path) => path !== null);
+  return {
+    emit: {
+      ...emit,
+      template: heapPlugin ? "auto" : emit.template ?? "auto",
+      ...(sendCaptures ? { test_pcaps: form.sourcePaths.map((_path, i) => captures[i] ?? null) } : {}),
+    },
+  };
 }
 
 /**

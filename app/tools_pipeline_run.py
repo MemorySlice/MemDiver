@@ -104,6 +104,7 @@ def pipeline_run(
     hit_index: int = 0,
     variance_threshold: Optional[float] = None,
     min_static_ratio: float = 0.3,
+    emit_test_pcaps: Optional[Sequence[Optional[str]]] = None,
     region_filter: Optional[str] = None,
     force_memory: bool = False,
     mixed_ok: bool = False,
@@ -140,13 +141,18 @@ def pipeline_run(
     ``method="go_heap"`` by Go heap slot and ``method="scudo"`` by Android Scudo
     chunk (the reference's heap must be detected as Scudo). Each refuses
     ``nsweep_n_values``,
-    ``region_filter``, ``reduce_kwargs``, an explicit ``escalate=True`` and an
-    explicit plugin request (``emit=True`` or any plugin option) with the REST
-    surface's code and message (``app.heap_block_options``); left unset,
-    escalation and the plugin are off, because both need a positional
-    consensus. ``method`` unset (or ``"auto"``) picks the method from the dumps
-    (``app.pipeline_method``) unless one of those options is given, and the
-    result carries ``method_effective``, ``method_source`` and ``method_reason``.
+    ``region_filter``, ``reduce_kwargs`` and an explicit ``escalate=True`` with
+    the REST surface's code and message (``app.heap_block_options``). The Windows
+    and Go heap methods refuse an explicit plugin request too (``emit=True`` or
+    any plugin option). The Scudo method has its own plugin (``scudo_block``,
+    ``emit_template="auto"`` only): it is learned from the reference hits, proves
+    keys from memory alone, and is tested on every dump with that dump's oracle
+    (``emit_test_pcaps``: one capture or ``None`` per dump for a pcap run; unset,
+    each dump's capture with the same stem). Left unset, escalation and the
+    plugin are off for a heap method. ``method`` unset (or ``"auto"``) picks the
+    method from the dumps (``app.pipeline_method``) unless one of those options is
+    given (a plugin request alone keeps a detected Scudo cohort), and the result
+    carries ``method_effective``, ``method_source`` and ``method_reason``.
 
     ``emit_template``: ``auto`` (default) emits the proven plugin (the run's
     first-party format oracle inside, one key per capture) when it can and else
@@ -189,7 +195,8 @@ def pipeline_run(
         nsweep={"n_values": [int(n) for n in nsweep_n_values]} if nsweep_n_values else None,
         mixed_ok=mixed_ok,
         key_inputs={"key_file": key_file, "passphrase": passphrase,
-                    "kem_key_file": kem_key_file})
+                    "kem_key_file": kem_key_file},
+        emit_template=emit_template)
     samples = checked_oracle_samples(oracle_samples, sources, oracle_kind, oracle_sample_path)
     oracle = _resolve_oracle(oracle_path, oracle_config, oracle_config_path, oracle_kind,
                              oracle_sample_path or (samples[0] if samples else None),
@@ -217,6 +224,9 @@ def pipeline_run(
                           "min_static_ratio": float(min_static_ratio),
                           "variance_threshold": variance_threshold,
                           "template": emit_template}
+        if emit_test_pcaps is not None:
+            params["emit"]["test_pcaps"] = [str(Path(p).expanduser()) if p else None
+                                            for p in emit_test_pcaps]
     result = _run(params, _InlineContext(on_progress, is_cancelled))
     return _payload(params["artifact_dir"], result, escalate=prepared.escalate,
                     pcap=bool(pcap_path), expected_keys=params["expected_keys"])

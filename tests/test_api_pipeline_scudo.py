@@ -25,7 +25,7 @@ from tests.fixtures.generate_scudo_msl_fixtures import (
     write_scudo_msl_fixtures,
 )
 
-PLUGIN_MESSAGE_FRAGMENT = "Volatility 3 plugin generation is not supported yet"
+PLUGIN_MESSAGE_FRAGMENT = "need the per-byte variance around a hit"
 BRUTE_FORCE = {"key_sizes": [SECRET_SIZE], "stride": 1, "jobs": 1}
 
 
@@ -121,15 +121,29 @@ def test_a_positional_run_is_unchanged(client, scudo_runs, oracle_id, submitted)
 # ---------------------------------------------------------------------------
 
 
-def test_a_plugin_request_says_it_is_not_supported_yet(
-    client, scudo_runs, oracle_id, submitted,
+@pytest.mark.parametrize("template", ["anchor", "proven"])
+def test_a_variance_template_plugin_request_is_refused(
+    client, scudo_runs, oracle_id, submitted, template,
 ):
-    response = _run(client, scudo_runs, oracle_id, emit={"name": "plugin"})
+    response = _run(client, scudo_runs, oracle_id, emit={"name": "plugin", "template": template})
     assert response.status_code == 400, response.text
     body = response.json()
     assert body["code"] == "scudo.plugin_unsupported"
     assert PLUGIN_MESSAGE_FRAGMENT in body["error"]
+    # Only the template is refused: the message says plugin generation itself is supported.
+    assert body["error"].startswith(
+        "Volatility 3 plugin generation is supported with the Android Scudo method")
     assert not submitted
+
+
+def test_a_plugin_request_runs_the_scudo_block_emitter(client, scudo_runs, oracle_id, submitted):
+    response = _run(client, scudo_runs, oracle_id,
+                    emit={"name": "plugin", "test_pcaps": [None, None, None]})
+    assert response.status_code == 200, response.text
+    assert submitted["stage_names"] == ["search_reduce", "brute_force", "emit_plugin"]
+    emit = submitted["params"]["emit"]
+    assert (emit["name"], emit["template"], emit["test_pcaps"]) == (
+        "plugin", "auto", [None, None, None])
 
 
 @pytest.mark.parametrize(("extra", "option"), [
